@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
@@ -131,6 +131,7 @@ export default function Home() {
   const [isAdditionalOpen, setIsAdditionalOpen] = useState(false);
   const [showMobileDashboard, setShowMobileDashboard] = useState(false);
   const [shortsOpen, setShortsOpen] = useState(false);
+  const shortsFeedRef = useRef(null);
   const [showDesktopDashboard, setShowDesktopDashboard] = useState(true);
   const [trackerFocusMode, setTrackerFocusMode] = useState(() => {
     if (typeof window === "undefined") {
@@ -1682,7 +1683,10 @@ export default function Home() {
           isMobile={isMobile}
           moduleTabs={MODULE_TABS}
           onChange={handleTabChange}
-          onOpenShorts={() => setShortsOpen(true)}
+          onOpenShorts={() => {
+            shortsFeedRef.current?.startWithGesture();
+            setShortsOpen(true);
+          }}
           onToggleDashboard={() => {
             if (isMobile) {
               setShowMobileDashboard((visible) => !visible);
@@ -1831,8 +1835,15 @@ export default function Home() {
           </section>
         ) : null}
       </div>
-      {shortsOpen && (
-        <ShortsFeed key={authUserId} userId={authUserId} onClose={() => setShortsOpen(false)} onBankTime={bankShortsTime} />
+      {(isMobile || shortsOpen) && (
+        <ShortsFeed
+          ref={shortsFeedRef}
+          key={authUserId}
+          open={shortsOpen}
+          userId={authUserId}
+          onClose={() => setShortsOpen(false)}
+          onBankTime={bankShortsTime}
+        />
       )}
     </main>
   );

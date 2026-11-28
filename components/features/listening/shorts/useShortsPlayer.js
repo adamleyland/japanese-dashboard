@@ -60,15 +60,27 @@ function newPlayback(videoId = "") {
   return { videoId, playing: false, sample: null, triedMuted: false };
 }
 
-export function useShortsPlayer(videoId, onWatch, initialSound = true) {
+export function useShortsPlayer(
+  videoId,
+  onWatch,
+  initialSound = true,
+  onEnded = null,
+  open = true,
+  initialCaptions = false,
+) {
   const hostRef = useRef(null);
   const playerRef = useRef(null);
+  const readyRef = useRef(false);
+  const openRef = useRef(open);
   const playbackRef = useRef(newPlayback());
   const targetVideoIdRef = useRef(videoId);
   const loadedVideoIdRef = useRef("");
   const onWatchRef = useRef(onWatch);
+  const onEndedRef = useRef(onEnded);
   const soundRef = useRef(initialSound);
+  const captionsRef = useRef(initialCaptions);
   const [soundOn, setSoundOn] = useState(initialSound);
+  const [captionsOn, setCaptionsOn] = useState(initialCaptions);
   const [needsSoundTap, setNeedsSoundTap] = useState(false);
   const [ready, setReady] = useState(false);
   const [feedback, setFeedback] = useState({ kind: "loading" });
@@ -80,8 +92,16 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
   }, [onWatch]);
 
   useLayoutEffect(() => {
+    onEndedRef.current = onEnded;
+  }, [onEnded]);
+
+  useLayoutEffect(() => {
     targetVideoIdRef.current = videoId;
   }, [videoId]);
+
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   const flushPlayback = useCallback(() => {
     const playback = playbackRef.current;
@@ -90,15 +110,13 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
     const playerState = player?.getPlayerState?.();
     const playingState = window.YT?.PlayerState?.PLAYING;
     if (
-      !playback.playing || document.hidden || !player || !playback.videoId ||
+      !openRef.current || !playback.playing || document.hidden || !player || !playback.videoId ||
       (reportedVideoId && reportedVideoId !== playback.videoId) ||
       (typeof playerState === "number" && typeof playingState === "number" && playerState !== playingState)
     ) {
       if (
         playback.playing &&
-        typeof playerState === "number" &&
-        typeof playingState === "number" &&
-        playerState !== playingState
+        (!openRef.current || (typeof playerState === "number" && typeof playingState === "number" && playerState !== playingState))
       ) {
         playback.playing = false;
       }
@@ -145,14 +163,55 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       }
     }
 
+    function applyCaptionsPreference(player) {
+      try {
+        if (captionsRef.current) {
+          player.loadModule?.("captions");
+          const tracks = player.getOption?.("captions", "tracklist");
+          if (Array.isArray(tracks) && tracks.length) {
+            const japaneseTrack =
+              tracks.find((track) => track?.languageCode === "ja") ||
+              tracks.find((track) => String(track?.languageCode || "").startsWith("ja")) ||
+              tracks[0];
+            player.setOption?.("captions", "track", japaneseTrack);
+          } else {
+            player.setOption?.("captions", "track", { languageCode: "ja" });
+          }
+        } else {
+          player.setOption?.("captions", "track", {});
+          player.unloadModule?.("captions");
+        }
+      } catch {
+        // Ignore if this video has no caption tracks available.
+      }
+    }
+
+    function onApiChange(event) {
+      if (event.target !== playerRef.current) return;
+      applyCaptionsPreference(event.target);
+    }
+
     function onReady(event) {
       if (controller.signal.aborted || event.target !== playerRef.current) return;
       window.clearTimeout(readyTimeout);
+      readyRef.current = true;
       applySoundPreference(event.target);
+      applyCaptionsPreference(event.target);
       setReady(true);
 
       const currentVideoId = targetVideoIdRef.current;
       if (!currentVideoId || document.hidden) return;
+
+      if (!openRef.current) {
+        // Stay silently cued and warm until the user taps the Shorts button.
+        if (loadedVideoIdRef.current !== currentVideoId) {
+          loadedVideoIdRef.current = currentVideoId;
+          playbackRef.current = newPlayback(currentVideoId);
+          event.target.cueVideoById(currentVideoId);
+        }
+        return;
+      }
+
       if (loadedVideoIdRef.current !== currentVideoId) {
         loadedVideoIdRef.current = currentVideoId;
         playbackRef.current = newPlayback(currentVideoId);
@@ -174,7 +233,12 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       if (!playback.videoId || (reportedVideoId && reportedVideoId !== playback.videoId)) return;
       const state = window.YT.PlayerState;
       if (event.data === state.PLAYING && !document.hidden) {
+        if (!openRef.current) {
+          event.target.pauseVideo?.();
+          return;
+        }
         playback.playing = true;
+        applyCaptionsPreference(event.target);
         flushPlayback();
         setPlayedVideoId(playback.videoId);
         setFeedback({ kind: "playing", videoId: playback.videoId });
@@ -184,11 +248,14 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       flushPlayback();
       playback.playing = false;
       playback.sample = null;
-      setFeedback({
-        kind: event.data === state.BUFFERING ? "loading" : "paused",
-        videoId: playback.videoId,
-      });
-      if (event.data === state.ENDED && !document.hidden) {
+      if (openRef.current) {
+        setFeedback({
+          kind: event.data === state.BUFFERING ? "loading" : "paused",
+          videoId: playback.videoId,
+        });
+      }
+      if (event.data === state.ENDED && !document.hidden && openRef.current) {
+        if (onEndedRef.current?.() === true) return;
         event.target.seekTo(0, true);
         event.target.playVideo();
       }
@@ -196,10 +263,8 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
 
     function onAutoplayBlocked(event) {
       const playback = playbackRef.current;
-      if (event.target !== playerRef.current || document.hidden) return;
+      if (event.target !== playerRef.current || document.hidden || !openRef.current) return;
       if (soundRef.current && !playback.triedMuted) {
-        // Mobile Safari blocks unmuted autoplay on newly mounted iframes; start playing muted
-        // immediately so the user never has to tap to start, and offer a one-tap unmute pill.
         playback.triedMuted = true;
         event.target.mute?.();
         soundRef.current = false;
@@ -221,10 +286,12 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       flushPlayback();
       playbackRef.current.playing = false;
       playbackRef.current.sample = null;
-      setFeedback({
-        kind: VIDEO_ERRORS.has(event.data) ? "unavailable" : "error",
-        videoId: playbackRef.current.videoId,
-      });
+      if (openRef.current) {
+        setFeedback({
+          kind: VIDEO_ERRORS.has(event.data) ? "unavailable" : "error",
+          videoId: playbackRef.current.videoId,
+        });
+      }
     }
 
     function mountPlayer(Player) {
@@ -240,7 +307,7 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
         height: "100%",
         ...(initialVideoId ? { videoId: initialVideoId } : {}),
         playerVars: {
-          autoplay: 1,
+          autoplay: openRef.current ? 1 : 0,
           mute: soundRef.current ? 0 : 1,
           playsinline: 1,
           controls: 0,
@@ -251,18 +318,21 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
           rel: 0,
           hl: "ja",
           cc_lang_pref: "ja",
+          cc_load_policy: captionsRef.current ? 1 : 0,
           origin: window.location.origin,
         },
-        events: { onReady, onStateChange, onAutoplayBlocked, onError },
+        events: { onReady, onStateChange, onApiChange, onAutoplayBlocked, onError },
       });
-      readyTimeout = window.setTimeout(() => setFeedback({ kind: "error" }), 12_000);
+      readyTimeout = window.setTimeout(() => {
+        if (openRef.current) setFeedback({ kind: "error" });
+      }, 12_000);
     }
 
     if (window.YT?.Player) {
       mountPlayer(window.YT.Player);
     } else {
       void loadPlayerApi(controller.signal).then(mountPlayer).catch(() => {
-        if (!controller.signal.aborted) setFeedback({ kind: "error" });
+        if (!controller.signal.aborted && openRef.current) setFeedback({ kind: "error" });
       });
     }
 
@@ -270,6 +340,7 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       controller.abort();
       window.clearTimeout(readyTimeout);
       flushPlayback();
+      readyRef.current = false;
       loadedVideoIdRef.current = "";
       playbackRef.current = newPlayback();
       const player = playerRef.current;
@@ -281,6 +352,15 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
   useEffect(() => {
     const player = playerRef.current;
     if (!ready || !player) return;
+
+    if (!open) {
+      flushPlayback();
+      playbackRef.current.playing = false;
+      playbackRef.current.sample = null;
+      player.pauseVideo?.();
+      return;
+    }
+
     if (!videoId) {
       flushPlayback();
       loadedVideoIdRef.current = "";
@@ -304,7 +384,17 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
         return;
       }
       player.loadVideoById(videoId);
-    } else if (document.hidden) {
+    } else if (!document.hidden) {
+      const playerState = player.getPlayerState?.();
+      const state = window.YT?.PlayerState;
+      if (state && playerState !== state.PLAYING && playerState !== state.BUFFERING) {
+        if (soundRef.current) {
+          if (player.getVolume?.() === 0) player.setVolume(100);
+          player.unMute?.();
+        }
+        player.playVideo?.();
+      }
+    } else {
       return;
     }
 
@@ -314,10 +404,11 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
         : { kind: "error", videoId });
     }, 15_000);
     return () => window.clearTimeout(timeout);
-  }, [videoId, ready, flushPlayback]);
+  }, [videoId, ready, open, flushPlayback]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (!openRef.current) return;
       const wasPlaying = playbackRef.current.playing;
       const stillPlaying = flushPlayback();
       if (wasPlaying && !stillPlaying) {
@@ -344,6 +435,30 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       window.removeEventListener("pagehide", flushPlayback);
     };
   }, [flushPlayback]);
+
+  // Invoked synchronously inside the Shorts button click handler so mobile browsers
+  // propagate the user gesture directly into the already-warm YouTube iframe with sound on.
+  function startWithGesture() {
+    openRef.current = true;
+    soundRef.current = true;
+    setSoundOn(true);
+    setNeedsSoundTap(false);
+    playbackRef.current.triedMuted = false;
+
+    const player = playerRef.current;
+    const currentVideoId = targetVideoIdRef.current;
+    if (!readyRef.current || !player || !currentVideoId) return;
+
+    if (player.getVolume?.() === 0) player.setVolume(100);
+    player.unMute?.();
+    if (loadedVideoIdRef.current !== currentVideoId) {
+      loadedVideoIdRef.current = currentVideoId;
+      playbackRef.current = newPlayback(currentVideoId);
+      player.loadVideoById(currentVideoId);
+    } else {
+      player.playVideo?.();
+    }
+  }
 
   function unmuteAndPlay() {
     const player = playerRef.current;
@@ -376,7 +491,38 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
     return next;
   }
 
+  function toggleCaptions() {
+    const player = playerRef.current;
+    const next = !captionsRef.current;
+    captionsRef.current = next;
+    setCaptionsOn(next);
+    if (ready && player) {
+      try {
+        if (next) {
+          player.loadModule?.("captions");
+          const tracks = player.getOption?.("captions", "tracklist");
+          if (Array.isArray(tracks) && tracks.length) {
+            const japaneseTrack =
+              tracks.find((track) => track?.languageCode === "ja") ||
+              tracks.find((track) => String(track?.languageCode || "").startsWith("ja")) ||
+              tracks[0];
+            player.setOption?.("captions", "track", japaneseTrack);
+          } else {
+            player.setOption?.("captions", "track", { languageCode: "ja" });
+          }
+        } else {
+          player.setOption?.("captions", "track", {});
+          player.unloadModule?.("captions");
+        }
+      } catch {
+        // Ignore if this video has no caption tracks available.
+      }
+    }
+    return next;
+  }
+
   function retry() {
+    readyRef.current = false;
     loadedVideoIdRef.current = "";
     setReady(false);
     setPlayedVideoId("");
@@ -410,8 +556,8 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
   }
 
   const status = feedback.videoId && feedback.videoId !== videoId ? "loading" : feedback.kind;
-  const isPlaying = Boolean(videoId) && status === "playing";
-  const hasStarted = Boolean(videoId) && playedVideoId === videoId;
+  const isPlaying = open && Boolean(videoId) && status === "playing";
+  const hasStarted = open && Boolean(videoId) && playedVideoId === videoId;
 
   return {
     hostRef,
@@ -420,9 +566,12 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
     isPlaying,
     hasStarted,
     soundOn,
+    captionsOn,
     needsSoundTap,
+    startWithGesture,
     unmuteAndPlay,
     toggleSound,
+    toggleCaptions,
     retry,
     flushPlayback,
     playPlayback,

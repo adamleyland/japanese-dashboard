@@ -6,6 +6,8 @@ import { japaneseShorts } from "@/data/japaneseShorts";
 
 const BATCH_SIZE = 6;
 const MAX_USER_CHANNELS = 120;
+const AVATAR_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const channelAvatarCache = new Map();
 
 // Native Japanese creators posting regular spoken Japanese Shorts across comedy, food, variety, gaming, and culture.
 const nativeJapaneseChannels = [
@@ -247,6 +249,68 @@ async function resolveApiAuth(userId) {
   return { apiKey: "", accessToken: "" };
 }
 
+async function fetchPublicChannelAvatar(channelId) {
+  try {
+    const response = await fetch(`https://www.youtube.com/channel/${channelId}`, {
+      headers: { "Accept-Language": "ja,en;q=0.8" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return "";
+    const html = await response.text();
+    const match = html.match(/<meta\s+property="og:image"\s+content="(https:\/\/yt3\.[^"]+)"/i) ||
+      html.match(/<link\s+rel="image_src"\s+href="(https:\/\/yt3\.[^"]+)"/i);
+    return match?.[1] || "";
+  } catch {
+    return "";
+  }
+}
+
+async function fetchChannelAvatars(channelIds, auth) {
+  const now = Date.now();
+  const resolved = {};
+  const missing = [];
+  const uniqueIds = [...new Set(channelIds.filter((id) => /^UC[\w-]{22}$/.test(id)))];
+
+  for (const id of uniqueIds) {
+    const cached = channelAvatarCache.get(id);
+    if (cached && now - cached.at < AVATAR_CACHE_TTL_MS) {
+      if (cached.url) resolved[id] = cached.url;
+    } else {
+      missing.push(id);
+    }
+  }
+
+  if (missing.length && (auth.apiKey || auth.accessToken)) {
+    try {
+      const data = await youtubeApi("channels", {
+        part: "snippet",
+        id: missing.slice(0, 50).join(","),
+      }, auth);
+      for (const item of data.items || []) {
+        const url = item.snippet?.thumbnails?.default?.url || item.snippet?.thumbnails?.medium?.url || "";
+        channelAvatarCache.set(item.id, { url, at: now });
+        if (url) resolved[item.id] = url;
+      }
+    } catch {
+      // Fall back to public channel pages below.
+    }
+  }
+
+  const stillMissing = missing.filter((id) => !channelAvatarCache.has(id) || now - channelAvatarCache.get(id).at >= AVATAR_CACHE_TTL_MS);
+  if (stillMissing.length) {
+    await Promise.allSettled(
+      stillMissing.slice(0, 16).map(async (id) => {
+        const url = await fetchPublicChannelAvatar(id);
+        channelAvatarCache.set(id, { url, at: now });
+        if (url) resolved[id] = url;
+      }),
+    );
+  }
+
+  return resolved;
+}
+
 async function handleShortsRequest(request, payload) {
   const { user, error } = await getRequestUser(request);
   if (error || !user) return NextResponse.json({ error: "Sign in to load Shorts." }, { status: 401 });
@@ -329,7 +393,16 @@ async function handleShortsRequest(request, payload) {
     return NextResponse.json({ error: "YouTube could not load more Shorts. Try again shortly." }, { status: 503 });
   }
 
-  const videos = interleaveGroups(groups);
+  const rawVideos = interleaveGroups(groups);
+  const avatarChannelIds = [
+    ...rawVideos.map((video) => video.channelId),
+    ...(batchIndex === 0 && round === 0 ? [...starterChannelTopics.keys()] : []),
+  ];
+  const avatars = await fetchChannelAvatars(avatarChannelIds, auth);
+  const videos = rawVideos.map((video) => (
+    avatars[video.channelId] ? { ...video, creatorAvatar: avatars[video.channelId] } : video
+  ));
+
   let next = null;
   if (batchIndex + 1 < totalBatches) {
     next = { batch: batchIndex + 1, round, pageTokens: nextPageTokens };
@@ -343,7 +416,7 @@ async function handleShortsRequest(request, payload) {
     next = { batch: 0, round: round + 1, pageTokens: nextPageTokens };
   }
 
-  return NextResponse.json({ videos, next });
+  return NextResponse.json({ videos, avatars, next });
 }
 
 export async function GET(request) {

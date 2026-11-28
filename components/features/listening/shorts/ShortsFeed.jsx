@@ -1,11 +1,11 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
+  Captions,
   Check,
-  ChevronLeft,
   Heart,
   MoreHorizontal,
   Pause,
@@ -50,6 +50,8 @@ function readPreferences(key) {
     seen: Array.isArray(saved?.seen) ? saved.seen : [],
     interests,
     blocked: Array.isArray(saved?.blocked) ? saved.blocked : [],
+    autoAdvance: saved?.autoAdvance === true,
+    captionsOn: saved?.captionsOn === true,
   };
 }
 
@@ -93,7 +95,12 @@ function mergeVideos(existing, incoming) {
   const videoMap = new Map(existing.map((video) => [video.id, video]));
   for (const video of incoming) {
     const prev = videoMap.get(video.id);
-    videoMap.set(video.id, prev ? { ...prev, ...video, subscribed: Boolean(prev.subscribed || video.subscribed) } : video);
+    videoMap.set(video.id, prev ? {
+      ...prev,
+      ...video,
+      creatorAvatar: video.creatorAvatar || prev.creatorAvatar || "",
+      subscribed: Boolean(prev.subscribed || video.subscribed),
+    } : video);
   }
   return [...videoMap.values()];
 }
@@ -112,7 +119,7 @@ function formatTime(seconds) {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export default function ShortsFeed({ userId, onClose, onBankTime }) {
+export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTime }) {
   const { subscribedChannels } = useYoutubeSession();
   const enabledChannelIds = useMemo(
     () => subscribedChannels
@@ -121,10 +128,19 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     [subscribedChannels],
   );
   const enabledChannelSet = useMemo(() => new Set(enabledChannelIds), [enabledChannelIds]);
+  const subscribedAvatarMap = useMemo(() => {
+    const map = new Map();
+    for (const channel of subscribedChannels) {
+      const id = channel?.channelId || channel?.id;
+      if (id && channel?.thumbnail) map.set(id, channel.thumbnail);
+    }
+    return map;
+  }, [subscribedChannels]);
   const channelsKey = enabledChannelIds.join(",");
 
   const storageKey = `jp_japanese_shorts_v1:${userId || "local"}`;
   const cacheKey = `${storageKey}:catalogue_v2`;
+  const avatarCacheKey = `${storageKey}:avatars`;
   const timerKey = `${storageKey}:timer`;
   const [preferences, setPreferences] = useState(() => readPreferences(storageKey));
   const preferencesRef = useRef(preferences);
@@ -133,6 +149,11 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     const cached = Date.now() - saved?.at < VIDEO_CACHE_MS && Array.isArray(saved.videos) ? saved.videos : [];
     return rankVideos(mergeVideos(japaneseShorts, cached), preferences, enabledChannelSet);
   });
+  const [fetchedAvatars, setFetchedAvatars] = useState(() => {
+    const saved = readStorage(avatarCacheKey);
+    return saved && typeof saved === "object" ? saved : {};
+  });
+  const [failedAvatarUrls, setFailedAvatarUrls] = useState(() => new Set());
   const [videoId, setVideoId] = useState("");
   const [unavailable, setUnavailable] = useState(() => new Set());
   const [menuOpen, setMenuOpen] = useState(false);
@@ -140,15 +161,17 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   const [refillError, setRefillError] = useState("");
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor(Number(readStorage(timerKey)) || 0)));
   const [hiddenToast, setHiddenToast] = useState(null);
+  const [infoVideoId, setInfoVideoId] = useState("");
   const [heartBurst, setHeartBurst] = useState(0);
   const elapsedRef = useRef(seconds);
-  const dialogRef = useRef(null);
   const exitRef = useRef(null);
   const stageRef = useRef(null);
   const swipeTimer = useRef(null);
+  const autoSwipeTimer = useRef(null);
   const exitTimer = useRef(null);
   const tapTimer = useRef(null);
   const toastTimer = useRef(null);
+  const infoTimer = useRef(null);
   const tapPointer = useRef(null);
   const lastTap = useRef(null);
   const closedRef = useRef(false);
@@ -166,7 +189,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
       : cursor),
     [channelsKey, cursor],
   );
-  const shouldRefill = Boolean(activeCursor) && (
+  const shouldRefill = open && Boolean(activeCursor) && (
     (activeCursor.batch === 0 && activeCursor.round === 0) ||
     queue.length - index <= 12
   );
@@ -175,30 +198,33 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     currentVideoIdRef.current = current?.id || "";
   }, [current?.id]);
 
-  // Open the modal dialog synchronously before paint so the YouTube iframe mounts in a visible viewport.
+  // Lock body scroll and snap tracks cleanly whenever Shorts opens.
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
+    if (!open) return undefined;
+    closedRef.current = false;
     const exitTrack = exitRef.current;
+    const stage = stageRef.current;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    if (dialog && !dialog.open) dialog.showModal();
     if (exitTrack) exitTrack.scrollLeft = exitTrack.clientWidth;
+    if (stage) stage.scrollTop = stage.clientHeight;
     const observer = new ResizeObserver(() => {
       if (exitTrack) exitTrack.scrollLeft = exitTrack.clientWidth;
-      const stage = stageRef.current;
-      if (stage) stage.scrollTop = stage.clientHeight;
+      const currentStage = stageRef.current;
+      if (currentStage) currentStage.scrollTop = currentStage.clientHeight;
     });
     if (exitTrack) observer.observe(exitTrack);
     return () => {
       observer.disconnect();
       window.clearTimeout(swipeTimer.current);
+      window.clearTimeout(autoSwipeTimer.current);
       window.clearTimeout(exitTimer.current);
       window.clearTimeout(tapTimer.current);
       window.clearTimeout(toastTimer.current);
-      if (dialog?.open) dialog.close();
+      window.clearTimeout(infoTimer.current);
       document.body.style.overflow = overflow;
     };
-  }, []);
+  }, [open]);
 
   const savePreferences = useCallback((update) => {
     const nextPrefs = update(preferencesRef.current);
@@ -225,6 +251,30 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     }
   }, [timerKey]);
 
+  const autoAdvanceRef = useRef(preferences.autoAdvance);
+  const nextRef = useRef(next);
+  const navigateRef = useRef(null);
+
+  useLayoutEffect(() => {
+    autoAdvanceRef.current = preferences.autoAdvance;
+    nextRef.current = next;
+  }, [next, preferences.autoAdvance]);
+
+  const handleVideoEnded = useCallback(() => {
+    if (!autoAdvanceRef.current || !nextRef.current) return false;
+    const stage = stageRef.current;
+    window.clearTimeout(autoSwipeTimer.current);
+    if (stage && stage.clientHeight > 0) {
+      stage.scrollTo({ top: stage.clientHeight * 2, behavior: "smooth" });
+      autoSwipeTimer.current = window.setTimeout(() => {
+        navigateRef.current?.(1);
+      }, 450);
+    } else {
+      navigateRef.current?.(1);
+    }
+    return true;
+  }, []);
+
   const {
     hostRef,
     status,
@@ -232,17 +282,24 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     isPlaying,
     hasStarted,
     soundOn,
+    captionsOn,
     needsSoundTap,
+    startWithGesture,
     unmuteAndPlay,
     toggleSound,
+    toggleCaptions,
     retry,
     flushPlayback,
     pausePlayback,
     togglePlayback,
-  } = useShortsPlayer(current?.id || "", sampleTimer, true);
+  } = useShortsPlayer(current?.id || "", sampleTimer, true, handleVideoEnded, open, preferences.captionsOn);
+
+  useImperativeHandle(ref, () => ({
+    startWithGesture,
+  }));
 
   useEffect(() => {
-    if (!activeCursor || !shouldRefill || refillError) return;
+    if (!open || !activeCursor || !shouldRefill || refillError) return;
     const controller = new AbortController();
 
     async function refill() {
@@ -261,6 +318,14 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error);
         if (controller.signal.aborted) return;
+
+        if (payload.avatars && typeof payload.avatars === "object" && Object.keys(payload.avatars).length) {
+          setFetchedAvatars((previousAvatars) => {
+            const mergedAvatars = { ...previousAvatars, ...payload.avatars };
+            writeStorage(avatarCacheKey, mergedAvatars);
+            return mergedAvatars;
+          });
+        }
 
         if (Array.isArray(payload.videos) && payload.videos.length) {
           setCatalogue((previousCatalogue) => {
@@ -292,21 +357,22 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
 
     void refill();
     return () => controller.abort();
-  }, [activeCursor, cacheKey, channelsKey, enabledChannelIds, enabledChannelSet, refillError, shouldRefill]);
+  }, [activeCursor, avatarCacheKey, cacheKey, channelsKey, enabledChannelIds, enabledChannelSet, open, refillError, shouldRefill]);
 
   useLayoutEffect(() => {
+    if (!open) return;
     const stage = stageRef.current;
     if (stage) stage.scrollTop = stage.clientHeight;
-  }, [current?.id, menuOpen]);
+  }, [current?.id, menuOpen, open]);
 
   useEffect(() => {
-    if (!current || status !== "unavailable") return;
+    if (!open || !current || status !== "unavailable") return;
     const timeout = window.setTimeout(() => {
       setUnavailable((previousUnavailable) => new Set([...previousUnavailable, current.id]));
       if (next) setVideoId(next.id);
     }, 500);
     return () => window.clearTimeout(timeout);
-  }, [current, next, status]);
+  }, [current, next, open, status]);
 
   function navigate(direction) {
     const target = direction > 0 ? next : previous;
@@ -316,23 +382,82 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
       return;
     }
     window.clearTimeout(swipeTimer.current);
+    window.clearTimeout(autoSwipeTimer.current);
     window.clearTimeout(tapTimer.current);
+    window.clearTimeout(infoTimer.current);
+    setInfoVideoId("");
     pausePlayback();
     if (status === "unavailable") setUnavailable((blocked) => new Set([...blocked, current.id]));
     else if (isPlaying || hasStarted) rememberSeen(current.id);
     setVideoId(target.id);
   }
 
+  useLayoutEffect(() => {
+    navigateRef.current = navigate;
+  });
+
+  function toggleAutoAdvance() {
+    savePreferences((previousPrefs) => ({
+      ...previousPrefs,
+      autoAdvance: !previousPrefs.autoAdvance,
+    }));
+  }
+
+  function changeCaptions() {
+    const nextCaptions = toggleCaptions();
+    savePreferences((previousPrefs) => ({
+      ...previousPrefs,
+      captionsOn: nextCaptions,
+    }));
+  }
+
+  function showCreatorInfo() {
+    if (!current) return;
+    window.clearTimeout(infoTimer.current);
+    if (infoVideoId === current.id) {
+      setInfoVideoId("");
+      return;
+    }
+    setInfoVideoId(current.id);
+    infoTimer.current = window.setTimeout(() => {
+      setInfoVideoId("");
+    }, 3800);
+  }
+
   function close() {
     if (closedRef.current) return;
     closedRef.current = true;
+    window.clearTimeout(infoTimer.current);
+    window.clearTimeout(toastTimer.current);
+    setMenuOpen(false);
+    setInfoVideoId("");
+    setHiddenToast(null);
     pausePlayback();
     if (current && (isPlaying || hasStarted)) rememberSeen(current.id);
     if (elapsedRef.current >= 1) writeStorage(timerKey, Math.floor(elapsedRef.current));
     onClose();
   }
 
+  useEffect(() => {
+    if (!open) return undefined;
+    function handleWindowKeyDown(event) {
+      if (event.key === "Escape" || event.key === "ArrowRight") {
+        event.preventDefault();
+        close();
+      } else if (event.key === " ") {
+        event.preventDefault();
+        togglePlayback();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        navigateRef.current?.(event.key === "ArrowDown" ? 1 : -1);
+      }
+    }
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => window.removeEventListener("keydown", handleWindowKeyDown);
+  });
+
   function handleStageScroll(event) {
+    if (!open) return;
     const stage = event.currentTarget;
     window.clearTimeout(swipeTimer.current);
     if (Math.abs(stage.scrollTop - stage.clientHeight) < 2) return;
@@ -343,6 +468,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   }
 
   function handleExitScroll(event) {
+    if (!open) return;
     const track = event.currentTarget;
     window.clearTimeout(exitTimer.current);
     if (Math.abs(track.scrollLeft - track.clientWidth) < 2) return;
@@ -371,6 +497,8 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   function hideCreator() {
     if (!current) return;
     pausePlayback();
+    window.clearTimeout(infoTimer.current);
+    setInfoVideoId("");
     const blocked = { key: creatorKey(current), name: current.creator, channelId: current.channelId || "" };
     const nextCreator = [...queue.slice(index + 1), ...queue.slice(0, index)].find((video) => !isBlocked(video, [blocked]));
     savePreferences((previousPrefs) => ({
@@ -447,25 +575,22 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     }, 240);
   }
 
-  const isFromSubscribed = Boolean(current && (current.subscribed || enabledChannelSet.has(current.channelId)));
+  const rawAvatarUrl = current
+    ? current.creatorAvatar || subscribedAvatarMap.get(current.channelId) || fetchedAvatars[current.channelId] || ""
+    : "";
+  const currentAvatarUrl = rawAvatarUrl && !failedAvatarUrls.has(rawAvatarUrl) ? rawAvatarUrl : "";
+  const infoVisible = open && Boolean(current && infoVideoId === current.id);
+
+  if (typeof document === "undefined") return null;
 
   return createPortal(
-    <dialog
-      ref={dialogRef}
+    <div
+      role="dialog"
+      aria-modal={open ? "true" : undefined}
+      aria-hidden={!open}
       aria-label="Japanese Shorts"
-      className={styles.feed}
-      onCancel={(event) => { event.preventDefault(); close(); }}
-      onKeyDown={(event) => {
-        if (event.key === "ArrowRight") close();
-        if (event.key === " ") {
-          event.preventDefault();
-          togglePlayback();
-        }
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          navigate(event.key === "ArrowDown" ? 1 : -1);
-        }
-      }}
+      inert={!open || undefined}
+      className={`${styles.feed} ${open ? styles.feedOpen : styles.feedClosed}`}
     >
       <div ref={exitRef} className={styles.exitTrack} onScroll={handleExitScroll}>
         <div className={styles.exitPanel} aria-hidden="true" />
@@ -510,16 +635,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
               </div>
             </div>
 
-            <button
-              type="button"
-              className={`${styles.overlayButton} ${styles.closeButton}`}
-              aria-label="Close Shorts"
-              onClick={close}
-            >
-              <ChevronLeft size={22} />
-            </button>
-
-            {needsSoundTap && current && (
+            {needsSoundTap && current && open && (
               <button
                 type="button"
                 className={styles.soundPrompt}
@@ -531,12 +647,9 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
             )}
 
             {current && (
-              <div className={styles.metaOverlay}>
-                <div className={styles.creatorRow}>
-                  <span className={styles.creatorName}>{current.creator}</span>
-                  {isFromSubscribed && <span className={styles.subscribedPill}>Subscribed</span>}
-                </div>
-                <p className={styles.videoTitle}>{current.title}</p>
+              <div className={`${styles.infoPeek} ${infoVisible ? styles.infoPeekVisible : ""}`} aria-live="polite">
+                <div className={styles.infoCreator}>{current.creator}</div>
+                <p className={styles.infoTitle}>{current.title}</p>
               </div>
             )}
 
@@ -552,6 +665,27 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
             <aside className={styles.rail} aria-label="Shorts controls">
               <button
                 type="button"
+                className={`${styles.overlayButton} ${styles.avatarButton}`}
+                aria-label={current ? `Show info for ${current.creator}` : "Show creator info"}
+                title={current?.creator || "Creator info"}
+                onClick={showCreatorInfo}
+                disabled={!current}
+              >
+                {currentAvatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={currentAvatarUrl}
+                    alt={current?.creator || "Creator"}
+                    className={styles.avatarImage}
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedAvatarUrls((prev) => new Set([...prev, currentAvatarUrl]))}
+                  />
+                ) : (
+                  <span className={styles.avatarFallback}>{current?.creator?.slice(0, 1) || "?"}</span>
+                )}
+              </button>
+              <button
+                type="button"
                 className={styles.overlayButton}
                 aria-label={soundOn ? "Mute Shorts" : "Unmute Shorts"}
                 onClick={toggleSound}
@@ -561,7 +695,18 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
               </button>
               <button
                 type="button"
-                className={styles.overlayButton}
+                className={`${styles.overlayButton} ${styles.captionsButton}`}
+                aria-label={captionsOn ? "Turn off captions" : "Turn on captions"}
+                title={captionsOn ? "Captions on" : "Captions off"}
+                aria-pressed={captionsOn}
+                onClick={changeCaptions}
+                disabled={!ready || !current}
+              >
+                <Captions size={20} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.overlayButton} ${styles.likeButton}`}
                 aria-label="Like Short"
                 onClick={() => likeCurrent(true)}
                 aria-pressed={liked}
@@ -590,10 +735,11 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
               </button>
               <button
                 type="button"
-                className={styles.overlayButton}
-                aria-label="Next Short"
-                onClick={() => navigate(1)}
-                disabled={!next}
+                className={`${styles.overlayButton} ${styles.autoAdvanceButton}`}
+                aria-label={preferences.autoAdvance ? "Disable auto-swipe to next Short" : "Enable auto-swipe to next Short"}
+                title={preferences.autoAdvance ? "Auto-swipe on" : "Auto-swipe off"}
+                aria-pressed={preferences.autoAdvance}
+                onClick={toggleAutoAdvance}
               >
                 <ArrowDown size={20} />
               </button>
@@ -635,7 +781,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
           </footer>
         </div>
       </div>
-    </dialog>,
+    </div>,
     document.body,
   );
 }
