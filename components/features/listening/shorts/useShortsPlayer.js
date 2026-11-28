@@ -5,6 +5,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 const API_URL = "https://www.youtube.com/iframe_api";
 const VIDEO_ERRORS = new Set([2, 5, 100, 101, 150]);
 
+export function preloadYouTubePlayerApi() {
+  if (typeof window === "undefined" || window.YT?.Player) return;
+  if (document.querySelector(`script[src="${API_URL}"]`)) return;
+  const script = document.createElement("script");
+  script.src = API_URL;
+  script.async = true;
+  document.head.append(script);
+}
+
 function loadPlayerApi(signal) {
   if (window.YT?.Player) return Promise.resolve(window.YT.Player);
 
@@ -21,7 +30,7 @@ function loadPlayerApi(signal) {
       if (!window.YT?.Player) return;
       cleanUp();
       resolve(window.YT.Player);
-    }, 75);
+    }, 60);
     const timeout = window.setTimeout(fail, 12_000);
 
     function cleanUp() {
@@ -48,7 +57,7 @@ function loadPlayerApi(signal) {
 }
 
 function newPlayback(videoId = "") {
-  return { videoId, playing: false, sample: null };
+  return { videoId, playing: false, sample: null, triedMuted: false };
 }
 
 export function useShortsPlayer(videoId, onWatch, initialSound = true) {
@@ -60,8 +69,10 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
   const onWatchRef = useRef(onWatch);
   const soundRef = useRef(initialSound);
   const [soundOn, setSoundOn] = useState(initialSound);
+  const [needsSoundTap, setNeedsSoundTap] = useState(false);
   const [ready, setReady] = useState(false);
   const [feedback, setFeedback] = useState({ kind: "loading" });
+  const [playedVideoId, setPlayedVideoId] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useLayoutEffect(() => {
@@ -165,6 +176,7 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
       if (event.data === state.PLAYING && !document.hidden) {
         playback.playing = true;
         flushPlayback();
+        setPlayedVideoId(playback.videoId);
         setFeedback({ kind: "playing", videoId: playback.videoId });
         return;
       }
@@ -185,6 +197,17 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
     function onAutoplayBlocked(event) {
       const playback = playbackRef.current;
       if (event.target !== playerRef.current || document.hidden) return;
+      if (soundRef.current && !playback.triedMuted) {
+        // Mobile Safari blocks unmuted autoplay on newly mounted iframes; start playing muted
+        // immediately so the user never has to tap to start, and offer a one-tap unmute pill.
+        playback.triedMuted = true;
+        event.target.mute?.();
+        soundRef.current = false;
+        setSoundOn(false);
+        setNeedsSoundTap(true);
+        event.target.playVideo?.();
+        return;
+      }
       flushPlayback();
       playback.playing = false;
       playback.sample = null;
@@ -220,7 +243,11 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
           autoplay: 1,
           mute: soundRef.current ? 0 : 1,
           playsinline: 1,
-          controls: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
           rel: 0,
           hl: "ja",
           cc_lang_pref: "ja",
@@ -318,6 +345,18 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
     };
   }, [flushPlayback]);
 
+  function unmuteAndPlay() {
+    const player = playerRef.current;
+    if (!ready || !player) return;
+    flushPlayback();
+    if (player.getVolume?.() === 0) player.setVolume(100);
+    player.unMute?.();
+    soundRef.current = true;
+    setSoundOn(true);
+    setNeedsSoundTap(false);
+    if (!playbackRef.current.playing) player.playVideo?.();
+  }
+
   function toggleSound() {
     const player = playerRef.current;
     if (!ready || !player) return;
@@ -326,9 +365,11 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
     if (next) {
       if (player.getVolume?.() === 0) player.setVolume(100);
       player.unMute?.();
+      setNeedsSoundTap(false);
       if (feedback.kind === "tap") player.playVideo?.();
     } else {
       player.mute?.();
+      setNeedsSoundTap(false);
     }
     soundRef.current = next;
     setSoundOn(next);
@@ -338,6 +379,7 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
   function retry() {
     loadedVideoIdRef.current = "";
     setReady(false);
+    setPlayedVideoId("");
     setFeedback({ kind: "loading" });
     setAttempt((value) => value + 1);
   }
@@ -369,12 +411,17 @@ export function useShortsPlayer(videoId, onWatch, initialSound = true) {
 
   const status = feedback.videoId && feedback.videoId !== videoId ? "loading" : feedback.kind;
   const isPlaying = Boolean(videoId) && status === "playing";
+  const hasStarted = Boolean(videoId) && playedVideoId === videoId;
+
   return {
     hostRef,
     status,
     ready,
     isPlaying,
+    hasStarted,
     soundOn,
+    needsSoundTap,
+    unmuteAndPlay,
     toggleSound,
     retry,
     flushPlayback,

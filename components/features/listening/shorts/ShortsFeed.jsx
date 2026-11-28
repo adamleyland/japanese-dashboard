@@ -1,14 +1,27 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, Check, ChevronLeft, Heart, MoreHorizontal, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  Check,
+  ChevronLeft,
+  Heart,
+  MoreHorizontal,
+  Pause,
+  Play,
+  RotateCcw,
+  UserX,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { japaneseShorts } from "@/data/japaneseShorts";
+import { useYoutubeSession } from "@/hooks/useYoutubeSession";
 import { useShortsPlayer } from "./useShortsPlayer";
 import styles from "./ShortsFeed.module.css";
 
 const starterVideos = new Map(japaneseShorts.map((video) => [video.id, video]));
-const VIDEO_CACHE_MS = 24 * 60 * 60 * 1000;
+const VIDEO_CACHE_MS = 12 * 60 * 60 * 1000;
 
 function readStorage(key) {
   try { return JSON.parse(window.localStorage.getItem(key)); }
@@ -21,7 +34,7 @@ function writeStorage(key, value) {
 }
 
 function creatorKey(video) {
-  return video.creator.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  return String(video?.creator || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 }
 
 function isBlocked(video, blocked) {
@@ -40,25 +53,47 @@ function readPreferences(key) {
   };
 }
 
-function rankVideos(videos, { seen, interests }) {
+function spreadCreators(videos) {
+  const pool = [...videos];
+  const ordered = [];
+  let lastCreator = "";
+  while (pool.length) {
+    const nextIndex = pool.findIndex((video) => creatorKey(video) !== lastCreator);
+    const chosen = pool.splice(nextIndex >= 0 ? nextIndex : 0, 1)[0];
+    ordered.push(chosen);
+    lastCreator = creatorKey(chosen);
+  }
+  return ordered;
+}
+
+function rankVideos(videos, { seen, interests }, subscribedSet = new Set()) {
   const seenRank = new Map(seen.map((id, index) => [id, index]));
-  const score = (video) => interests.reduce((total, item) => total +
-    (creatorKey(item) === creatorKey(video) ? 2 : 0) + (item.topic === video.topic ? 1 : 0), 0);
-  return [...videos].sort((first, second) => {
-    const firstSeen = seenRank.get(first.id);
-    const secondSeen = seenRank.get(second.id);
-    if (firstSeen !== undefined || secondSeen !== undefined) {
-      return (secondSeen ?? Infinity) - (firstSeen ?? Infinity);
-    }
-    return score(second) - score(first);
-  });
+  const score = (video) => {
+    const interestScore = interests.reduce((total, item) => total +
+      (creatorKey(item) === creatorKey(video) ? 3 : 0) + (item.topic === video.topic ? 1 : 0), 0);
+    const subscribedBonus = video.subscribed || subscribedSet.has(video.channelId) ? 2.5 : 0;
+    const freshBonus = starterVideos.has(video.id) ? 0 : 1.5;
+    return interestScore + subscribedBonus + freshBonus;
+  };
+
+  const unseen = [];
+  const previouslySeen = [];
+  for (const video of videos) {
+    if (seenRank.has(video.id)) previouslySeen.push(video);
+    else unseen.push(video);
+  }
+
+  unseen.sort((first, second) => score(second) - score(first));
+  previouslySeen.sort((first, second) => (seenRank.get(second.id) ?? 0) - (seenRank.get(first.id) ?? 0));
+
+  return [...spreadCreators(unseen), ...spreadCreators(previouslySeen)];
 }
 
 function mergeVideos(existing, incoming) {
   const videoMap = new Map(existing.map((video) => [video.id, video]));
   for (const video of incoming) {
-    const curated = videoMap.get(video.id);
-    videoMap.set(video.id, curated ? { ...video, ...curated } : video);
+    const prev = videoMap.get(video.id);
+    videoMap.set(video.id, prev ? { ...prev, ...video, subscribed: Boolean(prev.subscribed || video.subscribed) } : video);
   }
   return [...videoMap.values()];
 }
@@ -78,31 +113,46 @@ function formatTime(seconds) {
 }
 
 export default function ShortsFeed({ userId, onClose, onBankTime }) {
+  const { subscribedChannels } = useYoutubeSession();
+  const enabledChannelIds = useMemo(
+    () => subscribedChannels
+      .filter((channel) => channel?.enabled !== false && /^UC[\w-]{22}$/.test(channel.channelId || channel.id))
+      .map((channel) => channel.channelId || channel.id),
+    [subscribedChannels],
+  );
+  const enabledChannelSet = useMemo(() => new Set(enabledChannelIds), [enabledChannelIds]);
+  const channelsKey = enabledChannelIds.join(",");
+
   const storageKey = `jp_japanese_shorts_v1:${userId || "local"}`;
-  const cacheKey = `${storageKey}:catalogue`;
+  const cacheKey = `${storageKey}:catalogue_v2`;
   const timerKey = `${storageKey}:timer`;
   const [preferences, setPreferences] = useState(() => readPreferences(storageKey));
   const preferencesRef = useRef(preferences);
   const [catalogue, setCatalogue] = useState(() => {
     const saved = readStorage(cacheKey);
     const cached = Date.now() - saved?.at < VIDEO_CACHE_MS && Array.isArray(saved.videos) ? saved.videos : [];
-    return rankVideos(mergeVideos(japaneseShorts, cached), preferences);
+    return rankVideos(mergeVideos(japaneseShorts, cached), preferences, enabledChannelSet);
   });
   const [videoId, setVideoId] = useState("");
   const [unavailable, setUnavailable] = useState(() => new Set());
   const [menuOpen, setMenuOpen] = useState(false);
-  const [cursor, setCursor] = useState({ source: 0 });
+  const [cursor, setCursor] = useState({ batch: 0, round: 0, pageTokens: {}, channelsKey });
   const [refillError, setRefillError] = useState("");
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor(Number(readStorage(timerKey)) || 0)));
+  const [hiddenToast, setHiddenToast] = useState(null);
+  const [heartBurst, setHeartBurst] = useState(0);
   const elapsedRef = useRef(seconds);
   const dialogRef = useRef(null);
   const exitRef = useRef(null);
   const stageRef = useRef(null);
   const swipeTimer = useRef(null);
   const exitTimer = useRef(null);
-  const pointer = useRef(null);
+  const tapTimer = useRef(null);
+  const toastTimer = useRef(null);
+  const tapPointer = useRef(null);
   const lastTap = useRef(null);
   const closedRef = useRef(false);
+  const currentVideoIdRef = useRef("");
 
   const queue = catalogue.filter((video) => !isBlocked(video, preferences.blocked) && !unavailable.has(video.id));
   const index = Math.max(0, queue.findIndex((video) => video.id === videoId));
@@ -110,20 +160,58 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   const previous = getNeighbor(queue, index, -1);
   const next = getNeighbor(queue, index, 1);
   const liked = preferences.interests.some((video) => video.id === current?.id);
-  const shouldRefill = (cursor?.source === 0 && !cursor.pageToken) || queue.length - index <= 8;
+  const activeCursor = useMemo(
+    () => (cursor && cursor.channelsKey !== channelsKey
+      ? { batch: 0, round: 0, pageTokens: {}, channelsKey }
+      : cursor),
+    [channelsKey, cursor],
+  );
+  const shouldRefill = Boolean(activeCursor) && (
+    (activeCursor.batch === 0 && activeCursor.round === 0) ||
+    queue.length - index <= 12
+  );
+
+  useLayoutEffect(() => {
+    currentVideoIdRef.current = current?.id || "";
+  }, [current?.id]);
+
+  // Open the modal dialog synchronously before paint so the YouTube iframe mounts in a visible viewport.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const exitTrack = exitRef.current;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    if (dialog && !dialog.open) dialog.showModal();
+    if (exitTrack) exitTrack.scrollLeft = exitTrack.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (exitTrack) exitTrack.scrollLeft = exitTrack.clientWidth;
+      const stage = stageRef.current;
+      if (stage) stage.scrollTop = stage.clientHeight;
+    });
+    if (exitTrack) observer.observe(exitTrack);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(swipeTimer.current);
+      window.clearTimeout(exitTimer.current);
+      window.clearTimeout(tapTimer.current);
+      window.clearTimeout(toastTimer.current);
+      if (dialog?.open) dialog.close();
+      document.body.style.overflow = overflow;
+    };
+  }, []);
 
   const savePreferences = useCallback((update) => {
-    const next = update(preferencesRef.current);
-    preferencesRef.current = next;
-    setPreferences(next);
-    writeStorage(storageKey, next);
-    return next;
+    const nextPrefs = update(preferencesRef.current);
+    preferencesRef.current = nextPrefs;
+    setPreferences(nextPrefs);
+    writeStorage(storageKey, nextPrefs);
+    return nextPrefs;
   }, [storageKey]);
 
   const rememberSeen = useCallback((id) => {
-    savePreferences((previous) => ({
-      ...previous,
-      seen: [id, ...previous.seen.filter((seenId) => seenId !== id)].slice(0, 1000),
+    savePreferences((previousPrefs) => ({
+      ...previousPrefs,
+      seen: [id, ...previousPrefs.seen.filter((seenId) => seenId !== id)].slice(0, 1500),
     }));
   }, [savePreferences]);
 
@@ -142,7 +230,10 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     status,
     ready,
     isPlaying,
+    hasStarted,
     soundOn,
+    needsSoundTap,
+    unmuteAndPlay,
     toggleSound,
     retry,
     flushPlayback,
@@ -151,23 +242,49 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   } = useShortsPlayer(current?.id || "", sampleTimer, true);
 
   useEffect(() => {
-    if (!cursor || !shouldRefill || refillError) return;
+    if (!activeCursor || !shouldRefill || refillError) return;
     const controller = new AbortController();
 
     async function refill() {
       try {
-        const response = await fetch(`/api/youtube/shorts?${new URLSearchParams(cursor)}`, { signal: controller.signal });
+        const response = await fetch("/api/youtube/shorts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            channels: enabledChannelIds,
+            batch: activeCursor.batch,
+            round: activeCursor.round,
+            pageTokens: activeCursor.pageTokens,
+          }),
+          signal: controller.signal,
+        });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error);
         if (controller.signal.aborted) return;
-        setCatalogue((previous) => mergeVideos(previous, rankVideos(payload.videos, preferencesRef.current)));
-        const cached = readStorage(cacheKey);
-        const cacheIsFresh = Date.now() - cached?.at < VIDEO_CACHE_MS && Array.isArray(cached.videos);
-        writeStorage(cacheKey, {
-          at: cacheIsFresh ? cached.at : Date.now(),
-          videos: mergeVideos(cacheIsFresh ? cached.videos : [], payload.videos).slice(-800),
-        });
-        setCursor(payload.next);
+
+        if (Array.isArray(payload.videos) && payload.videos.length) {
+          setCatalogue((previousCatalogue) => {
+            const merged = mergeVideos(previousCatalogue, payload.videos);
+            const activeId = currentVideoIdRef.current || previousCatalogue[0]?.id;
+            const currentPos = previousCatalogue.findIndex((video) => video.id === activeId);
+            if (currentPos < 0) {
+              return rankVideos(merged, preferencesRef.current, enabledChannelSet);
+            }
+            const head = previousCatalogue.slice(0, currentPos + 1);
+            const headIds = new Set(head.map((video) => video.id));
+            const tail = merged.filter((video) => !headIds.has(video.id));
+            return [...head, ...rankVideos(tail, preferencesRef.current, enabledChannelSet)];
+          });
+
+          const cached = readStorage(cacheKey);
+          const cacheIsFresh = Date.now() - cached?.at < VIDEO_CACHE_MS && Array.isArray(cached.videos);
+          writeStorage(cacheKey, {
+            at: cacheIsFresh ? cached.at : Date.now(),
+            videos: mergeVideos(cacheIsFresh ? cached.videos : [], payload.videos).slice(-1200),
+          });
+        }
+
+        setCursor(payload.next ? { ...payload.next, channelsKey } : null);
       } catch (error) {
         if (!controller.signal.aborted) setRefillError(error.message || "More Shorts could not be loaded.");
       }
@@ -175,29 +292,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
 
     void refill();
     return () => controller.abort();
-  }, [cacheKey, cursor, refillError, shouldRefill]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const exitTrack = exitRef.current;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    dialog.showModal();
-    exitTrack.scrollLeft = exitTrack.clientWidth;
-    const observer = new ResizeObserver(() => {
-      exitTrack.scrollLeft = exitTrack.clientWidth;
-      const stage = stageRef.current;
-      if (stage) stage.scrollTop = stage.clientHeight;
-    });
-    observer.observe(exitTrack);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(swipeTimer.current);
-      window.clearTimeout(exitTimer.current);
-      dialog.close();
-      document.body.style.overflow = overflow;
-    };
-  }, []);
+  }, [activeCursor, cacheKey, channelsKey, enabledChannelIds, enabledChannelSet, refillError, shouldRefill]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -207,9 +302,9 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   useEffect(() => {
     if (!current || status !== "unavailable") return;
     const timeout = window.setTimeout(() => {
-      setUnavailable((previous) => new Set([...previous, current.id]));
+      setUnavailable((previousUnavailable) => new Set([...previousUnavailable, current.id]));
       if (next) setVideoId(next.id);
-    }, 600);
+    }, 500);
     return () => window.clearTimeout(timeout);
   }, [current, next, status]);
 
@@ -221,9 +316,10 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
       return;
     }
     window.clearTimeout(swipeTimer.current);
+    window.clearTimeout(tapTimer.current);
     pausePlayback();
     if (status === "unavailable") setUnavailable((blocked) => new Set([...blocked, current.id]));
-    else if (isPlaying || status === "playing") rememberSeen(current.id);
+    else if (isPlaying || hasStarted) rememberSeen(current.id);
     setVideoId(target.id);
   }
 
@@ -231,7 +327,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     if (closedRef.current) return;
     closedRef.current = true;
     pausePlayback();
-    if (current && (isPlaying || status === "playing")) rememberSeen(current.id);
+    if (current && (isPlaying || hasStarted)) rememberSeen(current.id);
     if (elapsedRef.current >= 1) writeStorage(timerKey, Math.floor(elapsedRef.current));
     onClose();
   }
@@ -242,8 +338,8 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     if (Math.abs(stage.scrollTop - stage.clientHeight) < 2) return;
     swipeTimer.current = window.setTimeout(() => {
       const distance = stage.scrollTop - stage.clientHeight;
-      if (Math.abs(distance) >= stage.clientHeight * 0.55) navigate(distance > 0 ? 1 : -1);
-    }, 90);
+      if (Math.abs(distance) >= stage.clientHeight * 0.45) navigate(distance > 0 ? 1 : -1);
+    }, 70);
   }
 
   function handleExitScroll(event) {
@@ -252,20 +348,23 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     if (Math.abs(track.scrollLeft - track.clientWidth) < 2) return;
     exitTimer.current = window.setTimeout(() => {
       if (track.scrollLeft < track.clientWidth * 0.45) close();
-    }, 90);
+    }, 80);
   }
 
   function likeCurrent(allowUnlike = false) {
     if (!current || (liked && !allowUnlike)) return;
-    const nextPreferences = savePreferences((previous) => ({
-      ...previous,
-      interests: liked ? previous.interests.filter((item) => item.id !== current.id)
-        : [{ id: current.id, creator: current.creator, topic: current.topic }, ...previous.interests].slice(0, 200),
+    const nextPreferences = savePreferences((previousPrefs) => ({
+      ...previousPrefs,
+      interests: liked ? previousPrefs.interests.filter((item) => item.id !== current.id)
+        : [{ id: current.id, creator: current.creator, topic: current.topic }, ...previousPrefs.interests].slice(0, 200),
     }));
     setVideoId(current.id);
-    setCatalogue((previous) => {
-      const position = previous.findIndex((video) => video.id === current.id) + 1;
-      return [...previous.slice(0, position), ...rankVideos(previous.slice(position), nextPreferences)];
+    setCatalogue((previousCatalogue) => {
+      const position = previousCatalogue.findIndex((video) => video.id === current.id) + 1;
+      return [
+        ...previousCatalogue.slice(0, position),
+        ...rankVideos(previousCatalogue.slice(position), nextPreferences, enabledChannelSet),
+      ];
     });
   }
 
@@ -274,9 +373,25 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     pausePlayback();
     const blocked = { key: creatorKey(current), name: current.creator, channelId: current.channelId || "" };
     const nextCreator = [...queue.slice(index + 1), ...queue.slice(0, index)].find((video) => !isBlocked(video, [blocked]));
-    savePreferences((previous) => ({ ...previous, blocked: [...previous.blocked, blocked] }));
+    savePreferences((previousPrefs) => ({
+      ...previousPrefs,
+      blocked: [...previousPrefs.blocked.filter((item) => item.key !== blocked.key), blocked],
+    }));
     setVideoId(nextCreator?.id || "");
     setMenuOpen(false);
+    setHiddenToast(blocked);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setHiddenToast(null), 4500);
+  }
+
+  function undoHideCreator(entry) {
+    if (!entry) return;
+    window.clearTimeout(toastTimer.current);
+    setHiddenToast(null);
+    savePreferences((previousPrefs) => ({
+      ...previousPrefs,
+      blocked: previousPrefs.blocked.filter((item) => item.key !== entry.key),
+    }));
   }
 
   function resetTimer() {
@@ -296,28 +411,43 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     onBankTime(completed);
   }
 
-  function onPointerDown(event) {
-    if (!event.isPrimary || event.target.closest("button, a, [data-shorts-scroll]")) return;
-    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  function handleVideoPointerDown(event) {
+    if (!event.isPrimary) return;
+    tapPointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() };
   }
 
-  function onPointerUp(event) {
-    const start = pointer.current;
-    pointer.current = null;
+  function handleVideoPointerUp(event) {
+    const start = tapPointer.current;
+    tapPointer.current = null;
     if (!start || start.id !== event.pointerId) return;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (dx > 55 && dx > Math.abs(dy) * 1.25) close();
-    else if (Math.abs(dy) >= 45 && Math.abs(dy) > Math.abs(dx) * 1.25) navigate(dy < 0 ? 1 : -1);
-    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-      const now = performance.now();
-      const previous = lastTap.current;
-      if (previous && now - previous.time < 320 && Math.hypot(start.x - previous.x, start.y - previous.y) < 28) {
-        likeCurrent();
-        lastTap.current = null;
-      } else lastTap.current = { ...start, time: now };
+    const distance = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    const duration = performance.now() - start.time;
+    if (distance > 10 || duration > 320) return;
+
+    if (needsSoundTap) {
+      unmuteAndPlay();
+      return;
     }
+
+    const now = performance.now();
+    const previousTap = lastTap.current;
+    if (previousTap && now - previousTap.time < 260 && Math.hypot(start.x - previousTap.x, start.y - previousTap.y) < 36) {
+      window.clearTimeout(tapTimer.current);
+      lastTap.current = null;
+      likeCurrent(false);
+      setHeartBurst((count) => count + 1);
+      return;
+    }
+
+    lastTap.current = { ...start, time: now };
+    window.clearTimeout(tapTimer.current);
+    tapTimer.current = window.setTimeout(() => {
+      lastTap.current = null;
+      togglePlayback();
+    }, 240);
   }
+
+  const isFromSubscribed = Boolean(current && (current.subscribed || enabledChannelSet.has(current.channelId)));
 
   return createPortal(
     <dialog
@@ -325,11 +455,12 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
       aria-label="Japanese Shorts"
       className={styles.feed}
       onCancel={(event) => { event.preventDefault(); close(); }}
-      onPointerDown={onPointerDown}
-      onPointerUp={onPointerUp}
-      onPointerCancel={() => { pointer.current = null; }}
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") close();
+        if (event.key === " ") {
+          event.preventDefault();
+          togglePlayback();
+        }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           navigate(event.key === "ArrowDown" ? 1 : -1);
@@ -345,15 +476,40 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
                 <div className={styles.poster} style={{ backgroundImage: thumbnail(previous) }} />
               </div>
               <div className={styles.slot} aria-label={current?.title}>
-                <div className={styles.poster} style={{ backgroundImage: thumbnail(current) }} />
-                <div ref={hostRef} className={`${styles.player} ${current ? "" : styles.hidden}`} />
+                <div
+                  ref={hostRef}
+                  className={`${styles.player} ${current ? "" : styles.hidden} ${status === "tap" ? styles.playerInteractive : ""}`}
+                />
+                <div
+                  className={`${styles.poster} ${styles.activePoster} ${hasStarted && current ? styles.posterFadeOut : ""}`}
+                  style={{ backgroundImage: thumbnail(current) }}
+                  aria-hidden="true"
+                />
+                {current && status !== "tap" && (
+                  <div
+                    className={styles.gestureLayer}
+                    onPointerDown={handleVideoPointerDown}
+                    onPointerUp={handleVideoPointerUp}
+                    onPointerCancel={() => { tapPointer.current = null; }}
+                  />
+                )}
+                {current && hasStarted && !isPlaying && status === "paused" && (
+                  <div className={styles.pauseBadge} aria-hidden="true">
+                    <Play size={30} fill="currentColor" />
+                  </div>
+                )}
+                {heartBurst > 0 && (
+                  <div key={heartBurst} className={styles.heartBurst} aria-hidden="true">
+                    <Heart size={74} fill="currentColor" />
+                  </div>
+                )}
                 {!current && <p className={styles.empty}>No more clips from your current creators.</p>}
               </div>
               <div className={styles.slot} aria-hidden="true">
                 <div className={styles.poster} style={{ backgroundImage: thumbnail(next) }} />
               </div>
             </div>
-            <div className={styles.exitEdge} aria-hidden="true" />
+
             <button
               type="button"
               className={`${styles.overlayButton} ${styles.closeButton}`}
@@ -362,6 +518,37 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
             >
               <ChevronLeft size={22} />
             </button>
+
+            {needsSoundTap && current && (
+              <button
+                type="button"
+                className={styles.soundPrompt}
+                onClick={unmuteAndPlay}
+              >
+                <VolumeX size={16} />
+                <span>Tap for sound</span>
+              </button>
+            )}
+
+            {current && (
+              <div className={styles.metaOverlay}>
+                <div className={styles.creatorRow}>
+                  <span className={styles.creatorName}>{current.creator}</span>
+                  {isFromSubscribed && <span className={styles.subscribedPill}>Subscribed</span>}
+                </div>
+                <p className={styles.videoTitle}>{current.title}</p>
+              </div>
+            )}
+
+            {hiddenToast && (
+              <div className={styles.toast} role="status">
+                <span>Won&apos;t show {hiddenToast.name} again</span>
+                <button type="button" className={styles.toastUndo} onClick={() => undoHideCreator(hiddenToast)}>
+                  Undo
+                </button>
+              </div>
+            )}
+
             <aside className={styles.rail} aria-label="Shorts controls">
               <button
                 type="button"
@@ -385,7 +572,17 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
               <button
                 type="button"
                 className={styles.overlayButton}
-                aria-label="Manage creators"
+                aria-label={current ? `Don't show ${current.creator} again` : "Don't show this creator again"}
+                title="Don't show this creator again"
+                onClick={hideCreator}
+                disabled={!current}
+              >
+                <UserX size={20} />
+              </button>
+              <button
+                type="button"
+                className={styles.overlayButton}
+                aria-label="Manage hidden creators"
                 aria-expanded={menuOpen}
                 onClick={() => setMenuOpen(!menuOpen)}
               >
@@ -405,12 +602,15 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
 
           {menuOpen && (
             <section className={styles.menu} aria-label="Manage creators">
-              {current && <button type="button" onClick={hideCreator}>Hide {current.creator}</button>}
+              {current && <button type="button" onClick={hideCreator}>Don&apos;t show {current.creator} again</button>}
               {preferences.blocked.map((creator) => (
-                <button type="button" key={creator.key} onClick={() => savePreferences((previous) => ({
-                  ...previous, blocked: previous.blocked.filter((item) => item.key !== creator.key),
+                <button type="button" key={creator.key} onClick={() => savePreferences((previousPrefs) => ({
+                  ...previousPrefs, blocked: previousPrefs.blocked.filter((item) => item.key !== creator.key),
                 }))}>Unhide {creator.name}</button>
               ))}
+              {!preferences.blocked.length && !refillError && (
+                <p className={styles.menuNote}>Hidden creators will show up here if you want to unhide them.</p>
+              )}
               {refillError && <button type="button" onClick={() => setRefillError("")}>Retry loading more Shorts</button>}
             </section>
           )}

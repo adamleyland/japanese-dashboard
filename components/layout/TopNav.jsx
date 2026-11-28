@@ -5,6 +5,7 @@ import { BookOpenText, Film, LayoutDashboard } from "lucide-react";
 import { useWebHaptics } from "web-haptics/react";
 import NavigationBar from "@/components/layout/NavigationBar";
 import CalendarPopover from "@/components/layout/CalendarPopover";
+import { preloadYouTubePlayerApi } from "@/components/features/listening/shorts/useShortsPlayer";
 
 const MODULE_ACCENT_COLORS = {
   listening: "#eab308",
@@ -40,6 +41,10 @@ export default function TopNav({
     () => formatTodayLabel(isCompact),
     [isCompact],
   );
+
+  useEffect(() => {
+    if (isMobile) preloadYouTubePlayerApi();
+  }, [isMobile]);
 
   useEffect(() => {
     if (!calendarOpen) {

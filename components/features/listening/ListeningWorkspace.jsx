@@ -621,7 +621,7 @@ export default function ListeningWorkspace({
         <div ref={playerHostRef} style={styles.playerFrame} />
         {showMobileLandscapeFocusOverlay ? (
           renderMobileLandscapeFocusControls()
-        ) : (
+        ) : !isMobile || focusMode ? (
           <button
             type="button"
             style={focusModeButtonStyle}
@@ -629,7 +629,7 @@ export default function ListeningWorkspace({
           >
             <InlinePlayerCloseIcon size={isMobile ? 18 : 14} />
           </button>
-        )}
+        ) : null}
       </div>
 
       {!showMobileLandscapeFocusOverlay ? (
