@@ -335,7 +335,7 @@ export default function ListeningTab({
   const [isMounted, setIsMounted] = useState(false);
   const [preferredYoutubeVideos, setPreferredYoutubeVideos] = useState([]);
   const isYoutubeMode = workspaceSource === "youtube";
-  const playerCanMount = !isYoutubeMode || (connectionStatus !== "connecting" && connectionStatus !== "restoring" && playbackList.length > 0 && Boolean(selectedVideo?.id));
+  const playerCanMount = !isYoutubeMode || (connectionStatus !== "connecting" && playbackList.length > 0 && Boolean(selectedVideo?.id));
 
   const safeVideoId = selectedVideo?.id || selectedVideoId || DEFAULT_VIDEO_ID;
   const playbackResumeVideoId = playbackState?.selectedVideoId || safeVideoId;

@@ -53,22 +53,6 @@ function deriveGoogleProviderExpiry() {
   return new Date(Date.now() + 55 * 60 * 1000).toISOString();
 }
 
-function mergeSupabaseSession(primarySession, fallbackSession) {
-  if (!primarySession && !fallbackSession) {
-    return null;
-  }
-
-  return {
-    ...(fallbackSession || {}),
-    ...(primarySession || {}),
-    user: primarySession?.user || fallbackSession?.user || null,
-    provider_token: primarySession?.provider_token || fallbackSession?.provider_token || "",
-    provider_refresh_token:
-      primarySession?.provider_refresh_token || fallbackSession?.provider_refresh_token || "",
-    granted_scopes: primarySession?.granted_scopes || fallbackSession?.granted_scopes || "",
-  };
-}
-
 export async function GET(request) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
@@ -160,76 +144,48 @@ export async function GET(request) {
     });
   }
 
-  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-
-  if (sessionError) {
-    logAuthError(
-      "Callback",
-      "Failed to read Supabase session after Google auth callback",
-      sessionError,
-    );
+  const session = exchangeData?.session;
+  if (!session?.user?.id) {
+    return redirectWithCookies(request, pendingCookies, { auth_error: "missing_session" });
   }
 
-  const exchangedSession = exchangeData?.session ?? null;
-  const session = mergeSupabaseSession(exchangedSession, sessionData?.session ?? null);
-  const providerToken = session?.provider_token || "";
-  const providerRefreshToken = session?.provider_refresh_token || "";
-  logAuthInfo("Callback", "Google auth callback session restored", {
-    session: summarizeSupabaseSession(session),
-    exchangeSession: summarizeSupabaseSession(exchangedSession),
-    fallbackSession: summarizeSupabaseSession(sessionData?.session ?? null),
-    grantedScopes: session?.granted_scopes || "",
-    hasProviderToken: Boolean(providerToken),
-    hasProviderRefreshToken: Boolean(providerRefreshToken),
-  });
+  await ensureUserProfile(session.user, supabase);
 
-  if (!providerToken) {
-    logAuthError(
-      "Callback",
-      "Google auth callback completed without a provider access token",
-      null,
-      {
-        grantedScopes: session?.granted_scopes || "",
-        hasSession: Boolean(session),
-        hasUser: Boolean(session?.user?.id),
-      },
-    );
-  }
-
-  if (session?.user?.id) {
-    const ensuredProfile = await ensureUserProfile(session.user, supabase);
-    logAuthInfo("Callback", "Profile bootstrap completed for Google auth callback", {
-      userId: session.user.id,
-      hasProfile: Boolean(ensuredProfile),
+  if (!session.provider_token) {
+    logAuthError("Callback", "Google auth completed without a provider access token");
+    return redirectWithCookies(request, pendingCookies, {
+      auth_error: "youtube_token_missing",
+      auth_message: "Google did not return YouTube access. Reconnect YouTube and allow access to your account.",
     });
-    try {
-      await upsertGoogleOAuthTokens({
-        userId: session.user.id,
-        email: session.user.email ?? null,
-        providerToken,
-        providerRefreshToken,
-        tokenType: "Bearer",
-        scope: session?.granted_scopes || "",
-        expiresAt: providerToken ? deriveGoogleProviderExpiry() : null,
-      });
-      logAuthInfo("Callback", "Persisted Google OAuth tokens for YouTube", {
-        userId: session.user.id,
-        hasProviderToken: Boolean(providerToken),
-        hasProviderRefreshToken: Boolean(providerRefreshToken),
-        grantedScopes: session?.granted_scopes || "",
-      });
-    } catch (tokenPersistError) {
-      logAuthError(
-        "Callback",
-        "Failed to persist Google OAuth tokens to private storage",
-        tokenPersistError,
-      );
-    }
-  } else {
-    logAuthError("Callback", "Missing session user after Google auth callback");
   }
 
-  return redirectWithCookies(request, pendingCookies, {
-    auth_status: "google_authenticated",
-  });
+  try {
+    const stored = await upsertGoogleOAuthTokens({
+      userId: session.user.id,
+      email: session.user.email ?? null,
+      providerToken: session.provider_token,
+      providerRefreshToken: session.provider_refresh_token,
+      tokenType: "Bearer",
+      scope: session.granted_scopes || "",
+      expiresAt: deriveGoogleProviderExpiry(),
+    });
+    logAuthInfo("Callback", "Persisted Google OAuth tokens for YouTube", {
+      session: summarizeSupabaseSession(session),
+      hasStoredRefreshToken: Boolean(stored?.refresh_token),
+    });
+    if (!stored?.refresh_token) {
+      return redirectWithCookies(request, pendingCookies, {
+        auth_status: "google_authenticated",
+        auth_message: "Google granted YouTube access for this session. Reconnect YouTube to enable automatic refresh.",
+      });
+    }
+  } catch (tokenPersistError) {
+    logAuthError("Callback", "Failed to persist Google OAuth tokens to private storage", tokenPersistError);
+    return redirectWithCookies(request, pendingCookies, {
+      auth_error: "youtube_token_storage_failed",
+      auth_message: "Google sign-in succeeded, but YouTube access could not be saved. Reconnect YouTube to try again.",
+    });
+  }
+
+  return redirectWithCookies(request, pendingCookies, { auth_status: "google_authenticated" });
 }

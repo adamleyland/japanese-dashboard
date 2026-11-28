@@ -20,9 +20,7 @@ import {
   clearGoogleAuthIntent,
   clearYoutubeAuthResult,
   consumeYoutubeAuthResult,
-  GOOGLE_AUTH_INTENT_STORAGE_KEY,
   YOUTUBE_CONNECT_INTENT_STORAGE_KEY,
-  YOUTUBE_AUTH_RESULT_STORAGE_KEY,
   getSafeAuthUser,
   hasIdentityAlreadyExistsUrlError,
   hasLinkedGoogleIdentity,
@@ -330,19 +328,13 @@ function hasAnyPersistedYoutubeStorage() {
     YOUTUBE_STATE_VERSION_STORAGE_KEY,
     YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY,
   ].some((storageKey) => window.localStorage.getItem(storageKey) != null) ||
-    window.sessionStorage.getItem(YOUTUBE_CONNECT_INTENT_STORAGE_KEY) != null ||
-    window.sessionStorage.getItem(GOOGLE_AUTH_INTENT_STORAGE_KEY) != null ||
-    window.sessionStorage.getItem(YOUTUBE_AUTH_RESULT_STORAGE_KEY) != null ||
     window.sessionStorage.getItem(YOUTUBE_WORKSPACE_RESUME_STORAGE_KEY) != null;
 }
 
 function clearPersistedYoutubeSession({ clearConnectIntent = false, reason = "unknown" } = {}) {
-  const clearedPkceArtifacts = clearSupabasePkceArtifacts();
   console.info("[YouTube][Mobile Storage] Clearing persisted YouTube state", {
     reason,
     clearConnectIntent,
-    clearedLocalPkceArtifacts: clearedPkceArtifacts.localStorageKeys,
-    clearedSessionPkceArtifacts: clearedPkceArtifacts.sessionStorageKeys,
   });
   removeStorageKey(YOUTUBE_SESSION_STORAGE_KEY);
   removeStorageKey(LEGACY_WATCH_STATE_STORAGE_KEY);
@@ -352,10 +344,10 @@ function clearPersistedYoutubeSession({ clearConnectIntent = false, reason = "un
   removeStorageKey(YOUTUBE_STATE_VERSION_STORAGE_KEY);
   removeStorageKey(YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY);
   removeSessionStorageKey(YOUTUBE_WORKSPACE_RESUME_STORAGE_KEY);
-  clearGoogleAuthIntent();
-  clearYoutubeAuthResult();
-
   if (clearConnectIntent) {
+    clearSupabasePkceArtifacts();
+    clearGoogleAuthIntent();
+    clearYoutubeAuthResult();
     clearYoutubeConnectIntent();
   }
 }
@@ -589,10 +581,17 @@ function buildYoutubeStatusMessage(state) {
 
 function hasFreshAccountData(currentState) {
   return Boolean(
+    hasFreshGoogleAuthorization(currentState) &&
     currentState.lastSyncedAt &&
       Date.now() - currentState.lastSyncedAt < ACCOUNT_DATA_TTL_MS &&
-      (currentState.accountProfile || currentState.accountVideos.length),
+      currentState.accountVideos.length,
   );
+}
+
+function hasFreshGoogleAuthorization(state) {
+  return state.wasConnected &&
+    !state.lastError &&
+    Date.parse(state.tokenMeta?.expiresAt) > Date.now() + 60_000;
 }
 
 function hasRestorableAccountSnapshot(snapshot) {
@@ -607,7 +606,7 @@ function shouldKeepExistingQueueForPassiveBootstrap(
   currentState,
   { reason = "session-restore", forceRefresh = false, manual = false } = {},
 ) {
-  if (manual || forceRefresh || !currentState?.wasConnected || !hasRestorableAccountSnapshot(currentState)) {
+  if (manual || forceRefresh || !hasFreshGoogleAuthorization(currentState) || !currentState.accountVideos.length) {
     return false;
   }
 
@@ -665,13 +664,14 @@ function resolveVideoSelection(videos, currentState, { preserveSelectedVideo = t
 export function YoutubeSessionProvider({ children }) {
   const [authUserId, setAuthUserId] = useState("");
   const [authResolved, setAuthResolved] = useState(false);
+  const [googleIdentityLinked, setGoogleIdentityLinked] = useState(false);
   const [state, setState] = useState(createDefaultState);
   const stateRef = useRef(state);
   const autoBootstrapKeyRef = useRef("");
   const connectPromiseRef = useRef(null);
+  const reconnectPromiseRef = useRef(null);
+  const accountRequestVersionRef = useRef(0);
   const lastAuthResumeCheckRef = useRef(0);
-  const storageInvalidatedRef = useRef(false);
-  const storageNeedsSupabaseRebuildRef = useRef(false);
   const authResultHandledRef = useRef(false);
 
   useEffect(() => {
@@ -785,52 +785,6 @@ export function YoutubeSessionProvider({ children }) {
     return [];
   }, []);
 
-  const markSessionDisconnected = useCallback(
-    ({
-      clearPersistentConnection = false,
-      preserveConnectIntent = false,
-      nextError,
-      nextAuthMessage = "",
-      cause = "",
-    } = {}) => {
-      if (cause) {
-        console.info("[YouTube] Session marked disconnected", {
-          clearPersistentConnection,
-          preserveConnectIntent,
-          nextError,
-          cause,
-        });
-      }
-
-      if (clearPersistentConnection) {
-        clearPersistedYoutubeSession();
-        if (!preserveConnectIntent) {
-          clearYoutubeConnectIntent();
-        }
-        autoBootstrapKeyRef.current = "";
-        resetBootstrapRuntime();
-      }
-
-      setState((currentState) => ({
-        ...currentState,
-        connectionStatus: "disconnected",
-        wasConnected: clearPersistentConnection ? false : currentState.wasConnected,
-        accessToken: "",
-        tokenMeta: null,
-        accountProfile: clearPersistentConnection ? null : currentState.accountProfile,
-        subscribedChannels: clearPersistentConnection
-          ? normalizeSeededChannels()
-          : currentState.subscribedChannels,
-        accountVideos: clearPersistentConnection ? [] : currentState.accountVideos,
-        lastAuthMessage: nextAuthMessage,
-        lastError:
-          nextError ??
-          (clearPersistentConnection ? "reconnect-required" : currentState.lastError),
-      }));
-    },
-    [],
-  );
-
   const fetchYoutubeAccountSnapshot = useCallback(async ({
     reason = "refresh",
     caller = "unknown",
@@ -877,6 +831,7 @@ export function YoutubeSessionProvider({ children }) {
       method: "GET",
       cache: "no-store",
       credentials: "same-origin",
+      signal: AbortSignal.timeout(30000),
     });
     const payload = await response.json().catch(() => null);
 
@@ -926,6 +881,7 @@ export function YoutubeSessionProvider({ children }) {
 
   const refreshYoutubeAccountData = useCallback(
     async (options = {}) => {
+      const requestVersion = accountRequestVersionRef.current;
       try {
         const currentSnapshotState = stateRef.current;
         const selectedChannelIds =
@@ -951,6 +907,8 @@ export function YoutubeSessionProvider({ children }) {
             : [],
         });
 
+        if (requestVersion !== accountRequestVersionRef.current) return { ok: false, skipped: true };
+
         if (snapshot?.quotaExceeded) {
           setState((currentState) => ({
             ...currentState,
@@ -975,7 +933,10 @@ export function YoutubeSessionProvider({ children }) {
 
         setState((currentState) => {
           const preserveSelectedVideo = options.preserveSelectedVideo !== false;
-          const resolvedSelection = resolveVideoSelection(queueVideos, currentState, {
+          const nextQueue = (options.keepExistingQueue || !queueVideos.length) && currentState.accountVideos.length
+            ? currentState.accountVideos
+            : queueVideos;
+          const resolvedSelection = resolveVideoSelection(nextQueue, currentState, {
             preserveSelectedVideo,
           });
           const currentExcludedChannelIds = normalizeExcludedChannelIds(
@@ -1015,7 +976,7 @@ export function YoutubeSessionProvider({ children }) {
             accountProfile: snapshot.accountProfile || currentState.accountProfile,
             excludedChannelIds: currentExcludedChannelIds,
             subscribedChannels: nextSubscribedChannels,
-            accountVideos: queueVideos,
+            accountVideos: nextQueue,
             selectedVideoId: nextSelectedVideoId,
             playbackState: {
               ...currentState.playbackState,
@@ -1033,8 +994,6 @@ export function YoutubeSessionProvider({ children }) {
         if (hasYoutubeConnectIntent()) {
           console.info("[YouTube] Clearing connect intent after successful account bootstrap");
         }
-        storageInvalidatedRef.current = false;
-        storageNeedsSupabaseRebuildRef.current = false;
         clearYoutubeConnectIntent();
 
         return {
@@ -1049,61 +1008,21 @@ export function YoutubeSessionProvider({ children }) {
           code: error?.code || "",
           source: error?.source || "",
         });
-        const status = Number(error?.status || 0);
-        const code = error?.code || "";
-
-        if (code === "supabase_session_missing") {
-          markSessionDisconnected({
-            clearPersistentConnection: true,
-            nextError: "youtube-refresh-failed",
-            cause: "supabase-session-missing",
-          });
-        } else if (
-          code === "google_refresh_token_missing" ||
-          code === "google_refresh_failed" ||
-          code === "google_refresh_not_configured"
-        ) {
-          const authState = await readFreshSupabaseAuthState({ forceRefresh: true });
-          const hasGoogleIdentity = hasLinkedGoogleIdentity(authState.user);
-          const currentState = stateRef.current;
-          console.warn("[YouTube] Google token refresh failed during bootstrap", {
-            code,
-            hasGoogleIdentity,
-            authSession: summarizeSupabaseSession(authState.session),
-            googleIdentitySummary: summarizeGoogleIdentities(authState.user),
-            hasRestorableAccountSnapshot: hasRestorableAccountSnapshot(currentState),
-          });
-
-          if (hasGoogleIdentity && hasRestorableAccountSnapshot(currentState)) {
-            clearYoutubeConnectIntent();
-            setState((stateBeforeRecovery) => ({
-              ...stateBeforeRecovery,
-              connectionStatus: "connected",
-              wasConnected: true,
-              lastAuthMessage: "",
-              lastError: "reconnect-required",
-            }));
-          } else {
-            markSessionDisconnected({
-              clearPersistentConnection: true,
-              nextError: "reconnect-required",
-              cause: code,
-            });
-          }
-        } else if (status >= 500 || !status) {
-          markSessionDisconnected({
-            clearPersistentConnection: false,
-            nextError: "youtube-refresh-failed",
-            cause: code || "temporary-youtube-failure",
-          });
-        } else {
-          setState((currentState) => ({
-            ...currentState,
-            connectionStatus: currentState.wasConnected ? "connected" : "disconnected",
-            lastAuthMessage: "",
-            lastError: "youtube-refresh-failed",
-          }));
+        if (requestVersion !== accountRequestVersionRef.current) {
+          return { ok: false, skipped: true };
         }
+
+        const code = error?.code || "";
+        const needsReconnect = code === "google_reconnect_required" || code === "google_refresh_token_missing";
+        if (needsReconnect) clearYoutubeConnectIntent();
+        setState((currentState) => ({
+          ...currentState,
+          connectionStatus: currentState.wasConnected && currentState.accountVideos.length
+            ? "connected"
+            : "disconnected",
+          lastAuthMessage: code ? error.message : "YouTube is temporarily unavailable. Try refreshing the queue shortly.",
+          lastError: needsReconnect ? "reconnect-required" : "youtube-refresh-failed",
+        }));
 
         return {
           ok: false,
@@ -1111,7 +1030,7 @@ export function YoutubeSessionProvider({ children }) {
         };
       }
     },
-    [fetchYoutubeAccountSnapshot, markSessionDisconnected],
+    [fetchYoutubeAccountSnapshot],
   );
 
   const runYoutubeBootstrap = useCallback(
@@ -1211,6 +1130,7 @@ export function YoutubeSessionProvider({ children }) {
 
         if (
           bootstrapRuntime.lastResult === "failed" &&
+          reason !== "online-resume" &&
           now - bootstrapRuntime.lastCompletedAt < AUTO_BOOTSTRAP_FAILURE_COOLDOWN_MS
         ) {
           logYoutubeBootstrap({
@@ -1261,10 +1181,13 @@ export function YoutubeSessionProvider({ children }) {
         caller,
         preserveSelectedVideo,
         reason,
+        keepExistingQueue: !manual && reason !== "google-auth-return",
       })
         .then((result) => {
-          bootstrapRuntime.lastCompletedAt = Date.now();
-          bootstrapRuntime.lastResult = result?.ok ? "success" : "failed";
+          if (bootstrapRuntime.promise === requestPromise) {
+            bootstrapRuntime.lastCompletedAt = Date.now();
+            bootstrapRuntime.lastResult = result?.ok ? "success" : "failed";
+          }
 
           logYoutubeBootstrap({
             phase: result?.ok ? "end" : "fail",
@@ -1302,10 +1225,8 @@ export function YoutubeSessionProvider({ children }) {
         reason,
       });
       clearAuthCallbackUrlParams();
-      autoBootstrapKeyRef.current = "";
+      accountRequestVersionRef.current += 1;
       resetBootstrapRuntime();
-      storageInvalidatedRef.current = true;
-      storageNeedsSupabaseRebuildRef.current = true;
 
       setState((currentState) => ({
         ...createDefaultState(),
@@ -1316,79 +1237,17 @@ export function YoutubeSessionProvider({ children }) {
     [],
   );
 
-  const requestYoutubeHardReset = useCallback(async ({
-    reason = "hard-reset",
-    caller = "YoutubeSessionProvider.requestYoutubeHardReset",
-  } = {}) => {
-    console.info("[YouTube OAuth] Hard reset request start", {
-      reason,
-      caller,
-      authUserId,
-    });
-
-    const response = await fetch("/api/youtube/account", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      credentials: "same-origin",
-      cache: "no-store",
-      body: JSON.stringify({ reason }),
-    });
-    const payload = await response.json().catch(() => null);
-
-    if (!response.ok) {
-      throw createRequestError(
-        payload?.message || "Failed to clear previous YouTube authorization.",
-        response.status,
-        {
-          code: payload?.code || "youtube_hard_reset_failed",
-          source: payload?.source || "google",
-        },
-      );
-    }
-
-    console.info("[YouTube OAuth] Hard reset request complete", {
-      reason,
-      caller,
-      authUserId,
-      revokedRefreshToken: Boolean(payload?.revokedRefreshToken),
-      revokedAccessToken: Boolean(payload?.revokedAccessToken),
-    });
-
-    return payload;
-  }, [authUserId]);
-
   const startFreshYoutubeOAuth = useCallback(async ({
     caller = "YoutubeSessionProvider.startFreshYoutubeOAuth",
-    reason = "hard-reset",
+    reason = "manual-reconnect",
   } = {}) => {
-    rememberYoutubeConnectIntent();
-    clearYoutubeAuthResult();
-    const freshAuthState = await readFreshSupabaseAuthState({ forceRefresh: true });
-    const freshUser = freshAuthState.user;
-    const googleIdentitySummary = summarizeGoogleIdentities(freshUser);
-    const hasExistingGoogleIdentity = hasLinkedGoogleIdentity(freshUser);
-
-    console.info("[YouTube OAuth] Auth start", {
-      caller,
-      reason,
-      hasConnectIntent: hasYoutubeConnectIntent(),
-      authSession: summarizeSupabaseSession(freshAuthState.session),
-      hasAuthUser: Boolean(freshUser?.id),
-      hasExistingGoogleIdentity,
-      googleIdentitySummary,
-    });
-
     try {
-      const user = freshUser || (await getSafeAuthUser());
-      const shouldRefreshExistingGoogleSession =
-        Boolean(user?.id) && hasLinkedGoogleIdentity(user);
-      const { error: authError } = shouldRefreshExistingGoogleSession
+      const user = await getSafeAuthUser();
+      if (!user?.id) throw new Error("Sign in to the dashboard before connecting YouTube.");
+      clearYoutubeAuthResult();
+      const { error: authError } = hasLinkedGoogleIdentity(user)
         ? await signInWithGoogle()
-        : user?.id
-          ? await linkGoogleIdentity()
-          : await signInWithGoogle();
+        : await linkGoogleIdentity();
 
       if (authError) {
         if (isIdentityAlreadyExistsAuthError(authError)) {
@@ -1431,7 +1290,7 @@ export function YoutubeSessionProvider({ children }) {
       console.error("[YouTube OAuth] Unable to start fresh Google auth", authError);
       setState((currentState) => ({
         ...currentState,
-        connectionStatus: "disconnected",
+        connectionStatus: currentState.wasConnected ? "connected" : "disconnected",
         lastAuthMessage:
           authError?.message || "Unable to start Google sign-in for a fresh YouTube connection.",
         lastError: "youtube-connect-failed",
@@ -1440,65 +1299,14 @@ export function YoutubeSessionProvider({ children }) {
     }
   }, [runYoutubeBootstrap]);
 
-  const forceReconnectYoutube = useCallback(async ({
-    reason = "manual-force-reconnect",
-    caller = "YoutubeSessionProvider.forceReconnectYoutube",
-  } = {}) => {
-    console.info("[YouTube OAuth] Force reconnect requested", {
-      caller,
-      reason,
-      authUserId,
-      connectionStatus: stateRef.current.connectionStatus,
-      wasConnected: stateRef.current.wasConnected,
+  const forceReconnectYoutube = useCallback((options = {}) => {
+    if (reconnectPromiseRef.current) return reconnectPromiseRef.current;
+    const reconnect = startFreshYoutubeOAuth(options).finally(() => {
+      reconnectPromiseRef.current = null;
     });
-
-    resetLocalYoutubeClientState({
-      reason: `${reason}:local-reset`,
-      statusMessage: "Starting a fresh Google connection for YouTube...",
-    });
-
-    const authState = await readFreshSupabaseAuthState({ forceRefresh: true });
-    const nextUserId = authState.user?.id || authUserId;
-
-    if (nextUserId && nextUserId !== authUserId) {
-      setAuthUserId(nextUserId);
-    }
-
-    if (!nextUserId) {
-      setState((currentState) => ({
-        ...currentState,
-        lastAuthMessage: "Sign in to the app before reconnecting YouTube.",
-        lastError: "youtube-connect-failed",
-      }));
-      return false;
-    }
-
-    try {
-      await requestYoutubeHardReset({
-        reason,
-        caller,
-      });
-    } catch (error) {
-      console.error("[YouTube OAuth] Hard reset request failed before reconnect", {
-        caller,
-        reason,
-        errorCode: error?.code || "",
-        errorMessage: error?.message || String(error || ""),
-      });
-      setState((currentState) => ({
-        ...currentState,
-        lastAuthMessage:
-          error?.message || "Could not clear the previous YouTube connection. Try again.",
-        lastError: "youtube-connect-failed",
-      }));
-      return false;
-    }
-
-    return startFreshYoutubeOAuth({
-      caller: `${caller}.oauth`,
-      reason,
-    });
-  }, [authUserId, requestYoutubeHardReset, resetLocalYoutubeClientState, startFreshYoutubeOAuth]);
+    reconnectPromiseRef.current = reconnect;
+    return reconnect;
+  }, [startFreshYoutubeOAuth]);
 
   const connectYoutube = useCallback(async () => {
     if (connectPromiseRef.current) {
@@ -1528,8 +1336,7 @@ export function YoutubeSessionProvider({ children }) {
       const errorCode = result?.error?.code || "";
       const shouldStartFreshOAuth = [
         "google_refresh_token_missing",
-        "google_refresh_failed",
-        "google_refresh_not_configured",
+        "google_reconnect_required",
       ].includes(errorCode);
 
       if (shouldStartFreshOAuth) {
@@ -1560,12 +1367,19 @@ export function YoutubeSessionProvider({ children }) {
 
   const disconnectYoutube = useCallback(async () => {
     try {
-      await fetch("/api/youtube/account", {
+      const response = await fetch("/api/youtube/account", {
         method: "DELETE",
         credentials: "same-origin",
+        signal: AbortSignal.timeout(30000),
       });
+      if (!response.ok) throw new Error("YouTube disconnect failed.");
     } catch (error) {
       console.error("Failed to disconnect stored YouTube authorization on the server", error);
+      setState((currentState) => ({
+        ...currentState,
+        lastAuthMessage: "Could not disconnect YouTube. Try again shortly.",
+      }));
+      return;
     }
 
     resetLocalYoutubeClientState({
@@ -1721,31 +1535,14 @@ export function YoutubeSessionProvider({ children }) {
         hasAuthUser: Boolean(authState.user?.id),
         userId: authState.user?.id || "",
         sawIdentityAlreadyLinkedError,
-        storageInvalidated: storageInvalidatedRef.current,
-        storageNeedsSupabaseRebuild: storageNeedsSupabaseRebuildRef.current,
         hasGoogleIdentity,
         googleIdentitySummary: summarizeGoogleIdentities(authState.user),
         hasProviderToken: Boolean(authState.session?.provider_token),
         hasProviderRefreshToken: Boolean(authState.session?.provider_refresh_token),
       });
 
-      if (
-        authState.user?.id &&
-        hasGoogleIdentity &&
-        (sawIdentityAlreadyLinkedError || storageNeedsSupabaseRebuildRef.current)
-      ) {
-        // Supabase can report identity_already_exists when the same Google account is
-        // already attached. Keep the YouTube restore intent alive and let bootstrap
-        // use the existing identity/tokens instead of stale local state or relinking forever.
-        rememberYoutubeConnectIntent();
-        setState((currentState) => ({
-          ...currentState,
-          connectionStatus: currentState.wasConnected ? "connected" : "restoring",
-          wasConnected: true,
-          lastAuthMessage: "",
-          lastError: "",
-        }));
-      }
+      if (sawIdentityAlreadyLinkedError && hasGoogleIdentity) rememberYoutubeConnectIntent();
+      setGoogleIdentityLinked(hasGoogleIdentity);
 
       setAuthUserId(authState.user?.id || "");
       setAuthResolved(true);
@@ -1769,13 +1566,14 @@ export function YoutubeSessionProvider({ children }) {
 
       const nextUserId = session?.user?.id || "";
       setAuthUserId(nextUserId);
+      setGoogleIdentityLinked(hasLinkedGoogleIdentity(session?.user));
       setAuthResolved(true);
 
       if (!nextUserId && event === "SIGNED_OUT") {
         console.info("[YouTube] Supabase signed out, clearing persisted YouTube restore state");
         autoBootstrapKeyRef.current = "";
-        clearPersistedYoutubeSession();
-        clearYoutubeConnectIntent();
+        accountRequestVersionRef.current += 1;
+        clearPersistedYoutubeSession({ clearConnectIntent: true });
         resetBootstrapRuntime();
         setState((currentState) => ({
           ...createDefaultState(),
@@ -1793,16 +1591,11 @@ export function YoutubeSessionProvider({ children }) {
   useEffect(() => {
     const persistedRead = readPersistedSessionSnapshot();
     const persistedSnapshot = persistedRead.snapshot;
-    storageInvalidatedRef.current = Boolean(persistedRead.invalidated);
-    storageNeedsSupabaseRebuildRef.current = Boolean(
-      persistedRead.invalidated || persistedRead.reason === "missing-empty",
-    );
     const hasRestorableSnapshot = hasRestorableAccountSnapshot(persistedSnapshot);
     console.info("[YouTube][Mobile Storage] Hydrating persisted YouTube session snapshot", {
       hasSnapshot: Boolean(persistedSnapshot),
       storageReadReason: persistedRead.reason,
       storageInvalidated: Boolean(persistedRead.invalidated),
-      storageNeedsSupabaseRebuild: storageNeedsSupabaseRebuildRef.current,
       storageRepaired: Boolean(persistedRead.repaired),
       wasConnected: Boolean(persistedSnapshot?.wasConnected),
       hasRestorableSnapshot,
@@ -1889,6 +1682,9 @@ export function YoutubeSessionProvider({ children }) {
     });
 
     if (authResult.tone !== "error") {
+      if (["google_authenticated", "google_identity_already_linked"].includes(authResult.status)) {
+        rememberYoutubeConnectIntent();
+      }
       setState((currentState) => ({
         ...currentState,
         lastAuthMessage: "",
@@ -1896,16 +1692,12 @@ export function YoutubeSessionProvider({ children }) {
       return;
     }
 
-    resetLocalYoutubeClientState({
-      reason: `oauth-callback-error:${authResult.code || authResult.authErrorCode || "unknown"}`,
-      statusMessage: authResult.message || "Google auth could not be completed for YouTube.",
-    });
     setState((currentState) => ({
       ...currentState,
       lastAuthMessage: authResult.message || "Google auth could not be completed for YouTube.",
       lastError: "youtube-connect-failed",
     }));
-  }, [resetLocalYoutubeClientState, state.hydrated]);
+  }, [state.hydrated]);
 
   useEffect(() => {
     if (!state.hydrated || !authResolved || !authUserId) {
@@ -1925,7 +1717,7 @@ export function YoutubeSessionProvider({ children }) {
     }
 
     const hasConnectIntent = hasYoutubeConnectIntent();
-    if (!state.wasConnected && !hasConnectIntent) {
+    if (!state.wasConnected && !hasConnectIntent && !googleIdentityLinked) {
       logYoutubeBootstrap({
         phase: "skip",
         caller: "YoutubeSessionProvider.autoBootstrap",
@@ -1940,7 +1732,7 @@ export function YoutubeSessionProvider({ children }) {
       return;
     }
 
-    const nextAutoBootstrapKey = `${authUserId}:${state.wasConnected ? "1" : "0"}:${hasConnectIntent ? "1" : "0"}`;
+    const nextAutoBootstrapKey = authUserId;
     if (autoBootstrapKeyRef.current === nextAutoBootstrapKey) {
       return;
     }
@@ -1953,7 +1745,7 @@ export function YoutubeSessionProvider({ children }) {
       preserveSelectedVideo: true,
       reason: hasConnectIntent ? "google-auth-return" : "session-restore",
     });
-  }, [authResolved, authUserId, runYoutubeBootstrap, state.hydrated, state.wasConnected]);
+  }, [authResolved, authUserId, googleIdentityLinked, runYoutubeBootstrap, state.hydrated, state.wasConnected]);
 
   useEffect(() => {
     if (!state.hydrated || !authResolved || !authUserId) {
@@ -1962,13 +1754,14 @@ export function YoutubeSessionProvider({ children }) {
 
     const handleAuthResume = async (triggerReason) => {
       const now = Date.now();
-      if (now - lastAuthResumeCheckRef.current < AUTH_RESUME_CHECK_COOLDOWN_MS) {
+      if (triggerReason !== "online-resume" && now - lastAuthResumeCheckRef.current < AUTH_RESUME_CHECK_COOLDOWN_MS) {
         return;
       }
 
       lastAuthResumeCheckRef.current = now;
       const currentState = stateRef.current;
       const hasConnectIntent = hasYoutubeConnectIntent();
+      if (!hasConnectIntent && currentState.lastError === "reconnect-required") return;
 
       if (!hasConnectIntent && hasFreshAccountData(currentState)) {
         console.info("[YouTube] Skipping auth resume check while cached account data is still fresh", {
@@ -2002,22 +1795,12 @@ export function YoutubeSessionProvider({ children }) {
         return;
       }
 
-      if (hasGoogleIdentity && currentState.connectionStatus === "disconnected") {
-        setState((stateBeforeRecheck) => ({
-          ...stateBeforeRecheck,
-          connectionStatus: "restoring",
-          wasConnected: true,
-          lastAuthMessage: "",
-          lastError: "",
-        }));
-      }
-
       void runYoutubeBootstrap({
         caller: "YoutubeSessionProvider.authResume",
         forceRefresh: hasConnectIntent,
         manual: false,
         preserveSelectedVideo: true,
-        reason: triggerReason,
+        reason: hasConnectIntent ? "google-auth-return" : triggerReason,
       });
     };
 
@@ -2062,10 +1845,10 @@ export function YoutubeSessionProvider({ children }) {
   }, [
     state.accountProfile,
     state.accountVideos.length,
-    state.lastAuthMessage || "",
-    state.connectionStatus || "",
-    state.lastError || "",
-    state.selectedVideoId || "",
+    state.lastAuthMessage,
+    state.connectionStatus,
+    state.lastError,
+    state.selectedVideoId,
     state.wasConnected,
   ]);
 

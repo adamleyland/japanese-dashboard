@@ -835,7 +835,7 @@ export default function ListeningWorkspace({
                           <UserCircle2 size={18} />
                           <span>
                             {youtubeConnected
-                              ? "Your account-backed queue is ready."
+                              ? `${queueTotal} videos in your account queue.`
                               : "Connect your account to unlock a daily shuffled listening queue."}
                           </span>
                         </div>
@@ -854,16 +854,11 @@ export default function ListeningWorkspace({
                             onClick={() => {
                               void (forceReconnectYoutube?.() || resetYoutubeState?.());
                             }}
-                            aria-label="Force reconnect YouTube"
-                            title="Force reconnect YouTube"
+                            aria-label="Reconnect YouTube"
+                            title="Reconnect YouTube"
                           >
-                            Force reconnect YouTube
+                            Reconnect YouTube
                           </button>
-
-                          <div style={styles.playerSub}>
-                            Clears stale YouTube auth state first, then starts a fresh Google
-                            connection.
-                          </div>
                         </div>
                       </div>
                     )}

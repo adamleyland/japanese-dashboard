@@ -8,7 +8,6 @@ import {
   getValidGoogleAccessToken,
   refreshGoogleAccessToken,
   revokeGoogleOAuthToken,
-  upsertGoogleOAuthTokens,
 } from "@/lib/googleOAuthTokens";
 import { fetchYouTubeAccountBundle } from "@/lib/youtubeServer";
 import { logYoutubeApiCall } from "@/lib/youtubeDiagnostics";
@@ -47,7 +46,10 @@ function readCachedAccountBundle(userId) {
     return null;
   }
 
-  if (Date.now() - cachedEntry.cachedAt > ACCOUNT_BUNDLE_CACHE_TTL_MS) {
+  if (
+    Date.now() - cachedEntry.cachedAt > ACCOUNT_BUNDLE_CACHE_TTL_MS ||
+    !(Date.parse(cachedEntry.payload.tokenMeta?.expiresAt) > Date.now() + 60_000)
+  ) {
     accountBundleCache.delete(cacheKey);
     return null;
   }
@@ -124,6 +126,7 @@ async function hardResetYoutubeConnection(userId, { reason = "hard-reset" } = {}
 function shouldBypassCache(reason) {
   return (
     reason === "manual-connect" ||
+    reason === "google-auth-return" ||
     reason === "manual_queue_refresh" ||
     reason === "reset-youtube-state" ||
     reason === "end_of_queue"
@@ -149,96 +152,28 @@ function parseCsvListParam(searchParams, key, limit = 100) {
     .slice(0, limit);
 }
 
-async function getAuthenticatedUser() {
+async function withAuthenticatedUser(request, handler) {
   const cookieStore = await cookies();
-  const { client } = createSupabaseServerClient(cookieStore);
-  const { data: sessionData, error: sessionError } = await client.auth.getSession();
+  const { client, pendingCookies } = createSupabaseServerClient(cookieStore);
   const { data, error } = await client.auth.getUser();
-
-  if (sessionError) {
-    console.error("[YouTube API] Failed to resolve Supabase session from cookies", {
-      errorCode: sessionError.code || "",
-      errorMessage: sessionError.message || "",
-    });
+  let response;
+  if (!error && data?.user?.id) {
+    response = await handler(request, data.user, cookieStore);
+  } else if (error?.name === "AuthRetryableFetchError" || error?.status >= 500) {
+    response = jsonError(503, "supabase_auth_unavailable", "The dashboard session could not be checked. Try again shortly.", "supabase");
+  } else {
+    response = jsonError(401, "supabase_session_missing", "Sign in to the dashboard to restore YouTube.", "supabase");
   }
 
-  if (error) {
-    console.error("[YouTube API] Failed to resolve Supabase user from cookies", {
-      errorCode: error.code || "",
-      errorMessage: error.message || "",
-    });
-    return {
-      user: null,
-      error,
-    };
+  for (const { name, value, options } of pendingCookies) {
+    if (!response.cookies.has(name)) response.cookies.set(name, value, options);
   }
-
-  console.info("[YouTube API] Resolved Supabase user from cookies", {
-    hasUser: Boolean(data.user?.id),
-    userId: data.user?.id || "",
-    googleIdentityCount: Array.isArray(data.user?.identities)
-      ? data.user.identities.filter((identity) => identity?.provider === "google").length
-      : 0,
-    hasProviderToken: Boolean(sessionData?.session?.provider_token),
-    hasProviderRefreshToken: Boolean(sessionData?.session?.provider_refresh_token),
-  });
-
-  return {
-    user: data.user ?? null,
-    session: sessionData?.session ?? null,
-    error: null,
-  };
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }
 
-async function recoverGoogleTokensFromSession(userId, session) {
-  const providerToken = session?.provider_token || "";
-  const providerRefreshToken = session?.provider_refresh_token || "";
-
-  if (!userId || !providerToken) {
-    console.info("[YouTube API] Live Supabase session has no Google provider token to recover", {
-      userId,
-      hasProviderToken: Boolean(providerToken),
-      hasProviderRefreshToken: Boolean(providerRefreshToken),
-    });
-    return false;
-  }
-
-  try {
-    await upsertGoogleOAuthTokens({
-      userId,
-      email: session?.user?.email ?? null,
-      providerToken,
-      providerRefreshToken,
-      tokenType: "Bearer",
-      scope: session?.granted_scopes || "",
-      expiresAt: new Date(Date.now() + 55 * 60 * 1000).toISOString(),
-    });
-
-    console.info("[YouTube API] Recovered Google OAuth tokens from live Supabase session", {
-      userId,
-      hasProviderRefreshToken: Boolean(providerRefreshToken),
-      grantedScopes: session?.granted_scopes || "",
-    });
-
-    return true;
-  } catch (error) {
-    console.error("[YouTube API] Failed to recover Google OAuth tokens from session", {
-      userId,
-      errorMessage: error?.message || String(error || ""),
-    });
-    return false;
-  }
-}
-
-async function buildAccountResponse(userId, requestReason, session, queueOptions = {}) {
-  let tokenResult = await getValidGoogleAccessToken(userId);
-
-  if (!tokenResult.ok && tokenResult.code === "google_refresh_token_missing") {
-    const recovered = await recoverGoogleTokensFromSession(userId, session);
-    if (recovered) {
-      tokenResult = await getValidGoogleAccessToken(userId);
-    }
-  }
+async function buildAccountResponse(userId, requestReason, queueOptions = {}) {
+  const tokenResult = await getValidGoogleAccessToken(userId);
 
   console.info("[YouTube API] Resolved Google token for account bundle request", {
     userId,
@@ -246,7 +181,6 @@ async function buildAccountResponse(userId, requestReason, session, queueOptions
     ok: Boolean(tokenResult?.ok),
     code: tokenResult?.code || "",
     refreshed: Boolean(tokenResult?.refreshed),
-    staleFallback: Boolean(tokenResult?.staleFallback),
     expiresAt: tokenResult?.expiresAt || null,
   });
 
@@ -270,13 +204,12 @@ async function buildAccountResponse(userId, requestReason, session, queueOptions
         tokenMeta: {
           expiresAt: tokenResult.expiresAt || null,
           refreshed: Boolean(tokenResult.refreshed),
-          staleFallback: Boolean(tokenResult.staleFallback),
         },
       },
     };
   } catch (error) {
     const status = Number(error?.status || 0);
-    const canRetryWithFreshToken = status === 401 || status === 403;
+    const canRetryWithFreshToken = status === 401 && !tokenResult.refreshed;
 
     console.error("[YouTube API] Initial account bundle fetch failed", {
       userId,
@@ -318,7 +251,6 @@ async function buildAccountResponse(userId, requestReason, session, queueOptions
         tokenMeta: {
           expiresAt: refreshedToken.expiresAt || null,
           refreshed: true,
-          staleFallback: false,
         },
       },
     };
@@ -326,19 +258,13 @@ async function buildAccountResponse(userId, requestReason, session, queueOptions
 }
 
 export async function GET(request) {
-  const { user, session, error } = await getAuthenticatedUser();
+  return withAuthenticatedUser(request, getAccount);
+}
 
-  if (error || !user?.id) {
-    return jsonError(
-      401,
-      "supabase_session_missing",
-      "No active Supabase session was found for YouTube restore.",
-      "supabase",
-    );
-  }
-
+async function getAccount(request, user) {
   const requestUrl = new URL(request.url);
   const requestReason = requestUrl.searchParams.get("reason") || "unknown";
+  if (requestReason === "google-auth-return") clearCachedAccountBundle(user.id);
   const queueOptions = {
     selectedChannelIds: parseCsvParam(requestUrl.searchParams, "selectedChannelIds", 100),
     excludeVideoIds: parseCsvParam(requestUrl.searchParams, "excludeVideoIds", 100),
@@ -390,40 +316,13 @@ export async function GET(request) {
   }
 
   const cacheKey = getCacheKey(user.id);
-  if (!cacheBypass && inflightAccountBundleRequests.has(cacheKey)) {
-    const inflightResponse = await inflightAccountBundleRequests.get(cacheKey);
-
-    logYoutubeApiCall({
-      phase: inflightResponse?.ok ? "success" : "fail",
-      endpoint,
-      reason: requestReason,
-      caller: "youtubeAccountRoute.GET",
-      transport: "server",
-      deduped: true,
-      status: inflightResponse?.ok ? 200 : inflightResponse?.status || 500,
-      details: {
-        userId: user.id,
-      },
-    });
-
-    if (!inflightResponse?.ok) {
-      return jsonError(
-        inflightResponse.status || 500,
-        inflightResponse.code || "youtube_fetch_failed",
-        inflightResponse.message || "Failed to load YouTube account data.",
-        inflightResponse.source || "youtube",
-      );
-    }
-
-    return NextResponse.json(inflightResponse);
-  }
-
-  const responsePromise = (async () => {
-    const response = await buildAccountResponse(user.id, requestReason, session, queueOptions);
+  const inflightPromise = cacheBypass ? null : inflightAccountBundleRequests.get(cacheKey);
+  const responsePromise = inflightPromise ?? (async () => {
+    const response = await buildAccountResponse(user.id, requestReason, queueOptions);
 
     if (!response.ok) {
       if (response.code === "google_refresh_not_configured") {
-        console.error("[YouTube API] Missing GOOGLE_CLIENT_SECRET for YouTube server refresh", {
+        console.error("[YouTube API] Check the Google OAuth server configuration", {
           userId: user.id,
           requestReason,
         });
@@ -438,7 +337,9 @@ export async function GET(request) {
       };
     }
 
-    writeCachedAccountBundle(user.id, response.payload);
+    if (inflightAccountBundleRequests.get(cacheKey) === responsePromise && !response.payload.quotaExceeded) {
+      writeCachedAccountBundle(user.id, response.payload);
+    }
 
     return {
       ok: true,
@@ -448,7 +349,7 @@ export async function GET(request) {
     };
   })();
 
-  if (!cacheBypass) {
+  if (!cacheBypass && !inflightPromise) {
     inflightAccountBundleRequests.set(cacheKey, responsePromise);
   }
 
@@ -502,6 +403,9 @@ export async function GET(request) {
 
     return NextResponse.json(payload);
   } catch (routeError) {
+    if (["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"].includes(routeError?.errorInfo?.reason)) {
+      return jsonError(409, "google_reconnect_required", "Google has not granted YouTube access. Reconnect YouTube to approve it.", "google");
+    }
     console.error("[YouTube API] Failed to build account bundle", {
       userId: user.id,
       requestReason,
@@ -528,24 +432,17 @@ export async function GET(request) {
       "youtube",
     );
   } finally {
-    if (!cacheBypass) {
+    if (!inflightPromise && inflightAccountBundleRequests.get(cacheKey) === responsePromise) {
       inflightAccountBundleRequests.delete(cacheKey);
     }
   }
 }
 
 export async function DELETE() {
-  const { user, error } = await getAuthenticatedUser();
+  return withAuthenticatedUser(null, deleteAccount);
+}
 
-  if (error || !user?.id) {
-    return jsonError(
-      401,
-      "supabase_session_missing",
-      "No active Supabase session was found for YouTube disconnect.",
-      "supabase",
-    );
-  }
-
+async function deleteAccount(_request, user) {
   try {
     await hardResetYoutubeConnection(user.id, {
       reason: "disconnect",
@@ -582,18 +479,10 @@ export async function DELETE() {
 }
 
 export async function POST(request) {
-  const cookieStore = await cookies();
-  const { user, error } = await getAuthenticatedUser();
+  return withAuthenticatedUser(request, resetAccount);
+}
 
-  if (error || !user?.id) {
-    return jsonError(
-      401,
-      "supabase_session_missing",
-      "No active Supabase session was found for YouTube reset.",
-      "supabase",
-    );
-  }
-
+async function resetAccount(request, user, cookieStore) {
   const body = await readJsonBody(request);
   const reason =
     typeof body?.reason === "string" && body.reason.trim() ? body.reason.trim() : "hard-reset";
