@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpenText, LayoutDashboard } from "lucide-react";
+import { BookOpenText, Film, LayoutDashboard } from "lucide-react";
 import { useWebHaptics } from "web-haptics/react";
 import NavigationBar from "@/components/layout/NavigationBar";
 import CalendarPopover from "@/components/layout/CalendarPopover";
@@ -22,6 +22,7 @@ export default function TopNav({
   isMobile,
   moduleTabs,
   onChange,
+  onOpenShorts,
   onToggleDashboard,
   showDashboard,
   styles,
@@ -90,7 +91,7 @@ export default function TopNav({
       <section
         style={{
           ...styles.topNavShell(isCompact, true),
-          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
         }}
       >
         <div style={styles.mobileNavItemWrap}>
@@ -153,6 +154,22 @@ export default function TopNav({
           </div>
         </div>
 
+        <div style={styles.mobileNavItemWrap}>
+          <button
+            type="button"
+            style={styles.topNavIconButton(false, true)}
+            onClick={() => {
+              triggerMobileNavHaptic();
+              setMobileModulesAnchorTab(null);
+              onOpenShorts();
+            }}
+            aria-label="Shorts"
+            aria-haspopup="dialog"
+            title="Shorts"
+          >
+            <Film size={22} />
+          </button>
+        </div>
         <div style={styles.mobileNavItemWrap}>{authControl}</div>
       </section>
     );

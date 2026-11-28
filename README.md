@@ -35,6 +35,12 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
+## Japanese Shorts
+
+The mobile feed includes a starter catalogue and automatically loads recent Shorts from public YouTube feeds for selected creators and playlists. Optionally set `YOUTUBE_API_KEY` in `.env.local` or the deployment environment to page through the full creator-curated playlists. Enable YouTube Data API v3 for the key's Google Cloud project and allow server requests.
+
+To add more sources, set `YOUTUBE_SHORTS_PLAYLIST_IDS` to a comma-separated list of public playlist IDs. Use playlists curated to contain Japanese Shorts.
+
 ## Gaming achievement sync
 
 Apply the Supabase migrations in filename order before using achievement sync. Progress, unlock timestamps, rarity, gamerscore, provider mappings, and local-companion unlock events are stored in Supabase.

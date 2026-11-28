@@ -287,6 +287,7 @@ export default function ListeningTab({
   onAudiobookPlaybackStateChange,
   audiobookLaunchRequest,
   onAudiobookLaunchResult,
+  suspendPlayback = false,
 }) {
   const {
     activeFeed,
@@ -329,6 +330,7 @@ export default function ListeningTab({
   const [listeningGoal, setListeningGoalState] = useState(DEFAULT_LISTENING_GOAL);
   const [youtubeVideoProgress, setYoutubeVideoProgress] = useState(0);
   const [workspaceSource, setWorkspaceSource] = useState("youtube");
+  const shortsOpenRef = useRef(false);
   const [showVisualization] = useState(true);
   const [vizMode, setVizMode] = useState("bar");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -961,6 +963,14 @@ export default function ListeningTab({
     [],
   );
 
+  useEffect(() => {
+    shortsOpenRef.current = suspendPlayback;
+    if (!suspendPlayback) return;
+    playbackIntentRef.current = false;
+    playerRef.current?.pauseVideo?.();
+    syncPlaybackSession({ isPlaying: false, playerPlaying: false });
+  }, [suspendPlayback, syncPlaybackSession]);
+
   const buildPlaybackPayload = useCallback(
     ({ videoId, currentTime, shouldPlay } = {}) => {
       const player = playerRef.current;
@@ -1566,6 +1576,10 @@ export default function ListeningTab({
       });
 
       if (currentPlayerState === YTRef.PLAYING) {
+        if (shortsOpenRef.current) {
+          playerRef.current?.pauseVideo?.();
+          return;
+        }
         failedVideoIdsRef.current.delete(selectedVideoIdRef.current || "");
         playbackIntentRef.current = false;
         syncPlaybackSession({
@@ -1866,7 +1880,7 @@ export default function ListeningTab({
 
     const bankedHours = stopwatchSeconds / 3600;
 
-    // BANK is the only persistence path for listening totals in this screen.
+    // Manual stopwatch sessions are saved when the user banks them.
     adjustListeningHours(bankedHours, {
       kind: "session",
       source: "stopwatch-bank",
@@ -1998,6 +2012,7 @@ export default function ListeningTab({
         isCompact={isCompact}
         workspaceSource={workspaceSource}
         setWorkspaceSource={setWorkspaceSource}
+        suspendPlayback={suspendPlayback}
         authUserId={authUserId}
         onAudiobookPlaybackStateChange={handleAudiobookPlaybackStateChange}
         focusMode={focusMode}

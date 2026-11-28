@@ -19,6 +19,7 @@ export default function AudiobookWorkspace({
   audiobooksError,
   audiobookLaunchRequest,
   onAudiobookLaunchResult,
+  suspendPlayback = false,
 }) {
   const {
     activeChapterIndex,
@@ -52,6 +53,10 @@ export default function AudiobookWorkspace({
   );
   const playbackStateRef = useRef(null);
   const audiobookLaunchHandledRef = useRef(null);
+
+  useEffect(() => {
+    if (suspendPlayback && isPlaying) closePlayer();
+  }, [suspendPlayback, isPlaying, closePlayer]);
 
   const usingFetchedBooks = Array.isArray(audiobooksData) && audiobooksData.length > 0;
   const showMobilePlayerOverlay = Boolean(

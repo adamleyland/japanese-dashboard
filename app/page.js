@@ -22,6 +22,7 @@ import AuthGate from "@/components/auth/AuthGate";
 import MainTracker from "@/components/dashboard/MainTracker";
 import DictionaryCarousel from "@/components/dashboard/DictionaryCarousel";
 import ListeningTab from "@/components/features/listening/ListeningTab";
+import ShortsFeed from "@/components/features/listening/shorts/ShortsFeed";
 import ReadingTab from "@/components/features/reading/ReadingTab";
 import ShadowingWorkspace from "@/components/features/shadowing/ShadowingWorkspace";
 import WritingWorkspace from "@/components/features/writing/WritingWorkspace";
@@ -129,6 +130,7 @@ export default function Home() {
   const [wordsWritten, setWordsWritten] = useState(260000);
   const [isAdditionalOpen, setIsAdditionalOpen] = useState(false);
   const [showMobileDashboard, setShowMobileDashboard] = useState(false);
+  const [shortsOpen, setShortsOpen] = useState(false);
   const [showDesktopDashboard, setShowDesktopDashboard] = useState(true);
   const [trackerFocusMode, setTrackerFocusMode] = useState(() => {
     if (typeof window === "undefined") {
@@ -893,6 +895,10 @@ export default function Home() {
     [updateListeningHours],
   );
 
+  const bankShortsTime = useCallback((seconds) => {
+    adjustListeningHours(seconds / 3600, { kind: "session", source: "youtube-shorts" });
+  }, [adjustListeningHours]);
+
   const handleTabChange = useCallback((nextTab) => {
     setTab((currentTab) => (currentTab === nextTab ? null : nextTab));
   }, []);
@@ -984,6 +990,7 @@ export default function Home() {
       if (tabKey === "listening") {
         return (
           <ListeningTab
+            suspendPlayback={shortsOpen}
             styles={styles}
             listeningHours={listeningHours}
             adjustListeningHours={adjustListeningHours}
@@ -1062,6 +1069,7 @@ export default function Home() {
     },
     [
       adjustListeningHours,
+      shortsOpen,
       audiobookLaunchRequest,
       audiobookLaunchStatus,
       audiobooksData,
@@ -1674,6 +1682,7 @@ export default function Home() {
           isMobile={isMobile}
           moduleTabs={MODULE_TABS}
           onChange={handleTabChange}
+          onOpenShorts={() => setShortsOpen(true)}
           onToggleDashboard={() => {
             if (isMobile) {
               setShowMobileDashboard((visible) => !visible);
@@ -1822,6 +1831,9 @@ export default function Home() {
           </section>
         ) : null}
       </div>
+      {shortsOpen && (
+        <ShortsFeed key={authUserId} userId={authUserId} onClose={() => setShortsOpen(false)} onBankTime={bankShortsTime} />
+      )}
     </main>
   );
 }

@@ -1,0 +1,175 @@
+﻿.feed {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: #fff;
+}
+
+.feed::backdrop {
+  background: transparent;
+}
+
+.exitTrack {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.exitPanel,
+.screen {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  scroll-snap-align: start;
+}
+
+.screen {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  background: #000;
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) 44px;
+  min-height: 0;
+}
+
+.scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+
+.slot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.poster,
+.player {
+  position: absolute;
+  inset: 0;
+}
+
+.poster {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+.player iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.hidden {
+  visibility: hidden;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 1rem;
+  text-align: center;
+  color: #c2c2c2;
+}
+
+.gutter,
+.rail {
+  touch-action: none;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.railActions {
+  display: flex;
+  flex-direction: column;
+}
+
+.feed button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: #eee;
+}
+
+.feed button:disabled {
+  opacity: 0.35;
+}
+
+.feed button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+.rail button[aria-pressed="true"] {
+  color: #fa7692;
+}
+
+.timer {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 max(4px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid #252525;
+  background: #101010;
+  touch-action: none;
+}
+
+.timer time {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer .bank {
+  color: #82e2ab;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  max-height: min(27dvh, 180px);
+  overflow-y: auto;
+  padding-inline: 12px;
+  border-top: 1px solid #252525;
+  background: #101010;
+  font-size: 14px;
+}
+
+.menu button {
+  justify-content: flex-start;
+  text-align: left;
+}

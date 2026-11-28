@@ -30,6 +30,7 @@ export default function ListeningWorkspace({
   isCompact,
   workspaceSource,
   setWorkspaceSource,
+  suspendPlayback,
   authUserId,
   onAudiobookPlaybackStateChange,
   focusMode,
@@ -751,6 +752,7 @@ export default function ListeningWorkspace({
         >
           {isAudiobookMode ? (
           <AudiobookWorkspace
+            suspendPlayback={suspendPlayback}
             authUserId={authUserId}
             onPlaybackStateChange={onAudiobookPlaybackStateChange}
             audiobooksData={audiobooksData}
