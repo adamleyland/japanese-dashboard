@@ -84,13 +84,9 @@
   background: #000;
 }
 
-.poster,
-.player {
+.poster {
   position: absolute;
   inset: 0;
-}
-
-.poster {
   background-position: center;
   background-repeat: no-repeat;
   background-size: cover;
@@ -101,7 +97,7 @@
   z-index: 1;
   pointer-events: none;
   opacity: 1;
-  transition: opacity 220ms ease;
+  transition: opacity 160ms ease;
 }
 
 .posterFadeOut {
@@ -109,6 +105,12 @@
 }
 
 .player {
+  /* Extend past the clipped slot edges so YouTube's top title bar and bottom logo sit outside view. */
+  position: absolute;
+  top: -64px;
+  right: 0;
+  bottom: -58px;
+  left: 0;
   z-index: 0;
 }
 

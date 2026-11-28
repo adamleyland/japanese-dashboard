@@ -57,7 +57,7 @@ function loadPlayerApi(signal) {
 }
 
 function newPlayback(videoId = "") {
-  return { videoId, playing: false, sample: null, triedMuted: false };
+  return { videoId, playing: false, sample: null, triedMuted: false, playingSince: 0, startPosition: 0 };
 }
 
 export function useShortsPlayer(
@@ -85,6 +85,7 @@ export function useShortsPlayer(
   const [ready, setReady] = useState(false);
   const [feedback, setFeedback] = useState({ kind: "loading" });
   const [playedVideoId, setPlayedVideoId] = useState("");
+  const [revealedVideoId, setRevealedVideoId] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useLayoutEffect(() => {
@@ -238,6 +239,10 @@ export function useShortsPlayer(
           return;
         }
         playback.playing = true;
+        if (!playback.playingSince) {
+          playback.playingSince = performance.now();
+          playback.startPosition = event.target.getCurrentTime?.() || 0;
+        }
         applyCaptionsPreference(event.target);
         flushPlayback();
         setPlayedVideoId(playback.videoId);
@@ -409,14 +414,23 @@ export function useShortsPlayer(
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (!openRef.current) return;
-      const wasPlaying = playbackRef.current.playing;
+      const playback = playbackRef.current;
+      const wasPlaying = playback.playing;
       const stillPlaying = flushPlayback();
+      if (stillPlaying && playback.videoId && playback.playingSince) {
+        const position = playerRef.current?.getCurrentTime?.() || 0;
+        const elapsedSincePlay = performance.now() - playback.playingSince;
+        if (position - playback.startPosition >= 0.2 || position >= 0.25 || elapsedSincePlay >= 420) {
+          const idToReveal = playback.videoId;
+          setRevealedVideoId((current) => (current === idToReveal ? current : idToReveal));
+        }
+      }
       if (wasPlaying && !stillPlaying) {
         setFeedback((current) => current.kind === "playing"
           ? { kind: "paused", videoId: playbackRef.current.videoId }
           : current);
       }
-    }, 250);
+    }, 80);
     function pauseWhenHidden() {
       if (!document.hidden) return;
       flushPlayback();
@@ -521,11 +535,28 @@ export function useShortsPlayer(
     return next;
   }
 
+  function loadVideoNow(nextVideoId) {
+    const player = playerRef.current;
+    if (!readyRef.current || !player || !nextVideoId || document.hidden) return;
+    if (loadedVideoIdRef.current === nextVideoId) return;
+    flushPlayback();
+    loadedVideoIdRef.current = nextVideoId;
+    playbackRef.current = newPlayback(nextVideoId);
+    if (soundRef.current) {
+      if (player.getVolume?.() === 0) player.setVolume(100);
+      player.unMute?.();
+    } else {
+      player.mute?.();
+    }
+    player.loadVideoById(nextVideoId);
+  }
+
   function retry() {
     readyRef.current = false;
     loadedVideoIdRef.current = "";
     setReady(false);
     setPlayedVideoId("");
+    setRevealedVideoId("");
     setFeedback({ kind: "loading" });
     setAttempt((value) => value + 1);
   }
@@ -558,6 +589,7 @@ export function useShortsPlayer(
   const status = feedback.videoId && feedback.videoId !== videoId ? "loading" : feedback.kind;
   const isPlaying = open && Boolean(videoId) && status === "playing";
   const hasStarted = open && Boolean(videoId) && playedVideoId === videoId;
+  const isRevealed = open && Boolean(videoId) && revealedVideoId === videoId;
 
   return {
     hostRef,
@@ -565,10 +597,12 @@ export function useShortsPlayer(
     ready,
     isPlaying,
     hasStarted,
+    isRevealed,
     soundOn,
     captionsOn,
     needsSoundTap,
     startWithGesture,
+    loadVideoNow,
     unmuteAndPlay,
     toggleSound,
     toggleCaptions,

@@ -162,6 +162,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor(Number(readStorage(timerKey)) || 0)));
   const [hiddenToast, setHiddenToast] = useState(null);
   const [infoVideoId, setInfoVideoId] = useState("");
+  const [userPausedVideoId, setUserPausedVideoId] = useState("");
   const [heartBurst, setHeartBurst] = useState(0);
   const elapsedRef = useRef(seconds);
   const exitRef = useRef(null);
@@ -281,10 +282,12 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     ready,
     isPlaying,
     hasStarted,
+    isRevealed,
     soundOn,
     captionsOn,
     needsSoundTap,
     startWithGesture,
+    loadVideoNow,
     unmuteAndPlay,
     toggleSound,
     toggleCaptions,
@@ -374,6 +377,25 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     return () => window.clearTimeout(timeout);
   }, [current, next, open, status]);
 
+  // Preload poster images for the next few Shorts so swiping never flashes blank frames.
+  useEffect(() => {
+    if (!open || !queue.length) return;
+    for (let offset = 1; offset <= 3; offset += 1) {
+      const upcoming = getNeighbor(queue, index, offset);
+      if (upcoming?.id) {
+        const img = new window.Image();
+        img.src = `https://i.ytimg.com/vi/${upcoming.id}/hqdefault.jpg`;
+      }
+    }
+  }, [index, open, queue]);
+
+  function handleTogglePlayback() {
+    if (!current) return;
+    if (isPlaying) setUserPausedVideoId(current.id);
+    else setUserPausedVideoId("");
+    togglePlayback();
+  }
+
   function navigate(direction) {
     const target = direction > 0 ? next : previous;
     if (!target) {
@@ -386,9 +408,10 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     window.clearTimeout(tapTimer.current);
     window.clearTimeout(infoTimer.current);
     setInfoVideoId("");
-    pausePlayback();
+    setUserPausedVideoId("");
     if (status === "unavailable") setUnavailable((blocked) => new Set([...blocked, current.id]));
     else if (isPlaying || hasStarted) rememberSeen(current.id);
+    loadVideoNow(target.id);
     setVideoId(target.id);
   }
 
@@ -431,6 +454,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     window.clearTimeout(toastTimer.current);
     setMenuOpen(false);
     setInfoVideoId("");
+    setUserPausedVideoId("");
     setHiddenToast(null);
     pausePlayback();
     if (current && (isPlaying || hasStarted)) rememberSeen(current.id);
@@ -446,7 +470,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
         close();
       } else if (event.key === " ") {
         event.preventDefault();
-        togglePlayback();
+        handleTogglePlayback();
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         navigateRef.current?.(event.key === "ArrowDown" ? 1 : -1);
@@ -460,11 +484,17 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     if (!open) return;
     const stage = event.currentTarget;
     window.clearTimeout(swipeTimer.current);
-    if (Math.abs(stage.scrollTop - stage.clientHeight) < 2) return;
+    const distance = stage.scrollTop - stage.clientHeight;
+    if (Math.abs(distance) < 2) return;
+    // Once snap lands on the neighbor slot, switch immediately with zero extra wait.
+    if (stage.clientHeight > 0 && Math.abs(distance) >= stage.clientHeight * 0.94) {
+      navigate(distance > 0 ? 1 : -1);
+      return;
+    }
     swipeTimer.current = window.setTimeout(() => {
-      const distance = stage.scrollTop - stage.clientHeight;
-      if (Math.abs(distance) >= stage.clientHeight * 0.45) navigate(distance > 0 ? 1 : -1);
-    }, 70);
+      const settledDistance = stage.scrollTop - stage.clientHeight;
+      if (Math.abs(settledDistance) >= stage.clientHeight * 0.45) navigate(settledDistance > 0 ? 1 : -1);
+    }, 65);
   }
 
   function handleExitScroll(event) {
@@ -571,7 +601,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     window.clearTimeout(tapTimer.current);
     tapTimer.current = window.setTimeout(() => {
       lastTap.current = null;
-      togglePlayback();
+      handleTogglePlayback();
     }, 240);
   }
 
@@ -580,6 +610,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     : "";
   const currentAvatarUrl = rawAvatarUrl && !failedAvatarUrls.has(rawAvatarUrl) ? rawAvatarUrl : "";
   const infoVisible = open && Boolean(current && infoVideoId === current.id);
+  const showUserPauseBadge = open && Boolean(current && userPausedVideoId === current.id && !isPlaying);
 
   if (typeof document === "undefined") return null;
 
@@ -606,7 +637,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
                   className={`${styles.player} ${current ? "" : styles.hidden} ${status === "tap" ? styles.playerInteractive : ""}`}
                 />
                 <div
-                  className={`${styles.poster} ${styles.activePoster} ${hasStarted && current ? styles.posterFadeOut : ""}`}
+                  className={`${styles.poster} ${styles.activePoster} ${(isRevealed || status === "tap") && current ? styles.posterFadeOut : ""}`}
                   style={{ backgroundImage: thumbnail(current) }}
                   aria-hidden="true"
                 />
@@ -618,7 +649,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
                     onPointerCancel={() => { tapPointer.current = null; }}
                   />
                 )}
-                {current && hasStarted && !isPlaying && status === "paused" && (
+                {showUserPauseBadge && (
                   <div className={styles.pauseBadge} aria-hidden="true">
                     <Play size={30} fill="currentColor" />
                   </div>
@@ -768,7 +799,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
             <button
               type="button"
               aria-label={isPlaying ? "Pause video and stopwatch" : "Play video and stopwatch"}
-              onClick={togglePlayback}
+              onClick={handleTogglePlayback}
               disabled={!ready || !current}
             >
               {isPlaying ? <Pause size={19} /> : <Play size={19} />}
