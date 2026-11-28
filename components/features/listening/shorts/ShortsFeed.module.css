@@ -1,4 +1,4 @@
-﻿.feed {
+.feed {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -44,12 +44,14 @@
 }
 
 .stage {
-  display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) 44px;
+  position: relative;
   min-height: 0;
+  overflow: hidden;
 }
 
 .scroll {
+  width: 100%;
+  height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
@@ -98,21 +100,30 @@
   color: #c2c2c2;
 }
 
-.gutter,
-.rail {
+.exitEdge {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 14px;
+  z-index: 2;
   touch-action: none;
 }
 
-.rail {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding-top: env(safe-area-inset-top, 0px);
+.closeButton {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  z-index: 3;
 }
 
-.railActions {
+.rail {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: 64px;
+  z-index: 3;
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
 }
 
 .feed button {
@@ -133,22 +144,63 @@
   outline-offset: -4px;
 }
 
+.feed .overlayButton {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(15, 15, 20, 0.48);
+  color: #fff;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  transition: transform 120ms ease, background-color 150ms ease, color 150ms ease;
+  touch-action: manipulation;
+}
+
+.feed .overlayButton:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
 .rail button[aria-pressed="true"] {
-  color: #fa7692;
+  color: #fb7185;
+  background: rgba(244, 63, 94, 0.24);
+  border-color: rgba(251, 113, 133, 0.4);
 }
 
 .timer {
   display: flex;
   align-items: center;
-  min-height: 48px;
-  padding: 0 max(4px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 0px));
+  gap: 4px;
+  min-height: 56px;
+  padding: 8px max(8px, env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   border-top: 1px solid #252525;
   background: #101010;
   touch-action: none;
 }
 
-.timer time {
+.timerReadout {
   flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.timerDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #52525b;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.timerDotActive {
+  background: #82e2ab;
+  box-shadow: 0 0 8px rgba(130, 226, 171, 0.65);
+}
+
+.timer time {
   font-size: 15px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

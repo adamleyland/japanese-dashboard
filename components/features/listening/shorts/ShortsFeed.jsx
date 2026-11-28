@@ -37,7 +37,6 @@ function readPreferences(key) {
     seen: Array.isArray(saved?.seen) ? saved.seen : [],
     interests,
     blocked: Array.isArray(saved?.blocked) ? saved.blocked : [],
-    sound: saved?.sound === true,
   };
 }
 
@@ -96,8 +95,6 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   const [refillError, setRefillError] = useState("");
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor(Number(readStorage(timerKey)) || 0)));
   const elapsedRef = useRef(seconds);
-  const [running, setRunning] = useState(false);
-  const runningRef = useRef(false);
   const dialogRef = useRef(null);
   const exitRef = useRef(null);
   const stageRef = useRef(null);
@@ -131,7 +128,6 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
   }, [savePreferences]);
 
   const sampleTimer = useCallback((delta) => {
-    if (!runningRef.current) return;
     const before = Math.floor(elapsedRef.current);
     elapsedRef.current += delta;
     const total = Math.floor(elapsedRef.current);
@@ -141,8 +137,18 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     }
   }, [timerKey]);
 
-  const { hostRef, status, ready, soundOn, toggleSound, retry, flushPlayback, pausePlayback } =
-    useShortsPlayer(current?.id || "", sampleTimer, preferences.sound);
+  const {
+    hostRef,
+    status,
+    ready,
+    isPlaying,
+    soundOn,
+    toggleSound,
+    retry,
+    flushPlayback,
+    pausePlayback,
+    togglePlayback,
+  } = useShortsPlayer(current?.id || "", sampleTimer, true);
 
   useEffect(() => {
     if (!cursor || !shouldRefill || refillError) return;
@@ -217,7 +223,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     window.clearTimeout(swipeTimer.current);
     pausePlayback();
     if (status === "unavailable") setUnavailable((blocked) => new Set([...blocked, current.id]));
-    else if (status === "playing") rememberSeen(current.id);
+    else if (isPlaying || status === "playing") rememberSeen(current.id);
     setVideoId(target.id);
   }
 
@@ -225,7 +231,7 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     if (closedRef.current) return;
     closedRef.current = true;
     pausePlayback();
-    if (current && status === "playing") rememberSeen(current.id);
+    if (current && (isPlaying || status === "playing")) rememberSeen(current.id);
     if (elapsedRef.current >= 1) writeStorage(timerKey, Math.floor(elapsedRef.current));
     onClose();
   }
@@ -273,21 +279,8 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
     setMenuOpen(false);
   }
 
-  function changeSound() {
-    const sound = toggleSound();
-    if (typeof sound === "boolean") savePreferences((previous) => ({ ...previous, sound }));
-  }
-
-  function toggleTimer() {
-    flushPlayback();
-    runningRef.current = !runningRef.current;
-    setRunning(runningRef.current);
-  }
-
   function resetTimer() {
-    flushPlayback();
-    runningRef.current = false;
-    setRunning(false);
+    pausePlayback();
     elapsedRef.current = 0;
     setSeconds(0);
     writeStorage(timerKey, 0);
@@ -347,7 +340,6 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
         <div className={styles.exitPanel} aria-hidden="true" />
         <div className={styles.screen}>
           <div className={styles.stage}>
-            <div className={styles.gutter} aria-hidden="true" />
             <div ref={stageRef} className={styles.scroll} data-shorts-scroll="" onScroll={handleStageScroll}>
               <div className={styles.slot} aria-hidden="true">
                 <div className={styles.poster} style={{ backgroundImage: thumbnail(previous) }} />
@@ -361,20 +353,53 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
                 <div className={styles.poster} style={{ backgroundImage: thumbnail(next) }} />
               </div>
             </div>
+            <div className={styles.exitEdge} aria-hidden="true" />
+            <button
+              type="button"
+              className={`${styles.overlayButton} ${styles.closeButton}`}
+              aria-label="Close Shorts"
+              onClick={close}
+            >
+              <ChevronLeft size={22} />
+            </button>
             <aside className={styles.rail} aria-label="Shorts controls">
-              <button type="button" aria-label="Close Shorts" onClick={close}><ChevronLeft size={22} /></button>
-              <div className={styles.railActions}>
-                <button type="button" aria-label={soundOn ? "Mute Shorts" : "Unmute Shorts"} onClick={changeSound} disabled={!ready || !current}>
-                  {soundOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
-                </button>
-                <button type="button" aria-label="Like Short" onClick={() => likeCurrent(true)} aria-pressed={liked} disabled={!current}>
-                  <Heart size={20} fill={liked ? "currentColor" : "none"} />
-                </button>
-                <button type="button" aria-label="Manage creators" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-                  <MoreHorizontal size={20} />
-                </button>
-                <button type="button" aria-label="Next Short" onClick={() => navigate(1)} disabled={!next}><ArrowDown size={20} /></button>
-              </div>
+              <button
+                type="button"
+                className={styles.overlayButton}
+                aria-label={soundOn ? "Mute Shorts" : "Unmute Shorts"}
+                onClick={toggleSound}
+                disabled={!ready || !current}
+              >
+                {soundOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
+              </button>
+              <button
+                type="button"
+                className={styles.overlayButton}
+                aria-label="Like Short"
+                onClick={() => likeCurrent(true)}
+                aria-pressed={liked}
+                disabled={!current}
+              >
+                <Heart size={20} fill={liked ? "currentColor" : "none"} />
+              </button>
+              <button
+                type="button"
+                className={styles.overlayButton}
+                aria-label="Manage creators"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
+                <MoreHorizontal size={20} />
+              </button>
+              <button
+                type="button"
+                className={styles.overlayButton}
+                aria-label="Next Short"
+                onClick={() => navigate(1)}
+                disabled={!next}
+              >
+                <ArrowDown size={20} />
+              </button>
             </aside>
           </div>
 
@@ -390,9 +415,17 @@ export default function ShortsFeed({ userId, onClose, onBankTime }) {
             </section>
           )}
           <footer className={styles.timer} aria-label="Listening stopwatch">
-            <time aria-label="Unbanked listening time">{formatTime(seconds)}</time>
-            <button type="button" aria-label={running ? "Pause stopwatch" : "Start stopwatch"} onClick={toggleTimer}>
-              {running ? <Pause size={19} /> : <Play size={19} />}
+            <div className={styles.timerReadout}>
+              <span className={`${styles.timerDot} ${isPlaying ? styles.timerDotActive : ""}`} aria-hidden="true" />
+              <time aria-label="Unbanked listening time">{formatTime(seconds)}</time>
+            </div>
+            <button
+              type="button"
+              aria-label={isPlaying ? "Pause video and stopwatch" : "Play video and stopwatch"}
+              onClick={togglePlayback}
+              disabled={!ready || !current}
+            >
+              {isPlaying ? <Pause size={19} /> : <Play size={19} />}
             </button>
             <button type="button" aria-label="Reset stopwatch" onClick={resetTimer}><RotateCcw size={19} /></button>
             <button type="button" className={styles.bank} aria-label="Bank listening time" disabled={!seconds} onClick={bankTimer}>

@@ -48,13 +48,15 @@ function loadPlayerApi(signal) {
 }
 
 function newPlayback(videoId = "") {
-  return { videoId, playing: false, sample: null, triedMuted: false };
+  return { videoId, playing: false, sample: null };
 }
 
-export function useShortsPlayer(videoId, onWatch, initialSound) {
+export function useShortsPlayer(videoId, onWatch, initialSound = true) {
   const hostRef = useRef(null);
   const playerRef = useRef(null);
   const playbackRef = useRef(newPlayback());
+  const targetVideoIdRef = useRef(videoId);
+  const loadedVideoIdRef = useRef("");
   const onWatchRef = useRef(onWatch);
   const soundRef = useRef(initialSound);
   const [soundOn, setSoundOn] = useState(initialSound);
@@ -66,55 +68,103 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
     onWatchRef.current = onWatch;
   }, [onWatch]);
 
-  const samplePlayback = useCallback(() => {
+  useLayoutEffect(() => {
+    targetVideoIdRef.current = videoId;
+  }, [videoId]);
+
+  const flushPlayback = useCallback(() => {
     const playback = playbackRef.current;
     const player = playerRef.current;
+    const reportedVideoId = player?.getVideoData?.()?.video_id;
+    const playerState = player?.getPlayerState?.();
+    const playingState = window.YT?.PlayerState?.PLAYING;
     if (
-      !playback.playing || document.hidden || !player ||
-      player.getVideoData?.()?.video_id !== playback.videoId ||
-      player.isMuted?.() || player.getVolume?.() === 0
+      !playback.playing || document.hidden || !player || !playback.videoId ||
+      (reportedVideoId && reportedVideoId !== playback.videoId) ||
+      (typeof playerState === "number" && typeof playingState === "number" && playerState !== playingState)
     ) {
+      if (
+        playback.playing &&
+        typeof playerState === "number" &&
+        typeof playingState === "number" &&
+        playerState !== playingState
+      ) {
+        playback.playing = false;
+      }
       playback.sample = null;
-      return;
+      return false;
     }
 
-    const position = player.getCurrentTime();
+    const position = player.getCurrentTime?.();
     const now = performance.now();
     const rate = player.getPlaybackRate?.() || 1;
+    if (typeof position !== "number" || !Number.isFinite(position)) {
+      playback.sample = null;
+      return true;
+    }
+
     const previous = playback.sample;
-    playback.sample = { position, now };
-    if (!previous) return;
+    if (!previous) {
+      playback.sample = { position, now };
+      return true;
+    }
+
+    if (position === previous.position) return true;
 
     const elapsed = (now - previous.now) / 1000;
     const advanced = (position - previous.position) / rate;
-    if (advanced > 0 && advanced <= elapsed + 0.5) {
+    playback.sample = { position, now };
+    if (advanced > 0 && elapsed > 0 && advanced <= elapsed + 0.75) {
       onWatchRef.current(Math.min(advanced, elapsed));
     }
+    return true;
   }, []);
-
-  const flushPlayback = samplePlayback;
 
   useEffect(() => {
     const controller = new AbortController();
     const host = hostRef.current;
     let readyTimeout;
 
+    function applySoundPreference(player) {
+      if (soundRef.current) {
+        if (player.getVolume?.() === 0) player.setVolume(100);
+        player.unMute?.();
+      } else {
+        player.mute?.();
+      }
+    }
+
     function onReady(event) {
       if (controller.signal.aborted || event.target !== playerRef.current) return;
       window.clearTimeout(readyTimeout);
-      if (soundRef.current) event.target.unMute();
-      else event.target.mute();
+      applySoundPreference(event.target);
       setReady(true);
+
+      const currentVideoId = targetVideoIdRef.current;
+      if (!currentVideoId || document.hidden) return;
+      if (loadedVideoIdRef.current !== currentVideoId) {
+        loadedVideoIdRef.current = currentVideoId;
+        playbackRef.current = newPlayback(currentVideoId);
+        event.target.loadVideoById(currentVideoId);
+        return;
+      }
+
+      const playerState = event.target.getPlayerState?.();
+      const state = window.YT?.PlayerState;
+      if (state && playerState !== state.PLAYING && playerState !== state.BUFFERING) {
+        event.target.playVideo?.();
+      }
     }
 
     function onStateChange(event) {
       if (event.target !== playerRef.current) return;
       const playback = playbackRef.current;
-      if (event.target.getVideoData?.()?.video_id !== playback.videoId) return;
+      const reportedVideoId = event.target.getVideoData?.()?.video_id;
+      if (!playback.videoId || (reportedVideoId && reportedVideoId !== playback.videoId)) return;
       const state = window.YT.PlayerState;
       if (event.data === state.PLAYING && !document.hidden) {
         playback.playing = true;
-        samplePlayback();
+        flushPlayback();
         setFeedback({ kind: "playing", videoId: playback.videoId });
         return;
       }
@@ -122,6 +172,10 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
       flushPlayback();
       playback.playing = false;
       playback.sample = null;
+      setFeedback({
+        kind: event.data === state.BUFFERING ? "loading" : "paused",
+        videoId: playback.videoId,
+      });
       if (event.data === state.ENDED && !document.hidden) {
         event.target.seekTo(0, true);
         event.target.playVideo();
@@ -131,14 +185,9 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
     function onAutoplayBlocked(event) {
       const playback = playbackRef.current;
       if (event.target !== playerRef.current || document.hidden) return;
-      if (soundRef.current && !playback.triedMuted) {
-        playback.triedMuted = true;
-        event.target.mute();
-        soundRef.current = false;
-        setSoundOn(false);
-        event.target.playVideo();
-        return;
-      }
+      flushPlayback();
+      playback.playing = false;
+      playback.sample = null;
       setFeedback({ kind: "tap", videoId: playback.videoId });
     }
 
@@ -148,21 +197,28 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
       if (reportedVideoId && reportedVideoId !== playbackRef.current.videoId) return;
       flushPlayback();
       playbackRef.current.playing = false;
+      playbackRef.current.sample = null;
       setFeedback({
         kind: VIDEO_ERRORS.has(event.data) ? "unavailable" : "error",
         videoId: playbackRef.current.videoId,
       });
     }
 
-    void loadPlayerApi(controller.signal).then((Player) => {
+    function mountPlayer(Player) {
       if (controller.signal.aborted || !host) return;
       // YouTube replaces this child with the iframe. React owns the parent.
       const mount = document.createElement("div");
       host.replaceChildren(mount);
+      const initialVideoId = targetVideoIdRef.current;
+      loadedVideoIdRef.current = initialVideoId;
+      playbackRef.current = newPlayback(initialVideoId);
       playerRef.current = new Player(mount, {
         width: "100%",
         height: "100%",
+        ...(initialVideoId ? { videoId: initialVideoId } : {}),
         playerVars: {
+          autoplay: 1,
+          mute: soundRef.current ? 0 : 1,
           playsinline: 1,
           controls: 1,
           rel: 0,
@@ -173,36 +229,58 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
         events: { onReady, onStateChange, onAutoplayBlocked, onError },
       });
       readyTimeout = window.setTimeout(() => setFeedback({ kind: "error" }), 12_000);
-    }).catch(() => {
-      if (!controller.signal.aborted) setFeedback({ kind: "error" });
-    });
+    }
+
+    if (window.YT?.Player) {
+      mountPlayer(window.YT.Player);
+    } else {
+      void loadPlayerApi(controller.signal).then(mountPlayer).catch(() => {
+        if (!controller.signal.aborted) setFeedback({ kind: "error" });
+      });
+    }
 
     return () => {
       controller.abort();
       window.clearTimeout(readyTimeout);
       flushPlayback();
+      loadedVideoIdRef.current = "";
       playbackRef.current = newPlayback();
       const player = playerRef.current;
       playerRef.current = null;
       player?.destroy?.();
     };
-  }, [attempt, flushPlayback, samplePlayback]);
+  }, [attempt, flushPlayback]);
 
   useEffect(() => {
     const player = playerRef.current;
     if (!ready || !player) return;
-    flushPlayback();
-    playbackRef.current = newPlayback(videoId);
     if (!videoId) {
+      flushPlayback();
+      loadedVideoIdRef.current = "";
+      playbackRef.current = newPlayback();
       player.pauseVideo();
       return;
     }
-    if (document.hidden) {
-      player.cueVideoById(videoId);
+
+    if (loadedVideoIdRef.current !== videoId) {
+      flushPlayback();
+      loadedVideoIdRef.current = videoId;
+      playbackRef.current = newPlayback(videoId);
+      if (soundRef.current) {
+        if (player.getVolume?.() === 0) player.setVolume(100);
+        player.unMute?.();
+      } else {
+        player.mute?.();
+      }
+      if (document.hidden) {
+        player.cueVideoById(videoId);
+        return;
+      }
+      player.loadVideoById(videoId);
+    } else if (document.hidden) {
       return;
     }
 
-    player.loadVideoById(videoId);
     const timeout = window.setTimeout(() => {
       setFeedback((current) => current.videoId === videoId
         ? current
@@ -212,11 +290,23 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
   }, [videoId, ready, flushPlayback]);
 
   useEffect(() => {
-    const timer = window.setInterval(samplePlayback, 250);
+    const timer = window.setInterval(() => {
+      const wasPlaying = playbackRef.current.playing;
+      const stillPlaying = flushPlayback();
+      if (wasPlaying && !stillPlaying) {
+        setFeedback((current) => current.kind === "playing"
+          ? { kind: "paused", videoId: playbackRef.current.videoId }
+          : current);
+      }
+    }, 250);
     function pauseWhenHidden() {
       if (!document.hidden) return;
       flushPlayback();
       playbackRef.current.playing = false;
+      playbackRef.current.sample = null;
+      setFeedback((current) => current.kind === "playing"
+        ? { kind: "paused", videoId: playbackRef.current.videoId }
+        : current);
       playerRef.current?.pauseVideo?.();
     }
     document.addEventListener("visibilitychange", pauseWhenHidden);
@@ -226,19 +316,19 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
       document.removeEventListener("visibilitychange", pauseWhenHidden);
       window.removeEventListener("pagehide", flushPlayback);
     };
-  }, [flushPlayback, samplePlayback]);
+  }, [flushPlayback]);
 
   function toggleSound() {
     const player = playerRef.current;
     if (!ready || !player) return;
-    samplePlayback();
-    const next = player.isMuted() || player.getVolume() === 0;
+    flushPlayback();
+    const next = !soundRef.current || Boolean(player.isMuted?.());
     if (next) {
-      if (player.getVolume() === 0) player.setVolume(80);
-      player.unMute();
-      player.playVideo();
+      if (player.getVolume?.() === 0) player.setVolume(100);
+      player.unMute?.();
+      if (feedback.kind === "tap") player.playVideo?.();
     } else {
-      player.mute();
+      player.mute?.();
     }
     soundRef.current = next;
     setSoundOn(next);
@@ -246,18 +336,50 @@ export function useShortsPlayer(videoId, onWatch, initialSound) {
   }
 
   function retry() {
+    loadedVideoIdRef.current = "";
     setReady(false);
     setFeedback({ kind: "loading" });
     setAttempt((value) => value + 1);
+  }
+
+  function playPlayback() {
+    const player = playerRef.current;
+    if (!ready || !player || !playbackRef.current.videoId) return;
+    if (soundRef.current) {
+      if (player.getVolume?.() === 0) player.setVolume(100);
+      player.unMute?.();
+    }
+    player.playVideo?.();
   }
 
   function pausePlayback() {
     flushPlayback();
     playbackRef.current.playing = false;
     playbackRef.current.sample = null;
+    setFeedback((current) => current.kind === "playing"
+      ? { kind: "paused", videoId: playbackRef.current.videoId }
+      : current);
     playerRef.current?.pauseVideo?.();
   }
 
+  function togglePlayback() {
+    if (playbackRef.current.playing) pausePlayback();
+    else playPlayback();
+  }
+
   const status = feedback.videoId && feedback.videoId !== videoId ? "loading" : feedback.kind;
-  return { hostRef, status, ready, soundOn, toggleSound, retry, flushPlayback, pausePlayback };
+  const isPlaying = Boolean(videoId) && status === "playing";
+  return {
+    hostRef,
+    status,
+    ready,
+    isPlaying,
+    soundOn,
+    toggleSound,
+    retry,
+    flushPlayback,
+    playPlayback,
+    pausePlayback,
+    togglePlayback,
+  };
 }
