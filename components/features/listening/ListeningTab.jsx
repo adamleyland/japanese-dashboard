@@ -321,6 +321,8 @@ export default function ListeningTab({
 
   const [focusMode, setFocusMode] = useState(false);
   const [isPlayerPlaying, setIsPlayerPlaying] = useState(false);
+  const [isRefreshingQueue, setIsRefreshingQueue] = useState(false);
+  const [queueRefreshMessage, setQueueRefreshMessage] = useState("");
   const [clockMode, setClockMode] = useState("stopwatch");
   const [stopwatchSeconds, setStopwatchSeconds] = useState(0);
   const [stopwatchRunning, setStopwatchRunning] = useState(false);
@@ -361,6 +363,7 @@ export default function ListeningTab({
   const playerReadyRef = useRef(false);
   const pendingRestoreRef = useRef(null);
   const pendingSelectionPlaybackRef = useRef(null);
+  const queueRefreshInFlightRef = useRef(false);
   const playbackIntentRef = useRef(false);
   const failedVideoIdsRef = useRef(new Set());
   const currentQueueIndexRef = useRef(queueIndex);
@@ -1139,26 +1142,46 @@ export default function ListeningTab({
   );
 
   const refreshYoutubeQueue = useCallback(async () => {
+    if (queueRefreshInFlightRef.current) return;
+    queueRefreshInFlightRef.current = true;
+    setIsRefreshingQueue(true);
+    setQueueRefreshMessage("");
+
     const shouldPlay = isPlayerCurrentlyPlaying();
     const currentVideoIds = playbackListRef.current.map((video) => video.id).filter(Boolean);
+    const pendingPlayback = { shouldPlay };
+    pendingSelectionPlaybackRef.current = pendingPlayback;
+    let queueReplaced = false;
 
-    playbackIntentRef.current = shouldPlay;
-    pendingSelectionPlaybackRef.current = { shouldPlay };
-
-    const result = await generateYoutubeQueue({
-      reason: "manual_queue_refresh",
-      currentVideoIds,
-      recentVideoIds: readRecentYoutubeVideoIds(),
-      preferredChannelIds: preferredYoutubeQueueHints.preferredChannelIds,
-      preferredVideoIds: preferredYoutubeQueueHints.preferredVideoIds,
-    });
-
-    const refreshedQueue = Array.isArray(result?.snapshot?.accountVideos)
-      ? result.snapshot.accountVideos
-      : playbackListRef.current;
-
-    if (!result?.ok || !refreshedQueue[0]?.id) {
-      pendingSelectionPlaybackRef.current = null;
+    try {
+      const result = await generateYoutubeQueue({
+        reason: "manual_queue_refresh",
+        currentVideoIds,
+        recentVideoIds: readRecentYoutubeVideoIds(),
+        preferredChannelIds: preferredYoutubeQueueHints.preferredChannelIds,
+        preferredVideoIds: preferredYoutubeQueueHints.preferredVideoIds,
+      });
+      if (result?.skipped) return;
+      if (!result?.ok) {
+        setQueueRefreshMessage(result?.error?.code && result.error.message
+          ? result.error.message
+          : "Could not refresh the queue. Try again.");
+      } else if (result.quotaExceeded) {
+        setQueueRefreshMessage("YouTube’s queue refresh is temporarily unavailable.");
+      } else if (!result.snapshot?.accountVideos?.some((video) => video?.id)) {
+        setQueueRefreshMessage("No new videos are available. Your current queue is still here.");
+      } else {
+        queueReplaced = true;
+        setQueueRefreshMessage("Queue refreshed.");
+      }
+    } catch {
+      setQueueRefreshMessage("Could not refresh the queue. Try again.");
+    } finally {
+      if (!queueReplaced && pendingSelectionPlaybackRef.current === pendingPlayback) {
+        pendingSelectionPlaybackRef.current = null;
+      }
+      queueRefreshInFlightRef.current = false;
+      setIsRefreshingQueue(false);
     }
   }, [generateYoutubeQueue, isPlayerCurrentlyPlaying, preferredYoutubeQueueHints]);
 
@@ -2036,6 +2059,8 @@ export default function ListeningTab({
         resetYoutubeState={resetYoutubeState}
         skipCurrentVideo={skipCurrentVideo}
         onRefreshQueue={refreshYoutubeQueue}
+        isRefreshingQueue={isRefreshingQueue}
+        queueRefreshMessage={queueRefreshMessage}
         workspaceTab={workspaceTab}
         setWorkspaceTab={setWorkspaceTab}
         youtubeVideoProgress={youtubeVideoProgress}

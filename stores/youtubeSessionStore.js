@@ -910,6 +910,9 @@ export function YoutubeSessionProvider({ children }) {
         if (requestVersion !== accountRequestVersionRef.current) return { ok: false, skipped: true };
 
         if (snapshot?.quotaExceeded) {
+          if (options.reason === "manual_queue_refresh") {
+            return { ok: true, quotaExceeded: true, snapshot };
+          }
           setState((currentState) => ({
             ...currentState,
             connectionStatus: "connected",
@@ -930,6 +933,9 @@ export function YoutubeSessionProvider({ children }) {
 
         const fetchedChannels = snapshot?.subscribedChannels || [];
         const queueVideos = normalizeVideoList(snapshot?.accountVideos);
+        if (options.reason === "manual_queue_refresh" && !queueVideos.length) {
+          return { ok: true, snapshot };
+        }
 
         setState((currentState) => {
           const preserveSelectedVideo = options.preserveSelectedVideo !== false;

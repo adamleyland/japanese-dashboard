@@ -53,6 +53,8 @@ export default function ListeningWorkspace({
   resetYoutubeState,
   skipCurrentVideo,
   onRefreshQueue,
+  isRefreshingQueue,
+  queueRefreshMessage,
   workspaceTab,
   setWorkspaceTab,
   youtubeVideoProgress = 0,
@@ -304,6 +306,16 @@ export default function ListeningWorkspace({
     );
   };
 
+  const queueStatus = (
+    <div
+      role="status"
+      className={queueRefreshMessage || isRefreshingQueue ? undefined : "sr-only"}
+      style={styles.playerSub}
+    >
+      {isRefreshingQueue ? "Refreshing queue…" : queueRefreshMessage}
+    </div>
+  );
+
   const renderPlayerControls = () => (
     <div
       style={{
@@ -380,6 +392,8 @@ export default function ListeningWorkspace({
           flex: isMobile ? "1 1 0" : "0 0 auto",
         }}
         onClick={onRefreshQueue}
+        disabled={isRefreshingQueue}
+        aria-busy={isRefreshingQueue}
         aria-label="Refresh queue"
         title="Refresh queue"
       >
@@ -671,6 +685,7 @@ export default function ListeningWorkspace({
         </div>
 
         {renderPlayerControls()}
+        {queueStatus}
       </div>
     </div>
   );
@@ -1194,6 +1209,7 @@ export default function ListeningWorkspace({
                   </div>
 
                   {renderPlayerControls()}
+                  {queueStatus}
                 </div>
               </div>
             </div>
