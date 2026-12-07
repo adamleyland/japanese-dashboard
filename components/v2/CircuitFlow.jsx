@@ -475,9 +475,10 @@ export default function CircuitFlow({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* 4-Stage Circuit Rail (swipe left/right or tap any step) */}
+      {/* 4-Stage Icon-First Circuit Rail (swipe left/right or tap any step) */}
       <div className={styles.circuitRail} role="tablist" aria-label="Today's circuit">
-        {STAGES.map((item, idx) => {
+        {STAGES.map((item) => {
+          const Icon = item.icon;
           const isActive = stage === item.key;
           const isDone = completedStages.has(item.key);
           return (
@@ -486,11 +487,12 @@ export default function CircuitFlow({
               type="button"
               role="tab"
               aria-selected={isActive}
+              aria-label={item.label}
               className={`${styles.circuitNode} ${isActive ? styles.circuitNodeActive : ""} ${isDone && !isActive ? styles.circuitNodeDone : ""}`}
               onClick={() => navigateStage(item.key)}
             >
               <span className={styles.circuitDot}>
-                {isDone ? <Check size={14} strokeWidth={2.8} /> : idx + 1}
+                {isDone ? <Check size={14} strokeWidth={2.8} /> : <Icon size={14} strokeWidth={2.2} />}
               </span>
               <span className={styles.circuitNodeLabel}>{item.label}</span>
             </button>
@@ -666,7 +668,7 @@ export default function CircuitFlow({
                 onClick={handleCompleteReading}
                 disabled={storyLoading}
               >
-                <Check size={16} /> Done Reading · Next
+                <Check size={16} /> Next
                 <ArrowRight size={16} />
               </button>
             </div>

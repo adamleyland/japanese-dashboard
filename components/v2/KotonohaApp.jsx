@@ -7,11 +7,14 @@ import {
   ArrowLeftRight,
   BarChart3,
   BookOpen,
+  CheckCircle2,
+  Clock,
   Compass,
   Ear,
   Film,
   Flame,
   Gamepad2,
+  Library,
   LogOut,
   Mic2,
   Moon,
@@ -20,6 +23,7 @@ import {
   Search,
   Sparkles,
   Sun,
+  Target,
   Trash2,
   TrendingUp,
   UserCircle2,
@@ -428,13 +432,16 @@ export default function KotonohaApp() {
                     </svg>
                     <span className={styles.ringMiniValue}>{todayMinutes}m</span>
                   </div>
-                  <div>
-                    <div style={{ fontSize: "14px", fontWeight: 800 }}>
-                      Today&apos;s Circuit · {completedStages.size}/4
-                    </div>
-                    <div className={styles.cardSub}>
-                      Goal {dailyGoalMinutes}m · {totalImmersionHours.toFixed(0)}h lifetime
-                    </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <span className={`${styles.badge} ${styles.badgeAccent}`}>
+                      <CheckCircle2 size={12} /> {completedStages.size}/4
+                    </span>
+                    <span className={styles.badge}>
+                      <Target size={12} /> {dailyGoalMinutes}m
+                    </span>
+                    <span className={styles.badge}>
+                      <Clock size={12} /> {totalImmersionHours.toFixed(0)}h
+                    </span>
                   </div>
                 </div>
                 <button
@@ -687,14 +694,15 @@ export default function KotonohaApp() {
                   <div style={{ display: "flex", gap: "6px" }}>
                     <button
                       type="button"
-                      className={styles.secondaryBtn}
-                      style={{ padding: "7px 11px", fontSize: "12px" }}
+                      className={styles.iconBtn}
+                      style={{ width: "34px", height: "34px" }}
                       onClick={() => {
                         haptic();
                         setGamingSheetOpen(true);
                       }}
+                      aria-label="Game Library"
                     >
-                      Library
+                      <Library size={16} />
                     </button>
                     <button
                       type="button"
@@ -869,25 +877,29 @@ export default function KotonohaApp() {
 
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                 {[
-                  { key: "listening", label: "Listening (m)" },
-                  { key: "reading", label: "Reading (w)" },
-                  { key: "shadowing", label: "Shadowing (m)" },
-                  { key: "gaming", label: "Gaming (m)" },
-                  { key: "writing", label: "Writing (w)" },
-                ].map((m) => (
-                  <button
-                    key={m.key}
-                    type="button"
-                    className={quickLogMetric === m.key ? styles.primaryBtn : styles.secondaryBtn}
-                    style={{ padding: "7px 11px", fontSize: "12px" }}
-                    onClick={() => {
-                      setQuickLogMetric(m.key);
-                      setQuickLogAmount(m.key === "reading" ? "1000" : m.key === "writing" ? "100" : "30");
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                  { key: "listening", icon: Ear, unit: "m" },
+                  { key: "reading", icon: BookOpen, unit: "w" },
+                  { key: "shadowing", icon: Mic2, unit: "m" },
+                  { key: "gaming", icon: Gamepad2, unit: "m" },
+                  { key: "writing", icon: PenLine, unit: "w" },
+                ].map((m) => {
+                  const Icon = m.icon;
+                  return (
+                    <button
+                      key={m.key}
+                      type="button"
+                      className={quickLogMetric === m.key ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "8px 11px", fontSize: "12px" }}
+                      onClick={() => {
+                        setQuickLogMetric(m.key);
+                        setQuickLogAmount(m.key === "reading" ? "1000" : m.key === "writing" ? "100" : "30");
+                      }}
+                      aria-label={m.key}
+                    >
+                      <Icon size={15} /> {m.unit}
+                    </button>
+                  );
+                })}
               </div>
 
               <div style={{ display: "flex", gap: "8px" }}>

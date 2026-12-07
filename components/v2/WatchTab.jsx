@@ -303,35 +303,33 @@ export default function WatchTab({
     <div style={{ display: "grid", gap: "12px" }}>
       {/* Flexible Session Target Picker in Circuit Mode */}
       {circuitMode && (
-        <div className={styles.card} style={{ padding: "14px 16px", display: "grid", gap: "10px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ fontSize: "14px", fontWeight: 800 }}>Listening Session</div>
+        <div className={styles.card} style={{ padding: "12px 14px", display: "grid", gap: "8px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px", flex: 1 }}>
+              {[
+                { mins: 10, label: "10m" },
+                { mins: 20, label: "20m" },
+                { mins: 30, label: "30m" },
+                { mins: 0, label: "∞" },
+              ].map((opt) => (
+                <button
+                  key={opt.mins}
+                  type="button"
+                  className={targetMinutes === opt.mins ? styles.primaryBtn : styles.secondaryBtn}
+                  style={{ padding: "6px 4px", fontSize: "12px" }}
+                  onClick={() => setTargetMinutes(opt.mins)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <span className={`${styles.badge} ${stopwatchSec >= targetSec && targetSec > 0 ? styles.badgeEmerald : styles.badgeAccent}`}>
-              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}m` : "Open"}
+              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}m` : "∞"}
             </span>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
-            {[
-              { mins: 10, label: "10m" },
-              { mins: 20, label: "20m" },
-              { mins: 30, label: "30m" },
-              { mins: 0, label: "Open" },
-            ].map((opt) => (
-              <button
-                key={opt.mins}
-                type="button"
-                className={targetMinutes === opt.mins ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "7px 4px", fontSize: "12px" }}
-                onClick={() => setTargetMinutes(opt.mins)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
           {targetSec > 0 && (
-            <div style={{ height: "5px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
+            <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
               <div
                 style={{
                   height: "100%",
@@ -453,8 +451,9 @@ export default function WatchTab({
             className={styles.secondaryBtn}
             style={{ flex: 1 }}
             onClick={() => setSheet("channels")}
+            aria-label="Channels"
           >
-            <SlidersHorizontal size={15} /> Channels ({subscribedChannels.filter((c) => c.enabled !== false).length})
+            <SlidersHorizontal size={16} /> {subscribedChannels.filter((c) => c.enabled !== false).length}
           </button>
           {!youtubeConnected ? (
             <button
@@ -463,7 +462,7 @@ export default function WatchTab({
               style={{ flex: 1 }}
               onClick={() => void forceReconnectYoutube?.()}
             >
-              Connect YouTube
+              Connect
             </button>
           ) : (
             <button
@@ -471,23 +470,23 @@ export default function WatchTab({
               className={styles.secondaryBtn}
               style={{ flex: 1 }}
               onClick={onOpenShorts}
+              aria-label="Shorts"
             >
-              <Film size={15} /> Shorts
+              <Film size={16} /> Shorts
+            </button>
+          )}
+          {circuitMode && (
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              style={{ padding: "0 16px" }}
+              onClick={() => handleBank(true)}
+              aria-label="Next stage"
+            >
+              <ArrowRight size={17} />
             </button>
           )}
         </div>
-
-        {circuitMode && (
-          <button
-            type="button"
-            className={styles.primaryBtn}
-            style={{ width: "100%", marginTop: "12px", padding: "12px" }}
-            onClick={() => handleBank(true)}
-          >
-            Continue to Output
-            <ArrowRight size={16} />
-          </button>
-        )}
       </section>
 
       {/* Animated Queue / Channels Bottom Sheet */}
