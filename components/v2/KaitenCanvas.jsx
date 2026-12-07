@@ -39,15 +39,16 @@ export default function KaitenCanvas({
   feverActive = false,
   isPlaying = false,
   upgrades = {},
+  activeOrder = null, // { word, orderType, promptLine, isVip, hintRevealed, reading, meaning }
   eventSignal = null,
 }) {
   const canvasRef = useRef(null);
-  const propsRef = useRef({ activeCharId, orderProgress, feverActive, isPlaying, upgrades });
+  const propsRef = useRef({ activeCharId, orderProgress, feverActive, isPlaying, upgrades, activeOrder });
   const lastSignalIdRef = useRef(null);
 
   useEffect(() => {
-    propsRef.current = { activeCharId, orderProgress, feverActive, isPlaying, upgrades };
-  }, [activeCharId, orderProgress, feverActive, isPlaying, upgrades]);
+    propsRef.current = { activeCharId, orderProgress, feverActive, isPlaying, upgrades, activeOrder };
+  }, [activeCharId, orderProgress, feverActive, isPlaying, upgrades, activeOrder]);
 
   const simRef = useRef(null);
 
@@ -541,7 +542,76 @@ export default function KaitenCanvas({
         ctx.restore();
       }
 
-      // 6. Slashes, Particles, Popups
+      // 6. IN-WORLD FLOATING KANJI / ORDER SPEECH BUBBLE RIGHT ABOVE THE SUSHI BAR!
+      // Keeps the player's eyes LOCKED ON THE GAME WORLD (Chef, Belt & Guests) instead of the bottom!
+      const { activeOrder: ord } = propsRef.current;
+      if (playing && ord) {
+        const activeSeat = SEATS[sim.activeSeatIndex] || SEATS[1];
+        const isKanjiBig = ord.orderType === "read" || ord.orderType === "choice";
+        const boxW = isKanjiBig ? Math.max(96, Math.min(180, (ord.word?.length || 2) * 26 + 38)) : 238;
+        const boxH = ord.hintRevealed ? 50 : isKanjiBig ? 40 : 44;
+        const boxX = Math.max(12, Math.min(LOGICAL_W - boxW - 12, Math.round(activeSeat.x - boxW / 2)));
+        const boxY = 30;
+
+        // Warm drop shadow
+        ctx.fillStyle = "rgba(0,0,0,0.48)";
+        ctx.fillRect(boxX + 2, boxY + 3, boxW, boxH);
+
+        // Wooden-rimmed cream speech ticket
+        ctx.fillStyle = ord.isVip ? "#fef3c7" : "#fffbeb";
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.strokeStyle = ord.isVip ? "#f59e0b" : "#b45309";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+        // Pointer triangle toward the ordering guest
+        const ptrX = Math.max(boxX + 12, Math.min(boxX + boxW - 12, activeSeat.x));
+        ctx.fillStyle = ord.isVip ? "#fef3c7" : "#fffbeb";
+        ctx.beginPath();
+        ctx.moveTo(ptrX - 5, boxY + boxH);
+        ctx.lineTo(ptrX + 5, boxY + boxH);
+        ctx.lineTo(ptrX, boxY + boxH + 7);
+        ctx.closePath();
+        ctx.fill();
+
+        // Patience fuse along bottom of ticket
+        ctx.fillStyle = "#fde68a";
+        ctx.fillRect(boxX + 4, boxY + boxH - 6, boxW - 8, 3);
+        ctx.fillStyle = progress > 35 ? "#10b981" : "#e11d48";
+        ctx.fillRect(boxX + 4, boxY + boxH - 6, Math.round(((boxW - 8) * Math.max(0, progress)) / 100), 3);
+
+        // Crisp Kanji or Audio/Cloze text right inside the restaurant!
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#0f172a";
+        if (isKanjiBig) {
+          ctx.font = "900 22px sans-serif";
+          ctx.fillText(ord.word || "", boxX + boxW / 2, boxY + 25);
+        } else if (ord.orderType === "audio") {
+          ctx.font = "800 11px sans-serif";
+          ctx.fillStyle = "#b45309";
+          ctx.fillText("🎧 LISTEN & PICK", boxX + boxW / 2, boxY + 16);
+          ctx.fillStyle = "#0f172a";
+          ctx.font = "800 12px sans-serif";
+          ctx.fillText("どの言葉のことかな？", boxX + boxW / 2, boxY + 32);
+        } else {
+          ctx.font = "800 11.5px sans-serif";
+          const txt = String(ord.promptLine || "");
+          if (txt.length > 17) {
+            ctx.fillText(txt.slice(0, 17), boxX + boxW / 2, boxY + 17);
+            ctx.fillText(txt.slice(17, 34), boxX + boxW / 2, boxY + 32);
+          } else {
+            ctx.fillText(txt, boxX + boxW / 2, boxY + 26);
+          }
+        }
+
+        if (ord.hintRevealed) {
+          ctx.font = "800 10px sans-serif";
+          ctx.fillStyle = "#e11d48";
+          ctx.fillText(`${ord.reading} · ${ord.meaning}`.slice(0, 28), boxX + boxW / 2, boxY + boxH - 10);
+        }
+      }
+
+      // 7. Slashes, Particles, Popups
       for (const sl of sim.slashes) {
         ctx.save();
         ctx.strokeStyle = `rgba(254,240,138,${Math.min(1, sl.life * 3.5)})`;

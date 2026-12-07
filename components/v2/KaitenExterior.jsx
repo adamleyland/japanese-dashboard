@@ -34,13 +34,18 @@ function loadImage(src) {
   });
 }
 
-export default function KaitenExterior({ forceMode = null }) {
+export default function KaitenExterior({ forceMode = null, opening = false }) {
   const canvasRef = useRef(null);
   const modeRef = useRef(forceMode);
+  const openingRef = useRef(opening);
 
   useEffect(() => {
     modeRef.current = forceMode;
   }, [forceMode]);
+
+  useEffect(() => {
+    openingRef.current = opening;
+  }, [opening]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -87,6 +92,7 @@ export default function KaitenExterior({ forceMode = null }) {
     ];
 
     let time = 0;
+    let doorOpenAmt = 0;
     let lastTs = performance.now();
     let spawnCooldown = 2.5;
 
@@ -95,6 +101,12 @@ export default function KaitenExterior({ forceMode = null }) {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       time += dt;
+
+      if (openingRef.current) {
+        doorOpenAmt = Math.min(1, doorOpenAmt + dt * 3.8);
+      } else {
+        doorOpenAmt = Math.max(0, doorOpenAmt - dt * 4);
+      }
 
       const night = modeRef.current ? modeRef.current === "night" : isNightTime();
 
@@ -159,16 +171,26 @@ export default function KaitenExterior({ forceMode = null }) {
         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
       }
 
-      // Warm glowing doorway light spill at night
-      if (night) {
-        const pulse = 0.2 + Math.sin(time * 2.4) * 0.05;
-        const grad = ctx.createRadialGradient(128, 152, 6, 128, 156, 54);
-        grad.addColorStop(0, `rgba(251,191,36,${pulse + 0.14})`);
+      // Warm glowing doorway light spill at night (and bright flood when sliding doors open!)
+      if (night || doorOpenAmt > 0.02) {
+        const pulse = 0.2 + Math.sin(time * 2.4) * 0.05 + doorOpenAmt * 0.45;
+        const grad = ctx.createRadialGradient(128, 152, 6, 128, 156, 54 + doorOpenAmt * 30);
+        grad.addColorStop(0, `rgba(254,240,138,${Math.min(0.95, pulse + 0.14)})`);
         grad.addColorStop(1, "rgba(251,191,36,0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(128, 156, 54, 0, Math.PI * 2);
+        ctx.arc(128, 156, 54 + doorOpenAmt * 30, 0, Math.PI * 2);
         ctx.fill();
+      }
+
+      // Animated Wooden Sliding Doors opening when user clicks Play!
+      if (doorOpenAmt > 0.01) {
+        const openW = Math.round(doorOpenAmt * 34);
+        ctx.fillStyle = "rgba(254,243,199,0.92)";
+        ctx.fillRect(128 - Math.round(openW / 2), 132, openW, 42);
+        ctx.fillStyle = "#5c3317";
+        ctx.fillRect(128 - Math.round(openW / 2) - 4, 132, 4, 42);
+        ctx.fillRect(128 + Math.round(openW / 2), 132, 4, 42);
       }
 
       // Swaying Doorway Noren & Glowing Red Chochin Lantern
