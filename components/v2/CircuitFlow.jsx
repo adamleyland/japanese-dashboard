@@ -133,46 +133,43 @@ export default function CircuitFlow({
     }
   }
 
-  // ---------------- STAGE 2: OpenRouter AI Varied Japanese Stories ----------------
-  const storyCacheKey = `kotonoha_ai_story_v1:${userId || "local"}`;
+  // ---------------- STAGE 2: Automatic Daily 2–5 Min Japanese Read ----------------
+  const todayDayKey = new Date().toISOString().slice(0, 10);
+  const storyCacheKey = `kotonoha_daily_read_v2:${userId || "local"}:${todayDayKey}`;
   const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
   const [storyLoading, setStoryLoading] = useState(false);
-  const [politeness, setPoliteness] = useState("random");
   const [readSlow, setReadSlow] = useState(false);
+  const [storyImgFailed, setStoryImgFailed] = useState(false);
 
-  const generateStory = useCallback(
-    async (politenessChoice = politeness) => {
-      setStoryLoading(true);
-      try {
-        const res = await fetch("/api/japanese/story", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            politeness: politenessChoice === "random" ? "" : politenessChoice,
-            level: "N3",
-          }),
-        });
-        const data = await res.json();
-        if (data?.story?.paragraphs?.length) {
-          setAiStory(data.story);
-          writeLocalJson(storyCacheKey, data.story);
-        }
-      } catch {
-        const fallback = MICRO_READINGS[Math.floor(Math.random() * MICRO_READINGS.length)];
-        setAiStory({
-          id: `fb_${Date.now()}`,
-          title: fallback.title,
-          genre: "Short Story",
-          politeness: "丁寧語",
-          level: fallback.level,
-          paragraphs: fallback.paragraphs,
-        });
-      } finally {
-        setStoryLoading(false);
+  const generateStory = useCallback(async () => {
+    setStoryLoading(true);
+    setStoryImgFailed(false);
+    try {
+      const res = await fetch("/api/japanese/story", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.story?.paragraphs?.length) {
+        setAiStory(data.story);
+        writeLocalJson(storyCacheKey, data.story);
       }
-    },
-    [politeness, storyCacheKey],
-  );
+    } catch {
+      const fallback = MICRO_READINGS[Math.floor(Math.random() * MICRO_READINGS.length)];
+      setAiStory({
+        id: `fb_${Date.now()}`,
+        title: fallback.title,
+        category: "読み物",
+        level: fallback.level,
+        readMinutes: 3,
+        imageUrl: "",
+        paragraphs: fallback.paragraphs,
+      });
+    } finally {
+      setStoryLoading(false);
+    }
+  }, [storyCacheKey]);
 
   useEffect(() => {
     if (stage === "read" && !aiStory && !storyLoading) {
@@ -541,7 +538,7 @@ export default function CircuitFlow({
           </motion.section>
         )}
 
-        {/* STAGE 2: OPENROUTER AI VARIED JAPANESE STORIES */}
+        {/* STAGE 2: AUTOMATIC 2–5 MIN EDITORIAL JAPANESE READ */}
         {stage === "read" && (
           <motion.section
             key="stage-read"
@@ -550,97 +547,129 @@ export default function CircuitFlow({
             exit={{ opacity: 0, x: slideDir * -24 }}
             transition={{ duration: 0.2 }}
             className={styles.card}
-            style={{ display: "grid", gap: "14px" }}
+            style={{ display: "grid", gap: "14px", padding: 0, overflow: "hidden" }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
-              <div>
-                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
-                  {aiStory?.politeness ? <span className={`${styles.badge} ${styles.badgeAccent}`}>{aiStory.politeness}</span> : null}
-                  {aiStory?.genre ? <span className={styles.badge}>{aiStory.genre}</span> : null}
-                </div>
-                <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 800 }}>
-                  {storyLoading ? "Generating story…" : aiStory?.title || "Today's Story"}
-                </h2>
-              </div>
-              <div style={{ display: "flex", gap: "6px" }}>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  onClick={() => aiStory?.paragraphs && speakJapanese(aiStory.paragraphs.join(" "), readSlow ? 0.8 : 0.98)}
-                  aria-label="Read aloud"
-                >
-                  <Volume2 size={18} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  onClick={() => void generateStory(politeness)}
-                  disabled={storyLoading}
-                  aria-label="New story"
-                >
-                  <Sparkles size={17} className={storyLoading ? "animate-spin" : undefined} />
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
-              {[
-                { key: "random", label: "Surprise" },
-                { key: "casual", label: "Casual" },
-                { key: "polite", label: "Polite" },
-                { key: "keigo", label: "Keigo" },
-              ].map((p) => (
-                <button
-                  key={p.key}
-                  type="button"
-                  className={politeness === p.key ? styles.primaryBtn : styles.secondaryBtn}
-                  style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
-                  onClick={() => {
-                    setPoliteness(p.key);
-                    void generateStory(p.key);
+            {/* Optional Editorial Hero Photo */}
+            {!storyLoading && aiStory?.imageUrl && !storyImgFailed ? (
+              <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#0f172a" }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={aiStory.imageUrl}
+                  alt={aiStory.title || "Reading illustration"}
+                  referrerPolicy="no-referrer"
+                  onError={() => setStoryImgFailed(true)}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    background: "linear-gradient(to top, rgba(15,23,42,0.72) 0%, rgba(15,23,42,0) 55%)",
+                  }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "14px",
+                    bottom: "12px",
+                    display: "flex",
+                    gap: "6px",
+                    alignItems: "center",
                   }}
                 >
-                  {p.label}
-                </button>
-              ))}
+                  {aiStory.category ? (
+                    <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#fff" }}>
+                      {aiStory.category}
+                    </span>
+                  ) : null}
+                  {aiStory.level ? (
+                    <span className={styles.badge} style={{ background: "rgba(225,29,72,0.88)", color: "#fff" }}>
+                      {aiStory.level}
+                    </span>
+                  ) : null}
+                  {aiStory.readMinutes ? (
+                    <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#e2e8f0" }}>
+                      {aiStory.readMinutes} min
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            <div style={{ padding: "18px", paddingTop: !storyLoading && aiStory?.imageUrl && !storyImgFailed ? "4px" : "18px", display: "grid", gap: "14px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
+                <div>
+                  {(!aiStory?.imageUrl || storyImgFailed) && !storyLoading && (
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
+                      {aiStory?.category ? <span className={`${styles.badge} ${styles.badgeAccent}`}>{aiStory.category}</span> : null}
+                      {aiStory?.level ? <span className={`${styles.badge} ${styles.badgeIndigo}`}>{aiStory.level}</span> : null}
+                      {aiStory?.readMinutes ? <span className={styles.badge}>{aiStory.readMinutes} min</span> : null}
+                    </div>
+                  )}
+                  <h2 style={{ margin: 0, fontSize: "21px", fontWeight: 800, lineHeight: 1.3 }}>
+                    {storyLoading ? "Preparing today's read…" : aiStory?.title || "Today's Read"}
+                  </h2>
+                </div>
+                <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    style={{ width: "36px", height: "36px" }}
+                    onClick={() => {
+                      const nextSlow = !readSlow;
+                      setReadSlow(nextSlow);
+                      if (aiStory?.paragraphs) {
+                        speakJapanese(aiStory.paragraphs.join(" "), nextSlow ? 0.82 : 0.98);
+                      }
+                    }}
+                    aria-label="Read aloud"
+                    title="Listen to article"
+                  >
+                    <Volume2 size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    style={{ width: "36px", height: "36px" }}
+                    onClick={() => void generateStory()}
+                    disabled={storyLoading}
+                    aria-label="New article"
+                    title="Generate a different read"
+                  >
+                    <Sparkles size={16} className={storyLoading ? "animate-spin" : undefined} />
+                  </button>
+                </div>
+              </div>
+
+              {storyLoading ? (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "30px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
+                  <Loader2 size={16} className="animate-spin" /> Crafting a fresh N3–N1+ Japanese read…
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: "16px" }}>
+                  {(aiStory?.paragraphs || []).map((para, idx) => (
+                    <TappableText
+                      key={idx}
+                      text={para}
+                      savedWordsSet={savedWordsSet}
+                      activeWord={activeWord}
+                      onTapWord={onTapWord}
+                    />
+                  ))}
+                </div>
+              )}
+
               <button
                 type="button"
-                className={styles.secondaryBtn}
-                style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
-                onClick={() => setReadSlow((s) => !s)}
+                className={styles.primaryBtn}
+                style={{ width: "100%", padding: "13px", marginTop: "4px" }}
+                onClick={handleCompleteReading}
+                disabled={storyLoading}
               >
-                {readSlow ? "0.8x" : "1.0x"}
+                <Check size={16} /> Done Reading · Next
+                <ArrowRight size={16} />
               </button>
             </div>
-
-            {storyLoading ? (
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "26px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
-                <Loader2 size={16} className="animate-spin" /> Writing a fresh Japanese story…
-              </div>
-            ) : (
-              <div style={{ display: "grid", gap: "15px" }}>
-                {(aiStory?.paragraphs || []).map((para, idx) => (
-                  <TappableText
-                    key={idx}
-                    text={para}
-                    savedWordsSet={savedWordsSet}
-                    activeWord={activeWord}
-                    onTapWord={onTapWord}
-                  />
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={styles.primaryBtn}
-              style={{ width: "100%", padding: "12px" }}
-              onClick={handleCompleteReading}
-              disabled={storyLoading}
-            >
-              <Check size={16} /> Finish Story &amp; Continue
-              <ArrowRight size={16} />
-            </button>
           </motion.section>
         )}
 
