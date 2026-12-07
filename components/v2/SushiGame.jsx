@@ -673,13 +673,15 @@ export default function SushiGame({
       mediaRecorderRef.current = recorder;
 
       const chunks = [];
+      let heardSpeech = false;
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
 
       recorder.onstop = async () => {
         window.cancelAnimationFrame(vadRafRef.current);
-        if (!chunks.length) {
+        // Never send silent/SFX-only clips to STT!
+        if (!chunks.length || !heardSpeech) {
           setVoiceState("idle");
           return;
         }
@@ -742,7 +744,7 @@ export default function SushiGame({
         src.connect(analyser);
 
         const buf = new Uint8Array(analyser.fftSize);
-        let heardSpeech = false;
+        let speechFrames = 0;
         let silenceStart = 0;
 
         const monitor = () => {
@@ -754,8 +756,9 @@ export default function SushiGame({
             sum += v * v;
           }
           const rms = Math.sqrt(sum / buf.length);
-          if (rms > 0.03) {
-            heardSpeech = true;
+          if (rms > 0.038) {
+            speechFrames += 1;
+            if (speechFrames >= 4) heardSpeech = true;
             silenceStart = 0;
           } else if (heardSpeech) {
             if (!silenceStart) silenceStart = performance.now();
@@ -779,16 +782,14 @@ export default function SushiGame({
     }
   }, [handleServe, handleSpoil, onNotify, status, stopRecording]);
 
-  // Automatically start hands-free voice listening for BOTH Kanji & Description orders in Voice mode!
+  // Automatically start hands-free voice listening after SFX finishes (550ms) so SFX never trips the mic!
   useEffect(() => {
     if (status !== "playing" || inputMode !== "voice" || !currentOrder) return undefined;
-    // If Auto-Read is speaking a description, wait 1.8s before opening mic so guest voice never triggers mic!
-    const waitMs = currentOrder.orderType === "describe" && autoRead && !sfxOff ? 1850 : 250;
     const t = window.setTimeout(() => {
       void startAutoVoiceListen(currentOrder);
-    }, waitMs);
+    }, 550);
     return () => window.clearTimeout(t);
-  }, [autoRead, currentOrder, inputMode, sfxOff, startAutoVoiceListen, status]);
+  }, [currentOrder, inputMode, startAutoVoiceListen, status]);
 
   const handleToggleVoiceRecord = useCallback(() => {
     if (voiceState === "recording") {

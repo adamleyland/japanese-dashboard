@@ -49,7 +49,7 @@ export async function POST(request) {
               content: [
                 {
                   type: "text",
-                  text: `Listen to the spoken Japanese audio and transcribe ONLY the Japanese word or short phrase spoken in Hiragana (or Kanji if obvious). Return strictly JSON: {"transcript":"...","hiragana":"..."}. If silent or unintelligible, return {"transcript":"","hiragana":""}. Context hint (only if clearly spoken): ${expectedWord} (${expectedReading}).`,
+                  text: `Listen carefully to the audio. If a human clearly speaks a Japanese word, transcribe ONLY what was actually spoken into Hiragana and Kanji as strict JSON: {"transcript":"...","hiragana":"..."}. If there is only silence, background noise, or no clear Japanese speech, you MUST return {"transcript":"","hiragana":""}. Never guess or invent words.`,
                 },
                 {
                   type: "input_audio",
