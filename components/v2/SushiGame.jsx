@@ -1201,116 +1201,6 @@ export default function SushiGame({
                 eventSignal={canvasEvent}
               />
 
-              {/* RAZOR-SHARP RETINA IN-WORLD ORDER BUBBLE CENTERED CLEANLY OVER THE SUSHI BAR! */}
-              {status === "playing" && currentOrder && (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: "max(48px, calc(env(safe-area-inset-top) + 42px))",
-                    left: "12px",
-                    right: "12px",
-                    zIndex: 6,
-                    display: "flex",
-                    justifyContent: "center",
-                    pointerEvents: "none",
-                  }}
-                >
-                  <motion.div
-                    key={currentOrder.id}
-                    initial={{ scale: 0.88, opacity: 0, y: 6 }}
-                    animate={{ scale: 1, opacity: 1, y: 0 }}
-                    transition={{ type: "spring", stiffness: 450, damping: 28 }}
-                    style={{
-                      pointerEvents: "auto",
-                      width: currentOrder.orderType === "describe" ? "100%" : "auto",
-                      maxWidth: "330px",
-                      minWidth: "155px",
-                      background: currentOrder.isVip ? "rgba(254,243,199,0.97)" : "rgba(255,251,235,0.97)",
-                      color: "#0f172a",
-                      borderRadius: "16px",
-                      border: currentOrder.isVip ? "2.5px solid #f59e0b" : "2px solid #b45309",
-                      boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
-                      padding: "8px 14px",
-                      textAlign: "center",
-                      display: "grid",
-                      gap: "4px",
-                    }}
-                  >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", fontSize: "11px", fontWeight: 900, color: "#b45309" }}>
-                    {currentOrder.isVip && <Crown size={12} />}
-                    <span>{currentOrder.character?.jpName}</span>
-                    <span style={{ color: "#e11d48", display: "inline-flex", alignItems: "center", gap: "2px" }}>
-                      <Heart size={10} fill="#e11d48" />
-                      {getHeartLevel(save?.friendship?.[currentOrder.character?.id] || 0)}
-                    </span>
-                    {currentOrder.orderType === "describe" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void speakCharacterLine(
-                            currentOrder.spokenLine,
-                            currentOrder.character?.id || "word",
-                            { muted: false },
-                          )
-                        }
-                        style={{
-                          border: "none",
-                          background: "rgba(180,83,9,0.14)",
-                          color: "#92400e",
-                          borderRadius: "999px",
-                          padding: "2px 7px",
-                          fontSize: "10.5px",
-                          fontWeight: 800,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "3px",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <Headphones size={11} /> Hear
-                      </button>
-                    )}
-                  </div>
-
-                  {currentOrder.orderType === "describe" ? (
-                    <div
-                      style={{
-                        fontSize: "15.5px",
-                        fontWeight: 800,
-                        lineHeight: 1.4,
-                        color: "#0f172a",
-                        overflowWrap: "anywhere",
-                        wordBreak: "normal",
-                      }}
-                    >
-                      「{currentOrder.promptLine}」
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.06em", lineHeight: 1.15, color: "#0f172a" }}>
-                      {currentOrder.word}
-                    </div>
-                  )}
-
-                  {hintRevealed && (
-                    <div style={{ fontSize: "12.5px", fontWeight: 800, color: "#e11d48" }}>
-                      {currentOrder.reading} — {currentOrder.meaning}
-                    </div>
-                  )}
-
-                  <div style={{ height: "5px", borderRadius: "999px", background: "#fde68a", overflow: "hidden", marginTop: "2px" }}>
-                    <div
-                      style={{
-                        height: "100%",
-                        width: `${orderProgress}%`,
-                        background: orderProgress > 35 ? "#10b981" : "#e11d48",
-                        transition: "width 75ms linear",
-                      }}
-                    />
-                  </div>
-                  </motion.div>
-                </div>
-              )}
-
               {/* Clear Floating HUD Bar */}
               <div
                 style={{
@@ -1461,7 +1351,54 @@ export default function SushiGame({
             >
               {status === "playing" ? (
                 <>
-                  {/* SLIM COMPACT STATUS + BOOSTS BAR (EYES STAY ON THE RESTAURANT ABOVE!) */}
+                  {/* CENTERED KANJI ORDER CARD DIRECTLY ABOVE THE KEYBOARD */}
+                  {currentOrder && (
+                    <motion.div
+                      key={currentOrder.id}
+                      initial={{ scale: 0.92, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ duration: 0.16 }}
+                      style={{
+                        background: currentOrder.isVip ? "#fef3c7" : "#fffbeb",
+                        color: "#0f172a",
+                        borderRadius: "14px",
+                        border: currentOrder.isVip ? "2px solid #f59e0b" : "1.5px solid #b45309",
+                        padding: "8px 14px",
+                        textAlign: "center",
+                        display: "grid",
+                        gap: "3px",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", fontSize: "11px", fontWeight: 900, color: "#b45309" }}>
+                        {currentOrder.isVip && <Crown size={12} />}
+                        <span>{currentOrder.character?.jpName}</span>
+                        <span style={{ color: "#e11d48", display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                          <Heart size={10} fill="#e11d48" />
+                          {getHeartLevel(save?.friendship?.[currentOrder.character?.id] || 0)}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.06em", lineHeight: 1.12 }}>
+                        {currentOrder.word}
+                      </div>
+                      {hintRevealed && (
+                        <div style={{ fontSize: "12.5px", fontWeight: 800, color: "#e11d48" }}>
+                          {currentOrder.reading} — {currentOrder.meaning}
+                        </div>
+                      )}
+                      <div style={{ height: "4px", borderRadius: "999px", background: "#fde68a", overflow: "hidden", marginTop: "2px" }}>
+                        <div
+                          style={{
+                            height: "100%",
+                            width: `${orderProgress}%`,
+                            background: orderProgress > 35 ? "#10b981" : "#e11d48",
+                            transition: "width 75ms linear",
+                          }}
+                        />
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {/* SLIM COMPACT STATUS + BOOSTS BAR */}
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
                       {currentOrder?.spokenLine && (

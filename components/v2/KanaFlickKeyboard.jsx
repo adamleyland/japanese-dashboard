@@ -135,10 +135,7 @@ function FlickButton({ keyDef, onCommit }) {
           cursor: "pointer",
         }}
       >
-        <span style={{ fontSize: "19px", fontWeight: 800 }}>{keyDef.chars[0]}</span>
-        <span style={{ fontSize: "8.5px", color: "rgba(254,243,199,0.58)", marginTop: "1px", letterSpacing: "0.02em" }}>
-          {keyDef.sub}
-        </span>
+        <span style={{ fontSize: "21px", fontWeight: 800 }}>{keyDef.chars[0]}</span>
       </button>
     </div>
   );
