@@ -5,13 +5,17 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
   Check,
+  Coffee,
   Coins,
   Crown,
   Flame,
   Headphones,
+  HelpCircle,
   Keyboard,
   Lightbulb,
+  MessageSquareQuote,
   Mic,
+  Music,
   Play,
   RotateCcw,
   ShoppingBag,
@@ -22,9 +26,14 @@ import {
   VolumeX,
   X,
   Zap,
-  Coffee,
 } from "lucide-react";
 import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
+import {
+  KAITEN_CHARACTERS,
+  KAITEN_UPGRADES,
+  KAITEN_VOCAB,
+  getKaitenRankForXp,
+} from "@/data/kaitenVocab";
 import {
   playBoostSfx,
   playFeverFanfare,
@@ -33,150 +42,38 @@ import {
   playServeChime,
   playSpoilSfx,
   playVipBell,
+  setBgmFever,
+  setBgmMuted,
   setSfxMuted,
+  startIzakayaBgm,
+  stopIzakayaBgm,
   unlockAudio,
 } from "@/lib/sushiAudio";
 import { speakJapanese } from "./TappableText";
-import {
-  PixelBanchoChef,
-  PixelBin,
-  PixelCustomer,
-  PixelIzakayaBackdrop,
-  PixelLantern,
-  PixelSushi,
-} from "./PixelSprites";
 import styles from "./Kotonoha.module.css";
 
-// 54 curated progressive Japanese words (N4 -> N3 -> N2 -> N1) + user's mined words
-const SUSHI_TIERS = [
-  // Tier 1 (Lv.1+ · N4 Core)
-  { tier: 1, word: "約束", reading: "やくそく", meaning: "promise, appointment" },
-  { tier: 1, word: "季節", reading: "きせつ", meaning: "season" },
-  { tier: 1, word: "景色", reading: "けしき", meaning: "scenery, view" },
-  { tier: 1, word: "準備", reading: "じゅんび", meaning: "preparation" },
-  { tier: 1, word: "相談", reading: "そうだん", meaning: "consultation" },
-  { tier: 1, word: "連絡", reading: "れんらく", meaning: "contact, message" },
-  { tier: 1, word: "安心", reading: "あんしん", meaning: "relief, peace of mind" },
-  { tier: 1, word: "予定", reading: "よてい", meaning: "plan, schedule" },
-  { tier: 1, word: "気持ち", reading: "きもち", meaning: "feeling, mood" },
-  { tier: 1, word: "笑顔", reading: "えがお", meaning: "smiling face" },
-  { tier: 1, word: "経験", reading: "けいけん", meaning: "experience" },
-  { tier: 1, word: "習慣", reading: "しゅうかん", meaning: "habit, custom" },
-  { tier: 1, word: "興味", reading: "きょうみ", meaning: "interest" },
-  { tier: 1, word: "最近", reading: "さいきん", meaning: "recently" },
-  // Tier 2 (Lv.2+ · N3 Natural)
-  { tier: 2, word: "雰囲気", reading: "ふんいき", meaning: "atmosphere, vibe" },
-  { tier: 2, word: "感動", reading: "かんどう", meaning: "deeply moved" },
-  { tier: 2, word: "発見", reading: "はっけん", meaning: "discovery" },
-  { tier: 2, word: "応援", reading: "おうえん", meaning: "cheering on, support" },
-  { tier: 2, word: "努力", reading: "どりょく", meaning: "effort, hard work" },
-  { tier: 2, word: "記憶", reading: "きおく", meaning: "memory" },
-  { tier: 2, word: "近道", reading: "ちかみち", meaning: "shortcut" },
-  { tier: 2, word: "不思議", reading: "ふしぎ", meaning: "mysterious, strange" },
-  { tier: 2, word: "冗談", reading: "じょうだん", meaning: "joke" },
-  { tier: 2, word: "挨拶", reading: "あいさつ", meaning: "greeting" },
-  { tier: 2, word: "偶然", reading: "ぐうぜん", meaning: "coincidence" },
-  { tier: 2, word: "緊張", reading: "きんちょう", meaning: "nervousness" },
-  { tier: 2, word: "影響", reading: "えいきょう", meaning: "influence, impact" },
-  { tier: 2, word: "満足", reading: "まんぞく", meaning: "satisfaction" },
-  // Tier 3 (Lv.4+ · N2 Expressive)
-  { tier: 3, word: "贅沢", reading: "ぜいたく", meaning: "luxury, indulgence" },
-  { tier: 3, word: "冒険", reading: "ぼうけん", meaning: "adventure" },
-  { tier: 3, word: "当然", reading: "とうぜん", meaning: "natural, of course" },
-  { tier: 3, word: "確認", reading: "かくにん", meaning: "confirmation, check" },
-  { tier: 3, word: "始発", reading: "しはつ", meaning: "first train" },
-  { tier: 3, word: "馴染む", reading: "なじむ", meaning: "to grow familiar with" },
-  { tier: 3, word: "何気ない", reading: "なにげない", meaning: "casual, everyday" },
-  { tier: 3, word: "言い回し", reading: "いいまわし", meaning: "phrasing, expression" },
-  { tier: 3, word: "落ち着く", reading: "おちつく", meaning: "to calm down" },
-  { tier: 3, word: "喫茶店", reading: "きっさてん", meaning: "retro coffee shop" },
-  { tier: 3, word: "手応え", reading: "てごたえ", meaning: "solid response, feel" },
-  { tier: 3, word: "余裕", reading: "よゆう", meaning: "leeway, composure" },
-  // Tier 4 (Lv.6+ · N1 Mastery)
-  { tier: 4, word: "醍醐味", reading: "だいごみ", meaning: "the true charm / thrill" },
-  { tier: 4, word: "潔い", reading: "いさぎよい", meaning: "graceful, gallant" },
-  { tier: 4, word: "繊細", reading: "せんさい", meaning: "delicate, subtle" },
-  { tier: 4, word: "斬新", reading: "ざんしん", meaning: "novel, innovative" },
-  { tier: 4, word: "圧倒的", reading: "あっとうてき", meaning: "overwhelming" },
-  { tier: 4, word: "風情", reading: "ふぜい", meaning: "elegance, taste" },
-  { tier: 4, word: "粋", reading: "いき", meaning: "chic, stylish" },
-  { tier: 4, word: "余韻", reading: "よいん", meaning: "lingering resonance" },
-  { tier: 4, word: "執着", reading: "しゅうちゃく", meaning: "attachment, obsession" },
-  { tier: 4, word: "見極める", reading: "みきわめる", meaning: "to discern, ascertain" },
-];
-
-const RANKS = [
-  { level: 1, minXp: 0, title: "Dishwasher", jp: "見習い" },
-  { level: 2, minXp: 220, title: "Prep Cook", jp: "追い回し" },
-  { level: 3, minXp: 550, title: "Rice Master", jp: "飯炊き" },
-  { level: 4, minXp: 1000, title: "Itamae", jp: "板前" },
-  { level: 5, minXp: 1650, title: "Head Chef", jp: "大将" },
-  { level: 6, minXp: 2500, title: "Bancho", jp: "番長" },
-  { level: 7, minXp: 3600, title: "Tokyo Legend", jp: "名店" },
-  { level: 8, minXp: 5000, title: "Sushi God", jp: "寿司神" },
-];
-
-const UPGRADES = [
-  {
-    key: "knife",
-    name: "Yanagiba Knife",
-    stat: "+20% ¥ / plate",
-    baseCost: 800,
-    maxLevel: 5,
-    color: "#f43f5e",
-  },
-  {
-    key: "kettle",
-    name: "Matcha Kettle",
-    stat: "+1.8s patience",
-    baseCost: 900,
-    maxLevel: 5,
-    color: "#10b981",
-  },
-  {
-    key: "cat",
-    name: "Maneki-neko",
-    stat: "+VIP & Fever",
-    baseCost: 1100,
-    maxLevel: 5,
-    color: "#f59e0b",
-  },
-  {
-    key: "belt",
-    name: "Golden Belt",
-    stat: "+20% XP gain",
-    baseCost: 1000,
-    maxLevel: 5,
-    color: "#6366f1",
-  },
-];
-
-const BASE_ORDER_TIME_MS = 12500;
+const BASE_ORDER_TIME_MS = 14000;
 const CIRCUIT_GOAL_PLATES = 10;
+
+const SUSHI_SPRITES = [
+  "/sprites/kaiten/sushi-0.png",
+  "/sprites/kaiten/sushi-1.png",
+  "/sprites/kaiten/sushi-2.png",
+  "/sprites/kaiten/sushi-3.png",
+  "/sprites/kaiten/sushi-4.png",
+  "/sprites/kaiten/sushi-5.png",
+];
 
 const DEFAULT_SAVE = {
   xp: 0,
   yen: 0,
   bestScore: 0,
+  totalServed: 0,
+  shiftsCompleted: 0,
   missed: {},
   mastered: {},
   upgrades: { knife: 0, kettle: 0, cat: 0, belt: 0 },
 };
-
-function getRankForXp(xp = 0) {
-  let current = RANKS[0];
-  let next = RANKS[1] || null;
-  for (let i = 0; i < RANKS.length; i += 1) {
-    if (xp >= RANKS[i].minXp) {
-      current = RANKS[i];
-      next = RANKS[i + 1] || null;
-    }
-  }
-  const progress = next
-    ? Math.min(100, Math.round(((xp - current.minXp) / (next.minXp - current.minXp)) * 100))
-    : 100;
-  return { current, next, progress };
-}
 
 function normalizeJp(str = "") {
   return String(str || "")
@@ -186,8 +83,18 @@ function normalizeJp(str = "") {
 }
 
 function getUpgradeCost(upg, level) {
-  return Math.round(upg.baseCost * Math.pow(1.65, level));
+  return Math.round(upg.baseCost * Math.pow(1.6, level));
 }
+
+function pickRandom(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+const PIXEL_IMG_STYLE = {
+  imageRendering: "pixelated",
+  userSelect: "none",
+  pointerEvents: "none",
+};
 
 export default function SushiGame({
   userId,
@@ -207,7 +114,8 @@ export default function SushiGame({
   const [inputMode, setInputMode] = useState("type"); // "type" | "voice"
   const [status, setStatus] = useState("idle"); // "idle" | "playing" | "gameover"
   const [shopOpen, setShopOpen] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [sfxOff, setSfxOff] = useState(false);
+  const [bgmOff, setBgmOff] = useState(false);
 
   // Live Run State
   const [timeLeft, setTimeLeft] = useState(75);
@@ -220,22 +128,22 @@ export default function SushiGame({
   const [leveledUpTo, setLeveledUpTo] = useState(null);
   const [runMissedList, setRunMissedList] = useState([]);
 
-  // Active Order & Mechanics
+  // Active Order & Character Dialogue
   const [currentOrder, setCurrentOrder] = useState(null);
   const [orderProgress, setOrderProgress] = useState(100);
   const [inputValue, setInputValue] = useState("");
   const [hintRevealed, setHintRevealed] = useState(false);
+  const [characterLine, setCharacterLine] = useState("");
 
   // Fever & Boosts
-  const [feverGauge, setFeverGauge] = useState(0); // 0..100
+  const [feverGauge, setFeverGauge] = useState(0);
   const [feverActive, setFeverActive] = useState(false);
-  const [wasabiCharges, setWasabiCharges] = useState(0); // remaining 2x plates
+  const [wasabiCharges, setWasabiCharges] = useState(0);
   const [boostStock, setBoostStock] = useState({ tea: 2, wasabi: 1, hint: 3 });
 
   // Visual Juice
-  const [chefMood, setChefMood] = useState("idle");
-  const [customerMood, setCustomerMood] = useState("waiting");
-  const [binOpen, setBinOpen] = useState(false);
+  const [chefMood, setChefMood] = useState("idle"); // "idle" | "happy" | "shock"
+  const [customerMood, setCustomerMood] = useState("waiting"); // "waiting" | "happy" | "sad"
   const [stageShake, setStageShake] = useState(0);
   const [flyingPlates, setFlyingPlates] = useState([]);
   const [popups, setPopups] = useState([]);
@@ -263,19 +171,12 @@ export default function SushiGame({
     });
   }, [storageKey]);
 
-  const rankInfo = useMemo(() => getRankForXp(save?.xp || 0), [save?.xp]);
-  const unlockedTier =
-    rankInfo.current.level >= 6
-      ? 4
-      : rankInfo.current.level >= 4
-        ? 3
-        : rankInfo.current.level >= 2
-          ? 2
-          : 1;
+  const rankInfo = useMemo(() => getKaitenRankForXp(save?.xp || 0), [save?.xp]);
+  const unlockedTier = rankInfo.current.tier || 1;
 
   const wordPool = useMemo(() => {
     const merged = new Map();
-    for (const item of SUSHI_TIERS) {
+    for (const item of KAITEN_VOCAB) {
       if (item.tier <= unlockedTier) merged.set(item.word, item);
     }
     for (const card of vocabDeck || []) {
@@ -285,6 +186,8 @@ export default function SushiGame({
           word: card.word,
           reading: card.reading,
           meaning: card.meaning || "Mined word",
+          clue: "",
+          cloze: "",
         });
       }
     }
@@ -302,13 +205,22 @@ export default function SushiGame({
     [storageKey],
   );
 
-  const toggleMute = useCallback(() => {
-    setMuted((prev) => {
+  const toggleSfx = useCallback(() => {
+    setSfxOff((prev) => {
       const next = !prev;
       setSfxMuted(next);
       return next;
     });
   }, []);
+
+  const toggleBgm = useCallback(() => {
+    setBgmOff((prev) => {
+      const next = !prev;
+      setBgmMuted(next);
+      if (!next && status === "playing") startIzakayaBgm();
+      return next;
+    });
+  }, [status]);
 
   const spawnPopup = useCallback((text, color = "#fbbf24") => {
     const id = `pop_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -328,30 +240,47 @@ export default function SushiGame({
         const weight = 1 + Math.min(6, missCount * 3);
         for (let i = 0; i < weight; i += 1) weighted.push(item);
       }
-      const chosen = weighted[Math.floor(Math.random() * weighted.length)] || SUSHI_TIERS[0];
+      const chosen = pickRandom(weighted) || KAITEN_VOCAB[0];
 
-      // Varied order mechanics: 55% Kanji typing/voice, 25% Rush 4-Plate Choice, 20% Audio Listening!
+      // 5 Varied Order Types!
+      // 36% Kanji Typing/Voice, 16% Audio Listening, 18% Japanese Clue, 16% Fill-in-the-Gap Cloze, 14% Fast Meaning Match
       const roll = Math.random();
-      const orderType = roll < 0.25 ? "choice" : roll < 0.45 ? "audio" : "read";
+      let orderType = "read";
+      if (roll < 0.18 && chosen.clue) orderType = "clue";
+      else if (roll < 0.34 && chosen.cloze) orderType = "cloze";
+      else if (roll < 0.48) orderType = "choice";
+      else if (roll < 0.64) orderType = "audio";
+      else orderType = "read";
 
-      // VIP Critic chance scales with Maneki-neko upgrade
       const catLv = Number(upgradesRef.current?.cat || 0);
-      const isVip = Math.random() < 0.14 + catLv * 0.04;
+      const isVip = Math.random() < 0.14 + catLv * 0.035;
+      const regularChars = KAITEN_CHARACTERS.filter((c) => !c.isVip);
+      const vipChar = KAITEN_CHARACTERS.find((c) => c.isVip) || KAITEN_CHARACTERS[0];
+      const character = isVip ? vipChar : pickRandom(regularChars);
 
       let choices = [];
-      if (orderType === "choice") {
+      if (orderType === "choice" || orderType === "clue" || orderType === "cloze") {
         const distractors = wordPool
           .filter((w) => w.word !== chosen.word && w.meaning !== chosen.meaning)
           .sort(() => Math.random() - 0.5)
           .slice(0, 3);
         choices = [chosen, ...distractors]
           .sort(() => Math.random() - 0.5)
-          .map((c) => ({ word: c.word, meaning: c.meaning }));
+          .map((c) => ({
+            word: c.word,
+            reading: c.reading,
+            meaning: c.meaning,
+            label: orderType === "choice" ? c.meaning : c.word,
+          }));
       }
 
       if (isVip) playVipBell();
-      if (orderType === "audio" && !muted) {
-        window.setTimeout(() => speakJapanese(chosen.word, 0.98), 180);
+      setCharacterLine(character.greet);
+
+      if (orderType === "audio" && !sfxOff) {
+        window.setTimeout(() => speakJapanese(chosen.word, 0.96), 180);
+      } else if (orderType === "clue" && chosen.clue && !sfxOff) {
+        window.setTimeout(() => speakJapanese(chosen.clue, 1.02), 180);
       }
 
       return {
@@ -359,18 +288,19 @@ export default function SushiGame({
         id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         orderType,
         isVip,
+        character,
         choices,
-        sushiType: Math.floor(Math.random() * 7),
-        customerVariant: Math.floor(Math.random() * 5),
+        sushiIndex: Math.floor(Math.random() * SUSHI_SPRITES.length),
       };
     },
-    [muted, wordPool],
+    [sfxOff, wordPool],
   );
 
   const getOrderDurationMs = useCallback(
     (order) => {
       const kettleLv = Number(upgradesRef.current?.kettle || 0);
-      let ms = BASE_ORDER_TIME_MS + kettleLv * 1800;
+      let ms = BASE_ORDER_TIME_MS + kettleLv * 1600;
+      if (order?.orderType === "clue" || order?.orderType === "cloze") ms += 2500;
       if (order?.isVip) ms *= 0.88;
       if (feverActive) ms *= 1.35;
       return ms;
@@ -380,40 +310,49 @@ export default function SushiGame({
 
   const finishGame = useCallback(() => {
     setStatus("gameover");
+    stopIzakayaBgm();
+    setBgmFever(false);
     window.clearTimeout(feverTimerRef.current);
     setFeverActive(false);
     try {
       recognitionRef.current?.stop?.();
     } catch {}
     setVoiceListening(false);
+    persistSave((prev) => ({
+      ...prev,
+      shiftsCompleted: (prev.shiftsCompleted || 0) + 1,
+    }));
     const elapsedSec = Math.round((Date.now() - sessionStartRef.current) / 1000);
     if (elapsedSec >= 15) {
       onBankSeconds?.(elapsedSec);
     }
-  }, [onBankSeconds]);
+  }, [onBankSeconds, persistSave]);
 
   const spawnPlate = useCallback((order, outcome) => {
     const id = `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setFlyingPlates((prev) => [
-      ...prev.slice(-3),
-      { id, sushiType: order.sushiType, isVip: order.isVip, outcome },
-    ]);
+    const sprite =
+      outcome === "spoiled"
+        ? "/sprites/kaiten/sushi-spoiled.png"
+        : order.isVip
+          ? "/sprites/kaiten/sushi-vip.png"
+          : SUSHI_SPRITES[order.sushiIndex % SUSHI_SPRITES.length];
+    setFlyingPlates((prev) => [...prev.slice(-3), { id, sprite, outcome }]);
     window.setTimeout(() => {
       setFlyingPlates((prev) => prev.filter((p) => p.id !== id));
-    }, 800);
+    }, 780);
   }, []);
 
   const handleSpoil = useCallback(
     (order) => {
       if (!order) return;
       playSpoilSfx();
-      if (!muted) speakJapanese(order.word, 0.94);
+      if (!sfxOff) speakJapanese(order.word, 0.94);
 
       spawnPlate(order, "spoiled");
       spawnPopup("SPOILED!", "#fb7185");
       setChefMood("shock");
       setCustomerMood("sad");
-      setBinOpen(true);
+      setCharacterLine(pickRandom(order.character?.sadLines || ["うっ…"]));
       setStageShake((s) => s + 1);
       setSpoiledCount((c) => c + 1);
       setCombo(0);
@@ -439,7 +378,6 @@ export default function SushiGame({
       window.setTimeout(() => {
         setChefMood("idle");
         setCustomerMood("waiting");
-        setBinOpen(false);
       }, 850);
 
       const next = pickNextOrder(order.word);
@@ -449,7 +387,7 @@ export default function SushiGame({
       setInputValue("");
       setVoiceHeard("");
     },
-    [muted, persistSave, pickNextOrder, spawnPlate, spawnPopup],
+    [persistSave, pickNextOrder, sfxOff, spawnPlate, spawnPopup],
   );
 
   const handleServe = useCallback(
@@ -457,17 +395,18 @@ export default function SushiGame({
       if (!order) return;
       const nextCombo = combo + 1;
       playServeChime(nextCombo);
-      if (!muted) speakJapanese(order.word, 1.0);
+      if (!sfxOff) speakJapanese(order.word, 1.0);
 
       spawnPlate(order, "served");
       setChefMood("happy");
       setCustomerMood("happy");
+      setCharacterLine(pickRandom(order.character?.happyLines || ["うまい！"]));
 
       const knifeLv = Number(upgradesRef.current?.knife || 0);
       const beltLv = Number(upgradesRef.current?.belt || 0);
       const catLv = Number(upgradesRef.current?.cat || 0);
 
-      const baseYen = 150 + Math.min(350, combo * 45);
+      const baseYen = 160 + Math.min(360, combo * 45);
       const vipMult = order.isVip ? 3 : 1;
       const feverMult = feverActive ? 2 : 1;
       const wasabiMult = wasabiCharges > 0 ? 2 : 1;
@@ -475,7 +414,7 @@ export default function SushiGame({
       const beltMult = 1 + beltLv * 0.2;
 
       const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * knifeMult);
-      const earnedXp = Math.round((28 + Math.min(40, combo * 5)) * vipMult * feverMult * beltMult);
+      const earnedXp = Math.round((30 + Math.min(45, combo * 5)) * vipMult * feverMult * beltMult);
 
       if (wasabiCharges > 0) setWasabiCharges((c) => Math.max(0, c - 1));
 
@@ -492,10 +431,12 @@ export default function SushiGame({
           if (nextG >= 100) {
             playFeverFanfare();
             setFeverActive(true);
+            setBgmFever(true);
             spawnPopup("FEVER TIME 2×!", "#f59e0b");
             window.clearTimeout(feverTimerRef.current);
             feverTimerRef.current = window.setTimeout(() => {
               setFeverActive(false);
+              setBgmFever(false);
               setFeverGauge(0);
             }, 10000);
             return 100;
@@ -521,9 +462,8 @@ export default function SushiGame({
         yen: earnedYen,
       });
 
-      // Check for Level Up!
-      const prevLevel = getRankForXp(saveRef.current?.xp || 0).current.level;
-      const newLevelObj = getRankForXp((saveRef.current?.xp || 0) + earnedXp).current;
+      const prevLevel = getKaitenRankForXp(saveRef.current?.xp || 0).current.level;
+      const newLevelObj = getKaitenRankForXp((saveRef.current?.xp || 0) + earnedXp).current;
       if (newLevelObj.level > prevLevel) {
         playLevelUpSfx();
         setLeveledUpTo(newLevelObj);
@@ -541,6 +481,7 @@ export default function SushiGame({
           xp: (prev.xp || 0) + earnedXp,
           yen: (prev.yen || 0) + earnedYen,
           bestScore: Math.max(prev.bestScore || 0, nextScore),
+          totalServed: (prev.totalServed || 0) + 1,
           missed: nextMissed,
           mastered: {
             ...(prev.mastered || {}),
@@ -565,7 +506,7 @@ export default function SushiGame({
       setOrderProgress(100);
       setInputValue("");
       setVoiceHeard("");
-      if (inputMode === "type" && next.orderType !== "choice") {
+      if (inputMode === "type" && (next.orderType === "read" || next.orderType === "audio")) {
         window.setTimeout(() => inputRef.current?.focus?.(), 40);
       }
     },
@@ -575,25 +516,24 @@ export default function SushiGame({
       finishGame,
       gameMode,
       inputMode,
-      muted,
       persistSave,
       pickNextOrder,
       score,
       servedCount,
+      sfxOff,
       spawnPlate,
       spawnPopup,
       wasabiCharges,
     ],
   );
 
-  // Active Boost Handlers
   function useTeaBoost() {
     if (boostStock.tea <= 0 || !currentOrder) return;
     playBoostSfx();
     setBoostStock((b) => ({ ...b, tea: b.tea - 1 }));
     orderStartedAtRef.current = performance.now();
     setOrderProgress(100);
-    spawnPopup("🍵 PATIENCE FULL!", "#34d399");
+    spawnPopup("PATIENCE FULL!", "#34d399");
   }
 
   function useWasabiBoost() {
@@ -601,7 +541,7 @@ export default function SushiGame({
     playBoostSfx();
     setBoostStock((b) => ({ ...b, wasabi: b.wasabi - 1 }));
     setWasabiCharges((c) => c + 3);
-    spawnPopup("⚡ 2× NEXT 3!", "#f59e0b");
+    spawnPopup("2× NEXT 3!", "#f59e0b");
   }
 
   function useHintBoost() {
@@ -682,6 +622,7 @@ export default function SushiGame({
   function startGame() {
     unlockAudio();
     playVipBell();
+    if (!bgmOff) startIzakayaBgm();
     setScore(0);
     setRunXp(0);
     setCombo(0);
@@ -691,6 +632,7 @@ export default function SushiGame({
     setTimeLeft(75);
     setFeverGauge(0);
     setFeverActive(false);
+    setBgmFever(false);
     setWasabiCharges(0);
     setBoostStock({ tea: 2, wasabi: 1, hint: 3 });
     setLeveledUpTo(null);
@@ -707,12 +649,14 @@ export default function SushiGame({
     sessionStartRef.current = Date.now();
     setOrderProgress(100);
     setStatus("playing");
-    if (inputMode === "type" && first.orderType !== "choice") {
-      window.setTimeout(() => inputRef.current?.focus?.(), 120);
+    if (inputMode === "type" && (first.orderType === "read" || first.orderType === "audio")) {
+      window.setTimeout(() => inputRef.current?.focus?.(), 140);
     }
   }
 
   function exitFullscreen() {
+    stopIzakayaBgm();
+    setBgmFever(false);
     window.clearTimeout(feverTimerRef.current);
     setFeverActive(false);
     try {
@@ -736,7 +680,7 @@ export default function SushiGame({
     return () => window.clearInterval(id);
   }, [finishGame, gameMode, status]);
 
-  // Order patience fuse
+  // Patience fuse
   useEffect(() => {
     if (status !== "playing" || !currentOrder) return undefined;
     const duration = getOrderDurationMs(currentOrder);
@@ -753,6 +697,7 @@ export default function SushiGame({
 
   useEffect(
     () => () => {
+      stopIzakayaBgm();
       window.clearTimeout(feverTimerRef.current);
       try {
         recognitionRef.current?.stop?.();
@@ -788,90 +733,249 @@ export default function SushiGame({
       ? Math.round((servedCount / (servedCount + spoiledCount)) * 100)
       : 100;
 
+  const chefSpriteSrc =
+    chefMood === "happy"
+      ? "/sprites/kaiten/chef-happy.png"
+      : chefMood === "shock"
+        ? "/sprites/kaiten/chef-shock.png"
+        : "/sprites/kaiten/chef-idle.png";
+
+  const activeSushiSprite = currentOrder?.isVip
+    ? "/sprites/kaiten/sushi-vip.png"
+    : SUSHI_SPRITES[(currentOrder?.sushiIndex || 0) % SUSHI_SPRITES.length];
+
+  const isChoiceOrder =
+    currentOrder?.orderType === "choice" ||
+    currentOrder?.orderType === "clue" ||
+    currentOrder?.orderType === "cloze";
+
   return (
     <>
-      {/* COMPACT LAUNCH CARD (Inside Circuit or Sushi Tab) */}
-      <section className={styles.card} style={{ display: "grid", gap: "12px", padding: "14px" }}>
-        {/* Top Icon-Driven RPG Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+      {/* ANIMATED LAUNCH CARD — TAP THE LIVING IZAKAYA SCENE TO PLAY! */}
+      <section className={styles.card} style={{ display: "grid", gap: "10px", padding: "12px" }}>
+        {/* Compact Top Stats & Controls */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
             <span className={`${styles.badge} ${styles.badgeAccent}`}>
-              <Crown size={12} /> Lv.{rankInfo.current.level} · {rankInfo.current.jp}
+              <Crown size={12} /> Lv.{rankInfo.current.level} {rankInfo.current.jp}
             </span>
             <span className={styles.badge} style={{ color: "#d97706" }}>
               <Coins size={12} /> ¥{(save?.yen || 0).toLocaleString()}
             </span>
           </div>
 
-          <div style={{ display: "flex", gap: "6px" }}>
+          <div style={{ display: "flex", gap: "5px" }}>
             <button
               type="button"
               className={styles.iconBtn}
-              style={{ width: "34px", height: "34px" }}
+              style={{ width: "33px", height: "33px" }}
               onClick={() => setShopOpen(true)}
               aria-label="Shop upgrades"
-              title="Bancho Shop"
             >
-              <ShoppingBag size={16} />
+              <ShoppingBag size={15} />
             </button>
             <button
               type="button"
               className={inputMode === "type" ? styles.primaryBtn : styles.iconBtn}
-              style={{ width: "34px", height: "34px", padding: 0 }}
+              style={{ width: "33px", height: "33px", padding: 0 }}
               onClick={() => setInputMode("type")}
               aria-label="Keyboard mode"
             >
-              <Keyboard size={16} />
+              <Keyboard size={15} />
             </button>
             <button
               type="button"
               className={inputMode === "voice" ? styles.primaryBtn : styles.iconBtn}
-              style={{ width: "34px", height: "34px", padding: 0 }}
+              style={{ width: "33px", height: "33px", padding: 0 }}
               onClick={() => setInputMode("voice")}
               aria-label="Voice mode"
             >
-              <Mic size={16} />
+              <Mic size={15} />
             </button>
           </div>
         </div>
 
-        {/* XP Bar */}
+        {/* XP Progress Bar */}
         <div style={{ height: "5px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
-          <div style={{ height: "100%", width: `${rankInfo.progress}%`, background: "linear-gradient(90deg, #e11d48, #f59e0b)", transition: "width 300ms ease" }} />
+          <div
+            style={{
+              height: "100%",
+              width: `${rankInfo.progress}%`,
+              background: "linear-gradient(90deg, #e11d48, #f59e0b)",
+              transition: "width 300ms ease",
+            }}
+          />
         </div>
 
-        {/* Mini Izakaya Preview Banner */}
-        <div
+        {/* TAP-TO-PLAY LIVING ANIMATED KAITEN KOTOBA SCENE */}
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.985 }}
+          onClick={startGame}
+          aria-label="Play Kaiten Kotoba"
           style={{
             position: "relative",
-            borderRadius: "18px",
-            height: "136px",
+            width: "100%",
+            minHeight: "235px",
+            borderRadius: "20px",
+            border: "2px solid #5c3a21",
             overflow: "hidden",
-            border: "2px solid #4a3228",
+            cursor: "pointer",
+            padding: 0,
+            background: "#16101a",
             display: "flex",
-            alignItems: "flex-end",
+            flexDirection: "column",
             justifyContent: "space-between",
-            padding: "10px 14px",
+            textAlign: "center",
+            boxShadow: "0 14px 32px rgba(0,0,0,0.28)",
           }}
         >
-          <PixelIzakayaBackdrop />
-          <div style={{ position: "relative", zIndex: 2 }}>
-            <PixelBanchoChef mood="happy" size={64} />
-          </div>
-          <div style={{ position: "relative", zIndex: 2, textAlign: "center", alignSelf: "center", color: "#fef3c7" }}>
-            <div style={{ fontSize: "19px", fontWeight: 900, letterSpacing: "0.04em", textShadow: "0 2px 8px rgba(0,0,0,0.7)" }}>
-              番長寿司
-            </div>
-            <div style={{ fontSize: "11px", fontWeight: 700, color: "#fde68a", marginTop: "2px" }}>
-              Tier {unlockedTier} · {wordPool.length} words
-            </div>
-          </div>
-          <div style={{ position: "relative", zIndex: 2 }}>
-            <PixelCustomer variant={1} mood="happy" size={64} />
-          </div>
-        </div>
+          {/* Retro Diffusion Midnight Izakaya Backdrop */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/sprites/kaiten/izakaya-bg.png"
+            alt=""
+            style={{
+              ...PIXEL_IMG_STYLE,
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: "linear-gradient(180deg, rgba(15,10,20,0.42) 0%, rgba(15,10,20,0.14) 50%, rgba(15,10,20,0.72) 100%)",
+              pointerEvents: "none",
+            }}
+          />
 
-        {/* Mode Switcher (Standalone) */}
+          {/* Floating Pixel-Art KAITEN KOTOBA Logo */}
+          <motion.div
+            animate={{ y: [0, -4, 0] }}
+            transition={{ repeat: Infinity, duration: 2.8, ease: "easeInOut" }}
+            style={{ position: "relative", zIndex: 3, paddingTop: "10px", display: "flex", justifyContent: "center" }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/sprites/kaiten/logo.png"
+              alt="Kaiten Kotoba"
+              style={{
+                ...PIXEL_IMG_STYLE,
+                width: "210px",
+                height: "auto",
+                filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.75))",
+              }}
+            />
+          </motion.div>
+
+          {/* Animated Chef + Tap-to-Play Pill + Shiba Regular */}
+          <div
+            style={{
+              position: "relative",
+              zIndex: 3,
+              display: "grid",
+              gridTemplateColumns: "auto 1fr auto",
+              alignItems: "end",
+              padding: "0 10px",
+            }}
+          >
+            <motion.div
+              animate={{ y: [0, -3, 0] }}
+              transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/sprites/kaiten/chef-idle.png"
+                alt="Sushi Master"
+                style={{
+                  ...PIXEL_IMG_STYLE,
+                  width: "84px",
+                  height: "84px",
+                  objectFit: "contain",
+                  filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.65))",
+                }}
+              />
+            </motion.div>
+
+            <motion.div
+              animate={{ scale: [1, 1.05, 1] }}
+              transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
+              style={{
+                alignSelf: "center",
+                justifySelf: "center",
+                padding: "8px 14px",
+                borderRadius: "999px",
+                background: "rgba(225,29,72,0.92)",
+                border: "2px solid #fde047",
+                color: "#fff",
+                fontWeight: 900,
+                fontSize: "12.5px",
+                letterSpacing: "0.04em",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                boxShadow: "0 6px 20px rgba(225,29,72,0.5)",
+              }}
+            >
+              <Play size={14} fill="#fff" />
+              {circuitMode ? `TAP · ${CIRCUIT_GOAL_PLATES} PLATES` : "TAP TO SERVE"}
+            </motion.div>
+
+            <motion.div
+              animate={{ y: [0, -3, 0] }}
+              transition={{ repeat: Infinity, duration: 2.5, ease: "easeInOut", delay: 0.4 }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/sprites/kaiten/cust-shiba.png"
+                alt="Shiba Regular"
+                style={{
+                  ...PIXEL_IMG_STYLE,
+                  width: "78px",
+                  height: "78px",
+                  objectFit: "contain",
+                  filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.65))",
+                }}
+              />
+            </motion.div>
+          </div>
+
+          {/* Live Gliding Sushi Conveyor Belt */}
+          <div
+            style={{
+              position: "relative",
+              zIndex: 3,
+              height: "42px",
+              background: "rgba(32,20,14,0.94)",
+              borderTop: "2px solid #b45309",
+              overflow: "hidden",
+              display: "flex",
+              alignItems: "center",
+            }}
+          >
+            <motion.div
+              animate={{ x: ["-25%", "115%"] }}
+              transition={{ repeat: Infinity, duration: 5.5, ease: "linear" }}
+              style={{ display: "flex", gap: "48px", alignItems: "center", position: "absolute" }}
+            >
+              {[0, 1, 4, 2].map((idx) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={idx}
+                  src={SUSHI_SPRITES[idx]}
+                  alt=""
+                  style={{ ...PIXEL_IMG_STYLE, width: "36px", height: "36px", objectFit: "contain" }}
+                />
+              ))}
+            </motion.div>
+          </div>
+        </motion.button>
+
+        {/* Mode Switcher (Standalone Sushi Tab only) */}
         {!circuitMode && (
           <div className={styles.pillTrack}>
             <button
@@ -890,42 +994,33 @@ export default function SushiGame({
             </button>
           </div>
         )}
-
-        <button
-          type="button"
-          className={styles.primaryBtn}
-          style={{ width: "100%", padding: "14px", fontSize: "15px" }}
-          onClick={startGame}
-        >
-          <Play size={17} /> {circuitMode ? `Open Shift (${CIRCUIT_GOAL_PLATES})` : "Play Fullscreen"}
-        </button>
       </section>
 
-      {/* FULLSCREEN ARCADE GAME OVERLAY */}
+      {/* FULLSCREEN KAITEN KOTOBA ARCADE RPG OVERLAY */}
       <AnimatePresence>
         {status !== "idle" && (
           <motion.div
-            key="bancho-fullscreen"
-            initial={{ opacity: 0, scale: 0.97 }}
+            key="kaiten-fullscreen"
+            initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.97 }}
-            transition={{ duration: 0.2 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.22 }}
             style={{
               position: "fixed",
               inset: 0,
               zIndex: 150,
               background: feverActive
-                ? "linear-gradient(180deg, #27101f 0%, #150b14 100%)"
-                : "linear-gradient(180deg, #130e17 0%, #0b0a10 100%)",
+                ? "linear-gradient(180deg, #2b1020 0%, #140912 100%)"
+                : "linear-gradient(180deg, #120d17 0%, #09080f 100%)",
               color: "#f8fafc",
               display: "flex",
               flexDirection: "column",
-              padding: "max(14px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom))",
+              padding: "max(12px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom))",
               gap: "10px",
               overflowY: "auto",
             }}
           >
-            {/* FULLSCREEN TOP HUD */}
+            {/* TOP HUD */}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
               <button
                 type="button"
@@ -966,28 +1061,49 @@ export default function SushiGame({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label="Toggle audio"
-                style={{
-                  width: "36px",
-                  height: "36px",
-                  borderRadius: "999px",
-                  border: "1px solid rgba(255,255,255,0.16)",
-                  background: "rgba(255,255,255,0.08)",
-                  color: "#f8fafc",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                }}
-              >
-                {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-              </button>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button
+                  type="button"
+                  onClick={toggleBgm}
+                  aria-label="Toggle music"
+                  style={{
+                    width: "34px",
+                    height: "34px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(255,255,255,0.16)",
+                    background: bgmOff ? "rgba(255,255,255,0.05)" : "rgba(245,158,11,0.22)",
+                    color: bgmOff ? "#64748b" : "#fde047",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <Music size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleSfx}
+                  aria-label="Toggle SFX and voice"
+                  style={{
+                    width: "34px",
+                    height: "34px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(255,255,255,0.16)",
+                    background: "rgba(255,255,255,0.08)",
+                    color: sfxOff ? "#64748b" : "#f8fafc",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  {sfxOff ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                </button>
+              </div>
             </div>
 
-            {/* FEVER METER BAR */}
+            {/* FEVER METER */}
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <Flame size={14} color={feverActive ? "#fde047" : "#f59e0b"} />
               <div style={{ flex: 1, height: "6px", borderRadius: "999px", background: "rgba(255,255,255,0.12)", overflow: "hidden" }}>
@@ -1003,20 +1119,16 @@ export default function SushiGame({
                 />
               </div>
               {wasabiCharges > 0 && (
-                <span style={{ fontSize: "11px", fontWeight: 800, color: "#fde047" }}>
-                  ⚡2× ({wasabiCharges})
-                </span>
+                <span style={{ fontSize: "11px", fontWeight: 800, color: "#fde047" }}>⚡2×({wasabiCharges})</span>
               )}
               {feverActive && (
-                <span style={{ fontSize: "11px", fontWeight: 900, color: "#fde047" }}>
-                  FEVER!
-                </span>
+                <span style={{ fontSize: "11px", fontWeight: 900, color: "#fde047" }}>FEVER 2×!</span>
               )}
             </div>
 
             {status === "playing" ? (
               <>
-                {/* RICH 32x32 IZAKAYA STAGE */}
+                {/* LIVING RETRO DIFFUSION IZAKAYA STAGE */}
                 <motion.div
                   key={stageShake}
                   animate={stageShake > 0 ? { x: [-5, 5, -3, 3, 0] } : { x: 0 }}
@@ -1024,50 +1136,97 @@ export default function SushiGame({
                   style={{
                     position: "relative",
                     borderRadius: "22px",
-                    border: feverActive ? "2px solid #f59e0b" : "2px solid #4a3228",
-                    boxShadow: feverActive ? "0 0 28px rgba(245,158,11,0.35)" : "0 12px 30px rgba(0,0,0,0.45)",
+                    border: feverActive ? "2px solid #f59e0b" : "2px solid #5c3a21",
+                    boxShadow: feverActive ? "0 0 30px rgba(245,158,11,0.38)" : "0 14px 32px rgba(0,0,0,0.5)",
                     overflow: "hidden",
-                    padding: "10px 12px 12px",
+                    padding: "10px 10px 10px",
                     display: "grid",
-                    gap: "10px",
-                    minHeight: "230px",
+                    gap: "8px",
+                    minHeight: "252px",
                   }}
                 >
-                  <PixelIzakayaBackdrop fever={feverActive} />
+                  {/* Midnight Izakaya Background */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/sprites/kaiten/izakaya-bg.png"
+                    alt=""
+                    style={{
+                      ...PIXEL_IMG_STYLE,
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      filter: feverActive ? "saturate(1.35) brightness(1.08)" : "brightness(0.86)",
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      background: "linear-gradient(180deg, rgba(15,10,20,0.45) 0%, rgba(15,10,20,0.18) 55%, rgba(15,10,20,0.75) 100%)",
+                      pointerEvents: "none",
+                    }}
+                  />
 
-                  {/* Swaying Lanterns */}
-                  <div style={{ position: "relative", zIndex: 2, display: "flex", justifyContent: "space-between" }}>
-                    <motion.div
-                      animate={{ rotate: [-4, 4, -4] }}
-                      transition={{ repeat: Infinity, duration: 3.1, ease: "easeInOut" }}
-                      style={{ transformOrigin: "top center" }}
+                  {/* Talking Character Speech Strip */}
+                  <div style={{ position: "relative", zIndex: 3, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <span
+                      style={{
+                        padding: "3px 9px",
+                        borderRadius: "999px",
+                        background: currentOrder?.isVip ? "rgba(245,158,11,0.9)" : "rgba(15,23,42,0.78)",
+                        color: currentOrder?.isVip ? "#0f172a" : "#fde68a",
+                        fontSize: "11px",
+                        fontWeight: 800,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                      }}
                     >
-                      <PixelLantern color={feverActive ? "#f59e0b" : "#e11d48"} size={24} />
-                    </motion.div>
-                    <motion.div
-                      animate={{ rotate: [4, -4, 4] }}
-                      transition={{ repeat: Infinity, duration: 3.5, ease: "easeInOut" }}
-                      style={{ transformOrigin: "top center" }}
-                    >
-                      <PixelLantern color="#f59e0b" size={24} />
-                    </motion.div>
+                      {currentOrder?.isVip && <Crown size={11} />}
+                      {currentOrder?.character?.jpName} · {currentOrder?.character?.name}
+                    </span>
+
+                    {characterLine && (
+                      <motion.div
+                        key={characterLine}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: "12px",
+                          background: "rgba(15,23,42,0.82)",
+                          border: "1px solid rgba(251,191,36,0.35)",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          color: "#fef3c7",
+                          maxWidth: "62%",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        「{characterLine}」
+                      </motion.div>
+                    )}
                   </div>
 
                   {/* Floating Score Popups */}
-                  <div style={{ position: "absolute", top: "24px", right: "24px", zIndex: 6, pointerEvents: "none" }}>
+                  <div style={{ position: "absolute", top: "38px", right: "24px", zIndex: 7, pointerEvents: "none" }}>
                     <AnimatePresence>
                       {popups.map((p) => (
                         <motion.div
                           key={p.id}
-                          initial={{ opacity: 0, y: 12, scale: 0.7 }}
-                          animate={{ opacity: 1, y: -22, scale: 1.08 }}
+                          initial={{ opacity: 0, y: 10, scale: 0.7 }}
+                          animate={{ opacity: 1, y: -22, scale: 1.1 }}
                           exit={{ opacity: 0, y: -38 }}
-                          transition={{ duration: 0.7 }}
+                          transition={{ duration: 0.72 }}
                           style={{
                             fontWeight: 900,
-                            fontSize: "15px",
+                            fontSize: "16px",
                             color: p.color,
-                            textShadow: "0 2px 6px rgba(0,0,0,0.85)",
+                            textShadow: "0 2px 8px rgba(0,0,0,0.9)",
                             whiteSpace: "nowrap",
                           }}
                         >
@@ -1077,7 +1236,7 @@ export default function SushiGame({
                     </AnimatePresence>
                   </div>
 
-                  {/* Characters + Center Order Bubble */}
+                  {/* CHARACTERS + ORDER BUBBLE */}
                   <div
                     style={{
                       position: "relative",
@@ -1085,49 +1244,66 @@ export default function SushiGame({
                       display: "grid",
                       gridTemplateColumns: "auto 1fr auto",
                       alignItems: "end",
-                      gap: "8px",
+                      gap: "6px",
                     }}
                   >
-                    {/* Bancho Chef */}
+                    {/* Chef Sprite */}
                     <motion.div
                       animate={
                         chefMood === "happy"
-                          ? { y: [0, -10, 0] }
+                          ? { y: [0, -10, 0], scale: [1, 1.06, 1] }
                           : chefMood === "shock"
                             ? { x: [-4, 4, -4, 0] }
                             : { y: [0, -2, 0] }
                       }
-                      transition={{ repeat: chefMood === "idle" ? Infinity : 0, duration: chefMood === "idle" ? 2.1 : 0.35 }}
+                      transition={{ repeat: chefMood === "idle" ? Infinity : 0, duration: chefMood === "idle" ? 2.2 : 0.35 }}
                     >
-                      <PixelBanchoChef mood={chefMood} fever={feverActive} size={74} />
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={chefSpriteSrc}
+                        alt="Chef"
+                        style={{
+                          ...PIXEL_IMG_STYLE,
+                          width: "86px",
+                          height: "86px",
+                          objectFit: "contain",
+                          filter: feverActive
+                            ? "drop-shadow(0 0 12px rgba(251,191,36,0.85))"
+                            : "drop-shadow(0 4px 10px rgba(0,0,0,0.75))",
+                        }}
+                      />
                     </motion.div>
 
-                    {/* Order Bubble */}
+                    {/* Center Order Card */}
                     <div style={{ display: "grid", justifyItems: "center", alignSelf: "center" }}>
                       {currentOrder && (
                         <motion.div
                           key={currentOrder.id}
-                          initial={{ scale: 0.78, opacity: 0, y: 8 }}
+                          initial={{ scale: 0.82, opacity: 0, y: 8 }}
                           animate={{ scale: 1, opacity: 1, y: 0 }}
                           transition={{ type: "spring", stiffness: 460, damping: 28 }}
                           style={{
                             background: currentOrder.isVip ? "#fef3c7" : "#fffbeb",
                             color: "#0f172a",
-                            borderRadius: "18px",
-                            padding: "10px 14px",
+                            borderRadius: "16px",
+                            padding: "9px 12px",
                             border: currentOrder.isVip ? "3px solid #f59e0b" : "2px solid #d97706",
-                            boxShadow: "0 10px 26px rgba(0,0,0,0.45)",
+                            boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
                             textAlign: "center",
                             display: "grid",
                             gap: "4px",
-                            minWidth: "136px",
+                            width: "100%",
+                            maxWidth: "210px",
                           }}
                         >
-                          {currentOrder.isVip && (
-                            <div style={{ fontSize: "10px", fontWeight: 900, color: "#b45309", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "3px" }}>
-                              <Crown size={11} /> VIP 3×
-                            </div>
-                          )}
+                          {/* Order Mechanic Pill */}
+                          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "4px", fontSize: "10px", fontWeight: 900, color: "#b45309" }}>
+                            {currentOrder.orderType === "audio" && <><Headphones size={11} /> AUDIO</>}
+                            {currentOrder.orderType === "clue" && <><HelpCircle size={11} /> CLUE</>}
+                            {currentOrder.orderType === "cloze" && <><MessageSquareQuote size={11} /> FILL GAP</>}
+                            {currentOrder.orderType === "choice" && <><Sparkles size={11} /> MEANING</>}
+                            {currentOrder.orderType === "read" && (currentOrder.isVip ? <><Crown size={11} /> VIP 3×</> : null)}
+                          </div>
 
                           {currentOrder.orderType === "audio" ? (
                             <button
@@ -1135,35 +1311,43 @@ export default function SushiGame({
                               onClick={() => speakJapanese(currentOrder.word, 0.96)}
                               style={{
                                 border: "none",
-                                background: "rgba(245,158,11,0.18)",
+                                background: "rgba(245,158,11,0.2)",
                                 borderRadius: "12px",
-                                padding: "8px 12px",
+                                padding: "8px 10px",
                                 display: "inline-flex",
                                 alignItems: "center",
                                 justifyContent: "center",
                                 gap: "6px",
-                                fontWeight: 800,
+                                fontWeight: 900,
                                 fontSize: "14px",
                                 color: "#92400e",
                                 cursor: "pointer",
                               }}
                             >
-                              <Headphones size={18} /> Listen
+                              <Volume2 size={17} /> Replay
                             </button>
+                          ) : currentOrder.orderType === "clue" ? (
+                            <div style={{ fontSize: "13px", fontWeight: 800, lineHeight: 1.4 }}>
+                              {currentOrder.clue}
+                            </div>
+                          ) : currentOrder.orderType === "cloze" ? (
+                            <div style={{ fontSize: "13px", fontWeight: 800, lineHeight: 1.45 }}>
+                              {currentOrder.cloze}
+                            </div>
                           ) : (
-                            <div style={{ fontSize: "28px", fontWeight: 900, letterSpacing: "0.04em", lineHeight: 1.15 }}>
+                            <div style={{ fontSize: "26px", fontWeight: 900, letterSpacing: "0.04em", lineHeight: 1.15 }}>
                               {currentOrder.word}
                             </div>
                           )}
 
                           {hintRevealed && (
-                            <div style={{ fontSize: "13px", fontWeight: 800, color: "#e11d48" }}>
-                              {currentOrder.reading}
+                            <div style={{ fontSize: "12.5px", fontWeight: 800, color: "#e11d48" }}>
+                              {currentOrder.reading} · {currentOrder.meaning}
                             </div>
                           )}
 
-                          {/* Patience Fuse */}
-                          <div style={{ height: "5px", borderRadius: "999px", background: "#fde68a", overflow: "hidden", marginTop: "3px" }}>
+                          {/* Patience Bar */}
+                          <div style={{ height: "5px", borderRadius: "999px", background: "#fde68a", overflow: "hidden", marginTop: "2px" }}>
                             <div
                               style={{
                                 height: "100%",
@@ -1177,46 +1361,56 @@ export default function SushiGame({
                       )}
                     </div>
 
-                    {/* Customer */}
+                    {/* Customer Sprite */}
                     <motion.div
+                      key={currentOrder?.character?.id || "cust"}
+                      initial={{ x: 18, opacity: 0 }}
                       animate={
                         customerMood === "happy"
-                          ? { y: [0, -9, 0] }
+                          ? { x: 0, opacity: 1, y: [0, -10, 0] }
                           : customerMood === "sad"
-                            ? { x: [-3, 3, -3, 0] }
-                            : { y: [0, -2, 0] }
+                            ? { x: [-3, 3, -3, 0], opacity: 1 }
+                            : { x: 0, opacity: 1, y: [0, -2, 0] }
                       }
-                      transition={{ repeat: customerMood === "waiting" ? Infinity : 0, duration: customerMood === "waiting" ? 2.5 : 0.35 }}
+                      transition={{ duration: 0.35 }}
                     >
-                      <PixelCustomer
-                        variant={currentOrder?.customerVariant || 0}
-                        isVip={Boolean(currentOrder?.isVip)}
-                        mood={customerMood}
-                        size={74}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={currentOrder?.character?.sprite || "/sprites/kaiten/cust-shiba.png"}
+                        alt={currentOrder?.character?.name || "Customer"}
+                        style={{
+                          ...PIXEL_IMG_STYLE,
+                          width: "86px",
+                          height: "86px",
+                          objectFit: "contain",
+                          filter: currentOrder?.isVip
+                            ? "drop-shadow(0 0 12px rgba(251,191,36,0.85))"
+                            : "drop-shadow(0 4px 10px rgba(0,0,0,0.75))",
+                        }}
                       />
                     </motion.div>
                   </div>
 
-                  {/* Animated Wooden Conveyor Belt */}
+                  {/* CONVEYOR BELT TRACK WITH REAL SUSHI & BIN SPRITES */}
                   <div
                     style={{
                       position: "relative",
                       zIndex: 3,
-                      height: "48px",
+                      height: "52px",
                       borderRadius: "12px",
-                      background: "#261a14",
+                      background: "rgba(34,22,16,0.95)",
                       borderTop: "3px solid #b45309",
                       borderBottom: "3px solid #78350f",
                       overflow: "hidden",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      padding: "0 14px",
+                      padding: "0 12px",
                     }}
                   >
                     <motion.div
                       animate={{ x: [0, 32] }}
-                      transition={{ repeat: Infinity, duration: feverActive ? 0.45 : 0.85, ease: "linear" }}
+                      transition={{ repeat: Infinity, duration: feverActive ? 0.42 : 0.85, ease: "linear" }}
                       style={{
                         position: "absolute",
                         inset: "0 -32px",
@@ -1227,36 +1421,56 @@ export default function SushiGame({
                     />
 
                     {currentOrder && (
-                      <div style={{ position: "relative", zIndex: 2, marginLeft: "16%" }}>
-                        <PixelSushi type={currentOrder.sushiType} isVip={currentOrder.isVip} size={46} />
-                      </div>
+                      <motion.div
+                        key={currentOrder.id}
+                        initial={{ scale: 0.6, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        style={{ position: "relative", zIndex: 2, marginLeft: "14%" }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={activeSushiSprite}
+                          alt="Sushi plate"
+                          style={{ ...PIXEL_IMG_STYLE, width: "48px", height: "48px", objectFit: "contain" }}
+                        />
+                      </motion.div>
                     )}
 
                     <AnimatePresence>
                       {flyingPlates.map((plate) => (
                         <motion.div
                           key={plate.id}
-                          initial={{ left: "24%", top: "50%", y: "-50%", scale: 1, opacity: 1 }}
+                          initial={{ left: "22%", top: "50%", y: "-50%", scale: 1, opacity: 1 }}
                           animate={
                             plate.outcome === "served"
-                              ? { left: "86%", top: "50%", y: "-50%", scale: 0.95, opacity: 0.1 }
-                              : { left: "58%", top: "145%", y: "-50%", rotate: 38, scale: 0.8, opacity: 0 }
+                              ? { left: "86%", top: "50%", y: "-50%", scale: 0.95, opacity: 0.08 }
+                              : { left: "66%", top: "145%", y: "-50%", rotate: 40, scale: 0.8, opacity: 0 }
                           }
-                          transition={{ duration: 0.6, ease: "easeInOut" }}
-                          style={{ position: "absolute", zIndex: 4, pointerEvents: "none" }}
+                          transition={{ duration: 0.58, ease: "easeInOut" }}
+                          style={{ position: "absolute", zIndex: 5, pointerEvents: "none" }}
                         >
-                          <PixelSushi type={plate.sushiType} isVip={plate.isVip} spoiled={plate.outcome === "spoiled"} size={48} />
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={plate.sprite}
+                            alt=""
+                            style={{ ...PIXEL_IMG_STYLE, width: "50px", height: "50px", objectFit: "contain" }}
+                          />
                         </motion.div>
                       ))}
                     </AnimatePresence>
 
                     <div style={{ position: "relative", zIndex: 2, marginLeft: "auto" }}>
-                      <PixelBin open={binOpen} size={32} />
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/sprites/kaiten/trash-bin.png"
+                        alt="Bin"
+                        style={{ ...PIXEL_IMG_STYLE, width: "38px", height: "38px", objectFit: "contain" }}
+                      />
                     </div>
                   </div>
                 </motion.div>
 
-                {/* TACTICAL BOOST BAR (Icon-First!) */}
+                {/* TACTICAL BOOST BAR */}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px" }}>
                   <button
                     type="button"
@@ -1274,11 +1488,11 @@ export default function SushiGame({
                       alignItems: "center",
                       justifyContent: "center",
                       gap: "5px",
-                      opacity: boostStock.tea > 0 ? 1 : 0.38,
+                      opacity: boostStock.tea > 0 ? 1 : 0.35,
                       cursor: "pointer",
                     }}
                   >
-                    <Coffee size={15} /> Tea ({boostStock.tea})
+                    <Coffee size={15} /> {boostStock.tea}
                   </button>
                   <button
                     type="button"
@@ -1296,7 +1510,7 @@ export default function SushiGame({
                       alignItems: "center",
                       justifyContent: "center",
                       gap: "5px",
-                      opacity: boostStock.wasabi > 0 ? 1 : 0.38,
+                      opacity: boostStock.wasabi > 0 ? 1 : 0.35,
                       cursor: "pointer",
                     }}
                   >
@@ -1318,15 +1532,15 @@ export default function SushiGame({
                       alignItems: "center",
                       justifyContent: "center",
                       gap: "5px",
-                      opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.38,
+                      opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.35,
                       cursor: "pointer",
                     }}
                   >
-                    <Lightbulb size={15} /> Kana ({boostStock.hint})
+                    <Lightbulb size={15} /> {boostStock.hint}
                   </button>
                 </div>
 
-                {/* LEARNING FEEDBACK STRIP (Instant Meaning on Hit · Hiragana + Meaning on Miss) */}
+                {/* LEARNING FEEDBACK STRIP */}
                 <AnimatePresence mode="wait">
                   {feedback && (
                     <motion.div
@@ -1338,13 +1552,9 @@ export default function SushiGame({
                         padding: "9px 12px",
                         borderRadius: "14px",
                         background:
-                          feedback.kind === "hit"
-                            ? "rgba(16,185,129,0.16)"
-                            : "rgba(225,29,72,0.18)",
+                          feedback.kind === "hit" ? "rgba(16,185,129,0.16)" : "rgba(225,29,72,0.18)",
                         border: `1px solid ${
-                          feedback.kind === "hit"
-                            ? "rgba(52,211,153,0.35)"
-                            : "rgba(244,63,94,0.4)"
+                          feedback.kind === "hit" ? "rgba(52,211,153,0.35)" : "rgba(244,63,94,0.4)"
                         }`,
                         display: "flex",
                         alignItems: "center",
@@ -1362,9 +1572,7 @@ export default function SushiGame({
                             <div style={{ fontSize: "14px", fontWeight: 800, color: "#fda4af" }}>
                               {feedback.word}（{feedback.reading}）
                             </div>
-                            <div style={{ fontSize: "12px", color: "#e2e8f0" }}>
-                              {feedback.meaning}
-                            </div>
+                            <div style={{ fontSize: "12px", color: "#e2e8f0" }}>{feedback.meaning}</div>
                           </div>
                         )}
                       </div>
@@ -1392,9 +1600,9 @@ export default function SushiGame({
                   )}
                 </AnimatePresence>
 
-                {/* INTERACTION AREA: 4-Plate Choice OR Japanese Keyboard OR Voice Mic */}
-                {currentOrder?.orderType === "choice" ? (
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "2px" }}>
+                {/* INTERACTION AREA: 4-Plate Choice (Clue/Cloze/Meaning) OR Type OR Voice */}
+                {isChoiceOrder ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                     {currentOrder.choices.map((ch) => (
                       <button
                         key={ch.word}
@@ -1406,22 +1614,22 @@ export default function SushiGame({
                         style={{
                           padding: "14px 10px",
                           borderRadius: "16px",
-                          border: "1px solid rgba(255,255,255,0.16)",
-                          background: "rgba(255,255,255,0.08)",
+                          border: "1px solid rgba(255,255,255,0.18)",
+                          background: "rgba(255,255,255,0.09)",
                           color: "#f8fafc",
-                          fontSize: "13.5px",
-                          fontWeight: 700,
+                          fontSize: currentOrder.orderType === "choice" ? "13.5px" : "18px",
+                          fontWeight: 800,
                           lineHeight: 1.3,
                           cursor: "pointer",
                           textAlign: "center",
                         }}
                       >
-                        {ch.meaning}
+                        {ch.label}
                       </button>
                     ))}
                   </div>
                 ) : inputMode === "type" ? (
-                  <form onSubmit={handleSubmit} style={{ display: "flex", gap: "8px", marginTop: "2px" }}>
+                  <form onSubmit={handleSubmit} style={{ display: "flex", gap: "8px" }}>
                     <input
                       ref={inputRef}
                       type="text"
@@ -1454,7 +1662,7 @@ export default function SushiGame({
                     </button>
                   </form>
                 ) : (
-                  <div style={{ display: "grid", gap: "8px", marginTop: "2px" }}>
+                  <div style={{ display: "grid", gap: "8px" }}>
                     <button
                       type="button"
                       className={styles.primaryBtn}
@@ -1477,8 +1685,8 @@ export default function SushiGame({
                 )}
               </>
             ) : (
-              /* SHIFT COMPLETE SUMMARY SCREEN */
-              <div style={{ display: "grid", gap: "14px", marginTop: "12px" }}>
+              /* SHIFT SUMMARY SCREEN */
+              <div style={{ display: "grid", gap: "14px", marginTop: "10px" }}>
                 {leveledUpTo && (
                   <motion.div
                     initial={{ scale: 0.85, opacity: 0 }}
@@ -1486,12 +1694,12 @@ export default function SushiGame({
                     style={{
                       padding: "14px",
                       borderRadius: "18px",
-                      background: "linear-gradient(135deg, rgba(245,158,11,0.28), rgba(225,29,72,0.25))",
+                      background: "linear-gradient(135deg, rgba(245,158,11,0.3), rgba(225,29,72,0.28))",
                       border: "2px solid #f59e0b",
                       textAlign: "center",
                     }}
                   >
-                    <div style={{ fontSize: "12px", fontWeight: 900, color: "#fde047", letterSpacing: "0.08em" }}>
+                    <div style={{ fontSize: "11px", fontWeight: 900, color: "#fde047", letterSpacing: "0.08em" }}>
                       LEVEL UP!
                     </div>
                     <div style={{ fontSize: "20px", fontWeight: 900, marginTop: "2px" }}>
@@ -1512,8 +1720,10 @@ export default function SushiGame({
                 >
                   <div style={{ textAlign: "center" }}>
                     <Trophy size={28} color="#fbbf24" style={{ margin: "0 auto 4px" }} />
-                    <div style={{ fontSize: "22px", fontWeight: 900 }}>¥{score.toLocaleString()}</div>
-                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>+{runXp} XP · {accuracy}% accuracy · Best ×{bestCombo}</div>
+                    <div style={{ fontSize: "24px", fontWeight: 900 }}>¥{score.toLocaleString()}</div>
+                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                      +{runXp} XP · {accuracy}% accuracy · Best ×{bestCombo}
+                    </div>
                   </div>
 
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px", textAlign: "center" }}>
@@ -1534,7 +1744,7 @@ export default function SushiGame({
                   {runMissedList.length > 0 && (
                     <div style={{ display: "grid", gap: "6px" }}>
                       <div style={{ fontSize: "11px", fontWeight: 800, color: "#fda4af", letterSpacing: "0.06em" }}>
-                        MISSED WORDS (SAVED FOR NEXT SHIFT)
+                        MISSED WORDS
                       </div>
                       {runMissedList.slice(0, 5).map((m) => (
                         <button
@@ -1552,6 +1762,7 @@ export default function SushiGame({
                             color: "#f8fafc",
                             cursor: "pointer",
                             textAlign: "left",
+                            fontSize: "13px",
                           }}
                         >
                           <span>
@@ -1601,7 +1812,7 @@ export default function SushiGame({
         )}
       </AnimatePresence>
 
-      {/* BANCHO UPGRADE SHOP BOTTOM SHEET */}
+      {/* KAITEN SHOP BOTTOM SHEET */}
       <AnimatePresence>
         {shopOpen && (
           <motion.div
@@ -1625,7 +1836,7 @@ export default function SushiGame({
               <div className={styles.sheetHandle} />
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <h3 className={styles.cardTitle}>
-                  <ShoppingBag size={17} color="#f59e0b" /> Bancho Shop · ¥{(save?.yen || 0).toLocaleString()}
+                  <ShoppingBag size={17} color="#f59e0b" /> Kaiten Shop · ¥{(save?.yen || 0).toLocaleString()}
                 </h3>
                 <button type="button" className={styles.iconBtn} onClick={() => setShopOpen(false)}>
                   <X size={18} />
@@ -1633,7 +1844,7 @@ export default function SushiGame({
               </div>
 
               <div className={styles.list}>
-                {UPGRADES.map((upg) => {
+                {KAITEN_UPGRADES.map((upg) => {
                   const lv = Number(save?.upgrades?.[upg.key] || 0);
                   const isMax = lv >= upg.maxLevel;
                   const cost = getUpgradeCost(upg, lv);
