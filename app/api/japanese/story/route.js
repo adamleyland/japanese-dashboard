@@ -12,7 +12,57 @@ const FALLBACK_MODELS = [
   "google/gemma-3-12b-it:free",
 ];
 
+const NHK_RSS_URLS = [
+  "https://www3.nhk.or.jp/rss/news/cat0.xml", // 主要
+  "https://www3.nhk.or.jp/rss/news/cat2.xml", // 文化・エンタメ
+  "https://www3.nhk.or.jp/rss/news/cat3.xml", // 科学・医療
+  "https://www3.nhk.or.jp/rss/news/cat5.xml", // 経済
+  "https://www3.nhk.or.jp/rss/news/cat6.xml", // 国際
+];
+
+const XML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function decodeXml(value = "") {
+  return String(value)
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&(amp|lt|gt|quot|apos);/g, (_, entity) => XML_ENTITIES[entity] || _)
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/<[^>]+>/g, "")
+    .trim();
+}
+
+async function fetchFreshNhkNewsItem() {
+  const feedUrl = NHK_RSS_URLS[Math.floor(Math.random() * NHK_RSS_URLS.length)];
+  try {
+    const res = await fetch(feedUrl, {
+      headers: { "Accept-Language": "ja,en;q=0.5" },
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const xml = await res.text();
+    const items = [];
+    for (const [, block] of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+      const title = decodeXml(block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || "");
+      const summary = decodeXml(block.match(/<description>([\s\S]*?)<\/description>/)?.[1] || "");
+      const link = decodeXml(block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || "");
+      if (title && summary) items.push({ title, summary, link });
+    }
+    if (!items.length) return null;
+    return items[Math.floor(Math.random() * Math.min(8, items.length))];
+  } catch {
+    return null;
+  }
+}
+
 const TOPIC_PROMPTS = [
+  {
+    category: "最新ニュース",
+    isNews: true,
+    angle: "実際の最新NHKニュースをもとにした、背景やポイントがよく分かる読み応えのある日本語ニュース解説記事",
+    imageFallbackQuery: "Tokyo cityscape Japan news",
+  },
   {
     category: "旅・日本",
     angle: "日本各地のあまり知られていない魅力的な場所、駅、路地裏、または地方のユニークな風習についての読み応えのあるエッセイ",
@@ -106,6 +156,7 @@ async function fetchEditorialImage(query) {
 export async function POST() {
   const topic = TOPIC_PROMPTS[Math.floor(Math.random() * TOPIC_PROMPTS.length)];
   const level = LEVELS[Math.floor(Math.random() * LEVELS.length)];
+  const nhkItem = topic.isNews ? await fetchFreshNhkNewsItem() : null;
 
   const apiKey = getOptionalServerEnv("OPENROUTER_API_KEY");
   const configuredModel = getOptionalServerEnv("OPENROUTER_MODEL");
@@ -117,12 +168,12 @@ export async function POST() {
       source: "fallback",
       story: {
         id: `fb_${Date.now()}`,
-        title: fallback.title,
+        title: nhkItem?.title || fallback.title,
         category: topic.category,
         level: fallback.level,
         readMinutes: 3,
         imageUrl,
-        paragraphs: fallback.paragraphs,
+        paragraphs: nhkItem ? [nhkItem.summary] : fallback.paragraphs,
       },
     });
   }
@@ -132,6 +183,14 @@ export async function POST() {
     ...FALLBACK_MODELS.filter((m) => m !== configuredModel),
   ];
 
+  const newsContext = nhkItem
+    ? [
+        "【実際の最新NHKニュース素材（事実から逸脱せず、背景や注目ポイントを分かりやすく深掘りすること）】",
+        `見出し: ${nhkItem.title}`,
+        `概要: ${nhkItem.summary}`,
+      ].join("\n")
+    : "";
+
   const systemPrompt = [
     "あなたは日本の高品質なWebマガジン（BRUTUSやNumber、文藝春秋のような知的好奇心を刺激する媒体）の編集者兼ライターです。",
     "日本語中上級者（JLPT N3〜N1+）が夢中になって読める、2〜5分で読める日本語の読み物を1本作成し、JSONのみで返答してください。",
@@ -140,11 +199,18 @@ export async function POST() {
     `・テーマ方針: ${topic.angle}`,
     `・難易度目安: JLPT ${level}（自然で洗練された生きた日本語。子供っぽい表現や教科書的な単調さは避けること）`,
     "・分量: 5〜6段落、合計700〜1050文字程度のしっかりした読み応え。",
-    "・小説や体験記の場合は自然な会話文（「…」）を織り交ぜること。コラムや雑学の場合は具体的なエピソードや意外な視点を盛り込むこと。",
+    "・小説や体験記の場合は自然な会話文（「…」）を織り交ぜること。ニュース解説やコラムの場合は背景・影響・視点を分かりやすく整理すること。",
     "・ふりがな括弧や英語訳は本文に一切入れないこと。",
     "・imageQueryには、この文章の雰囲気に合う写真を見つけるための短い英語検索キーワード（3〜4語、例: 'Kyoto evening lantern street'）を入れること。",
     '・出力JSON形式: {"title":"魅力的な日本語タイトル","imageQuery":"3-4 English keywords","paragraphs":["段落1","段落2","段落3","段落4","段落5"]}',
-  ].join("\n");
+    newsContext,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const userPrompt = nhkItem
+    ? `次の最新NHKニュースをもとに、背景や注目ポイントが分かる読み応えのある日本語ニュース解説記事を1本書いてください。\n見出し: ${nhkItem.title}\n概要: ${nhkItem.summary}`
+    : `「${topic.category}」の面白くて読み応えのある日本語の記事・物語を1本書いてください。`;
 
   for (const model of modelsToTry) {
     try {
@@ -162,7 +228,7 @@ export async function POST() {
           max_tokens: 1800,
           messages: [
             { role: "system", content: systemPrompt },
-            { role: "user", content: `「${topic.category}」の面白くて読み応えのある日本語の記事・物語を1本書いてください。` },
+            { role: "user", content: userPrompt },
           ],
         }),
         signal: AbortSignal.timeout(22000),
