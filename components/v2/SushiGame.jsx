@@ -1399,117 +1399,132 @@ export default function SushiGame({
                     </motion.div>
                   )}
 
-                  {/* SLIM COMPACT STATUS + BOOSTS BAR */}
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-                      {currentOrder?.spokenLine && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void speakCharacterLine(
-                              currentOrder.spokenLine,
-                              currentOrder.character?.id || "word",
-                              { muted: false },
-                            )
-                          }
+                  {/* CRISP FULL-WIDTH WORD DETAILS FEEDBACK (NEVER TRUNCATED!) */}
+                  {feedback && (
+                    <div
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: "12px",
+                        background:
+                          feedback.kind === "hit" ? "rgba(16,185,129,0.2)" : "rgba(225,29,72,0.24)",
+                        border: `1px solid ${
+                          feedback.kind === "hit" ? "rgba(52,211,153,0.45)" : "rgba(244,63,94,0.5)"
+                        }`,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "10px",
+                      }}
+                    >
+                      <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
+                        <div
                           style={{
-                            padding: "5px 9px",
-                            borderRadius: "10px",
-                            border: "1px solid rgba(251,191,36,0.4)",
-                            background: "rgba(251,191,36,0.18)",
-                            color: "#fde047",
-                            fontSize: "11px",
-                            fontWeight: 800,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            cursor: "pointer",
+                            fontSize: "15px",
+                            fontWeight: 900,
+                            color: feedback.kind === "hit" ? "#6ee7b7" : "#fda4af",
+                            lineHeight: 1.25,
                           }}
                         >
-                          <Headphones size={12} /> Replay
-                        </button>
-                      )}
+                          {feedback.kind === "hit" ? "✓ " : "✗ "}
+                          {feedback.word}
+                          {feedback.reading && feedback.reading !== feedback.word ? (
+                            <span style={{ fontWeight: 700, marginLeft: "6px", color: "#fef3c7" }}>
+                              ({feedback.reading})
+                            </span>
+                          ) : null}
+                        </div>
+                        <div style={{ fontSize: "13px", fontWeight: 700, color: "#f8fafc", lineHeight: 1.3 }}>
+                          {feedback.meaning}
+                        </div>
+                      </div>
                       <button
                         type="button"
-                        disabled={boostStock.tea <= 0}
-                        onClick={useTeaBoost}
+                        onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}
+                        aria-label="Replay word audio"
                         style={{
-                          padding: "5px 8px",
-                          borderRadius: "10px",
-                          border: "1px solid rgba(52,211,153,0.35)",
-                          background: "rgba(16,185,129,0.16)",
-                          color: "#6ee7b7",
-                          fontSize: "11px",
-                          fontWeight: 800,
+                          width: "32px",
+                          height: "32px",
+                          borderRadius: "999px",
+                          border: "none",
+                          background: "rgba(255,255,255,0.14)",
+                          color: "#ffffff",
                           display: "inline-flex",
                           alignItems: "center",
-                          gap: "3px",
-                          opacity: boostStock.tea > 0 ? 1 : 0.3,
+                          justifyContent: "center",
                           cursor: "pointer",
+                          flexShrink: 0,
                         }}
                       >
-                        <Coffee size={12} /> +Time
-                      </button>
-                      <button
-                        type="button"
-                        disabled={boostStock.wasabi <= 0}
-                        onClick={useWasabiBoost}
-                        style={{
-                          padding: "5px 8px",
-                          borderRadius: "10px",
-                          border: "1px solid rgba(251,191,36,0.35)",
-                          background: "rgba(245,158,11,0.18)",
-                          color: "#fde047",
-                          fontSize: "11px",
-                          fontWeight: 800,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "3px",
-                          opacity: boostStock.wasabi > 0 ? 1 : 0.3,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <Zap size={12} /> 2×
-                      </button>
-                      <button
-                        type="button"
-                        disabled={boostStock.hint <= 0 || hintRevealed}
-                        onClick={useHintBoost}
-                        style={{
-                          padding: "5px 8px",
-                          borderRadius: "10px",
-                          border: "1px solid rgba(244,63,94,0.35)",
-                          background: "rgba(225,29,72,0.18)",
-                          color: "#fda4af",
-                          fontSize: "11px",
-                          fontWeight: 800,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "3px",
-                          opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.3,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <Lightbulb size={12} /> Hint
+                        <Volume2 size={15} />
                       </button>
                     </div>
+                  )}
 
-                    {feedback && (
-                      <div
-                        style={{
-                          fontSize: "12.5px",
-                          fontWeight: 800,
-                          color: feedback.kind === "hit" ? "#6ee7b7" : "#fda4af",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {feedback.kind === "hit"
-                          ? `✓ ${feedback.word} — ${feedback.meaning}`
-                          : `${feedback.word}（${feedback.reading}）${feedback.meaning}`}
-                      </div>
-                    )}
+                  {/* SLIM BOOSTS BAR */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
+                    <button
+                      type="button"
+                      disabled={boostStock.tea <= 0}
+                      onClick={useTeaBoost}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "10px",
+                        border: "1px solid rgba(52,211,153,0.35)",
+                        background: "rgba(16,185,129,0.16)",
+                        color: "#6ee7b7",
+                        fontSize: "11.5px",
+                        fontWeight: 800,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        opacity: boostStock.tea > 0 ? 1 : 0.3,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Coffee size={12} /> +Time ({boostStock.tea})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={boostStock.wasabi <= 0}
+                      onClick={useWasabiBoost}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "10px",
+                        border: "1px solid rgba(251,191,36,0.35)",
+                        background: "rgba(245,158,11,0.18)",
+                        color: "#fde047",
+                        fontSize: "11.5px",
+                        fontWeight: 800,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        opacity: boostStock.wasabi > 0 ? 1 : 0.3,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Zap size={12} /> 2× Pay ({boostStock.wasabi})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={boostStock.hint <= 0 || hintRevealed}
+                      onClick={useHintBoost}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "10px",
+                        border: "1px solid rgba(244,63,94,0.35)",
+                        background: "rgba(225,29,72,0.18)",
+                        color: "#fda4af",
+                        fontSize: "11.5px",
+                        fontWeight: 800,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.3,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Lightbulb size={12} /> Hint ({boostStock.hint})
+                    </button>
                   </div>
 
                   {/* INTERACTION: 4-CHOICE PLATES (Audio / Cloze / Meaning) OR AUTO-KANA TYPE OR MIC */}
