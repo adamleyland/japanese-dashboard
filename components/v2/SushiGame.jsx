@@ -1177,33 +1177,41 @@ export default function SushiGame({
                 eventSignal={canvasEvent}
               />
 
-              {/* RAZOR-SHARP RETINA IN-WORLD ORDER BUBBLE FLOATING RIGHT OVER THE SUSHI BAR! */}
+              {/* RAZOR-SHARP RETINA IN-WORLD ORDER BUBBLE CENTERED CLEANLY OVER THE SUSHI BAR! */}
               {status === "playing" && currentOrder && (
-                <motion.div
-                  key={currentOrder.id}
-                  initial={{ scale: 0.86, opacity: 0, y: 6 }}
-                  animate={{ scale: 1, opacity: 1, y: 0 }}
-                  transition={{ type: "spring", stiffness: 450, damping: 28 }}
+                <div
                   style={{
                     position: "absolute",
                     top: "max(48px, calc(env(safe-area-inset-top) + 42px))",
-                    left: "50%",
-                    transform: "translateX(-50%)",
+                    left: "12px",
+                    right: "12px",
                     zIndex: 6,
-                    width: currentOrder.orderType === "describe" ? "88%" : "auto",
-                    maxWidth: "340px",
-                    minWidth: "155px",
-                    background: currentOrder.isVip ? "rgba(254,243,199,0.97)" : "rgba(255,251,235,0.97)",
-                    color: "#0f172a",
-                    borderRadius: "16px",
-                    border: currentOrder.isVip ? "2.5px solid #f59e0b" : "2px solid #b45309",
-                    boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
-                    padding: "8px 14px",
-                    textAlign: "center",
-                    display: "grid",
-                    gap: "4px",
+                    display: "flex",
+                    justifyContent: "center",
+                    pointerEvents: "none",
                   }}
                 >
+                  <motion.div
+                    key={currentOrder.id}
+                    initial={{ scale: 0.88, opacity: 0, y: 6 }}
+                    animate={{ scale: 1, opacity: 1, y: 0 }}
+                    transition={{ type: "spring", stiffness: 450, damping: 28 }}
+                    style={{
+                      pointerEvents: "auto",
+                      width: currentOrder.orderType === "describe" ? "100%" : "auto",
+                      maxWidth: "330px",
+                      minWidth: "155px",
+                      background: currentOrder.isVip ? "rgba(254,243,199,0.97)" : "rgba(255,251,235,0.97)",
+                      color: "#0f172a",
+                      borderRadius: "16px",
+                      border: currentOrder.isVip ? "2.5px solid #f59e0b" : "2px solid #b45309",
+                      boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
+                      padding: "8px 14px",
+                      textAlign: "center",
+                      display: "grid",
+                      gap: "4px",
+                    }}
+                  >
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", fontSize: "11px", fontWeight: 900, color: "#b45309" }}>
                     {currentOrder.isVip && <Crown size={12} />}
                     <span>{currentOrder.character?.jpName}</span>
@@ -1266,7 +1274,8 @@ export default function SushiGame({
                       }}
                     />
                   </div>
-                </motion.div>
+                  </motion.div>
+                </div>
               )}
 
               {/* Clear Floating HUD Bar */}

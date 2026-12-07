@@ -21,7 +21,7 @@ const SEATS = [
 ];
 
 const DOOR_POS = { x: 308, y: 192 };
-const CHEF_HOME = { x: 160, y: 102 };
+const CHEF_HOME = { x: 160, y: 126 };
 const CHAR_IDS = ["salaryman", "shiba", "gamer", "granny", "sumo", "vip"];
 
 function loadImage(src) {

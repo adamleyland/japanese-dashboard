@@ -1,24 +1,22 @@
 import { NextResponse } from "next/server";
-import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 20;
 
-// In-memory LRU MP3 cache so repeat words & clues play instantly
+// In-memory LRU MP3 cache for instant playback
 const VOICE_CACHE = new Map();
-const MAX_CACHE_ENTRIES = 220;
+const MAX_CACHE_ENTRIES = 240;
 
-// 7 Distinct Studio-Quality Microsoft Neural Japanese Voices (zero hallucination, native Tokyo pitch accent!)
-const EDGE_JAPANESE_VOICES = {
-  chef: "ja-JP-DaichiNeural",
-  salaryman: "ja-JP-KeitaNeural",
-  shiba: "ja-JP-AoiNeural",
-  gamer: "ja-JP-MayuNeural",
-  granny: "ja-JP-ShioriNeural",
-  sumo: "ja-JP-NaokiNeural",
-  vip: "ja-JP-DaichiNeural",
-  word: "ja-JP-NanamiNeural",
+// Optional ElevenLabs multilingual v2 voice IDs if ELEVENLABS_API_KEY is configured in Vercel
+const ELEVEN_VOICES = {
+  chef: "pNInz6obpgDQGcFmaJgB",
+  salaryman: "ErXwobaYiN019PkySvjV",
+  shiba: "EXAVITQu4vr4xnSDxMaL",
+  gamer: "MF3mGyEYCl7XYWbV9V6O",
+  granny: "ThT5KcBeYPX3keUQqHPh",
+  sumo: "VR6AewLTigWG4xSOukaG",
+  vip: "onwK4e9ZLuTAKqWW03F9",
+  word: "21m00Tcm4TlvDq8ikWAM",
 };
 
 function cacheSet(key, value) {
@@ -29,33 +27,38 @@ function cacheSet(key, value) {
   VOICE_CACHE.set(key, value);
 }
 
-async function synthesizeEdgeNeuralMp3(text, voiceName) {
-  const tts = new MsEdgeTTS();
-  await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-  const { audioStream } = tts.toStream(text);
-
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    const timer = setTimeout(() => {
-      try {
-        audioStream.destroy();
-      } catch {}
-      reject(new Error("Edge TTS timed out"));
-    }, 6500);
-
-    audioStream.on("data", (chunk) => {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    });
-    audioStream.on("end", () => {
-      clearTimeout(timer);
-      const buf = Buffer.concat(chunks);
-      resolve(buf.byteLength > 200 ? buf : null);
-    });
-    audioStream.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
+async function fetchElevenLabsMp3(text, persona, apiKey) {
+  const voiceId = ELEVEN_VOICES[persona] || ELEVEN_VOICES.word;
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+    method: "POST",
+    headers: {
+      "xi-api-key": apiKey,
+      "Content-Type": "application/json",
+      Accept: "audio/mpeg",
+    },
+    body: JSON.stringify({
+      text,
+      model_id: "eleven_multilingual_v2",
+      voice_settings: { stability: 0.45, similarity_boost: 0.78 },
+    }),
   });
+  if (!res.ok) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  return buf.byteLength > 200 ? buf : null;
+}
+
+async function fetchGoogleJapaneseMp3(text) {
+  const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=ja&client=tw-ob&q=${encodeURIComponent(text)}`;
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      Referer: "https://translate.google.com/",
+    },
+  });
+  if (!res.ok) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  return buf.byteLength > 200 ? buf : null;
 }
 
 export async function POST(request) {
@@ -63,13 +66,13 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     const text = String(body?.text || "").trim().slice(0, 140);
     const persona = String(body?.persona || "word").toLowerCase();
-    const voiceName = EDGE_JAPANESE_VOICES[persona] || EDGE_JAPANESE_VOICES.word;
 
     if (!text) {
       return NextResponse.json({ error: "Missing text" }, { status: 400 });
     }
 
-    const cacheKey = `${voiceName}::${text}`;
+    const elevenKey = process.env.ELEVENLABS_API_KEY || "";
+    const cacheKey = `${elevenKey ? persona : "ja"}::${text}`;
     const cached = VOICE_CACHE.get(cacheKey);
     if (cached) {
       return new NextResponse(cached, {
@@ -81,10 +84,19 @@ export async function POST(request) {
       });
     }
 
-    const mp3Buffer = await synthesizeEdgeNeuralMp3(text, voiceName);
-    if (mp3Buffer) {
-      cacheSet(cacheKey, mp3Buffer);
-      return new NextResponse(mp3Buffer, {
+    let mp3 = null;
+    if (elevenKey) {
+      try {
+        mp3 = await fetchElevenLabsMp3(text, persona, elevenKey);
+      } catch {}
+    }
+    if (!mp3) {
+      mp3 = await fetchGoogleJapaneseMp3(text);
+    }
+
+    if (mp3) {
+      cacheSet(cacheKey, mp3);
+      return new NextResponse(mp3, {
         status: 200,
         headers: {
           "Content-Type": "audio/mpeg",
@@ -95,7 +107,7 @@ export async function POST(request) {
 
     return NextResponse.json({ fallback: true }, { status: 200 });
   } catch (err) {
-    console.error("[Voice API] Edge TTS error:", err?.message || err);
+    console.error("[Voice API] error:", err?.message || err);
     return NextResponse.json({ fallback: true }, { status: 200 });
   }
 }
