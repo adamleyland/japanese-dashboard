@@ -22,46 +22,59 @@ export async function POST(request) {
 
     const safeFormat = ["wav", "mp3", "webm", "ogg", "m4a", "mp4"].includes(format) ? format : "webm";
 
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://www.jpdashboard.app",
-        "X-Title": "Kaiten Kotoba STT",
-      },
-      body: JSON.stringify({
-        model: process.env.OPENROUTER_STT_MODEL || "google/gemini-2.5-flash",
-        temperature: 0,
-        max_tokens: 80,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `Listen to the spoken Japanese audio and transcribe ONLY the Japanese word or short phrase spoken in Hiragana (or Kanji if obvious). Return strictly JSON: {"transcript":"...","hiragana":"..."}. If silent or unintelligible, return {"transcript":"","hiragana":""}. Context hint (only if clearly spoken): ${expectedWord} (${expectedReading}).`,
-              },
-              {
-                type: "input_audio",
-                input_audio: {
-                  data: audioBase64,
-                  format: safeFormat,
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    });
+    const candidateModels = [
+      process.env.OPENROUTER_STT_MODEL,
+      "google/gemini-3-flash-preview",
+      "google/gemini-2.5-flash-lite",
+      "openai/gpt-audio-mini",
+    ].filter(Boolean);
 
-    if (!res.ok) {
+    let data = null;
+    for (const model of candidateModels) {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://www.jpdashboard.app",
+          "X-Title": "Kaiten Kotoba STT",
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          max_tokens: 80,
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: `Listen to the spoken Japanese audio and transcribe ONLY the Japanese word or short phrase spoken in Hiragana (or Kanji if obvious). Return strictly JSON: {"transcript":"...","hiragana":"..."}. If silent or unintelligible, return {"transcript":"","hiragana":""}. Context hint (only if clearly spoken): ${expectedWord} (${expectedReading}).`,
+                },
+                {
+                  type: "input_audio",
+                  input_audio: {
+                    data: audioBase64,
+                    format: safeFormat,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (res.ok) {
+        data = await res.json();
+        break;
+      }
       const errText = await res.text().catch(() => "");
-      console.error("[Transcribe API] OpenRouter error:", res.status, errText.slice(0, 200));
-      return NextResponse.json({ transcript: "", hiragana: "" }, { status: 200 });
+      console.error(`[Transcribe API] ${model} error:`, res.status, errText.slice(0, 180));
     }
 
-    const data = await res.json();
+    if (!data) {
+      return NextResponse.json({ transcript: "", hiragana: "" }, { status: 200 });
+    }
     const content = String(data?.choices?.[0]?.message?.content || "").trim();
     const jsonMatch = content.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
