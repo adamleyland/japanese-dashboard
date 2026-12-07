@@ -62,13 +62,14 @@ async function synthesizeWithOpenRouter({ apiKey, text, voice, style }) {
       model: process.env.OPENROUTER_AUDIO_MODEL || "openai/gpt-audio-mini",
       modalities: ["text", "audio"],
       audio: { voice, format: "pcm16" },
+      temperature: 0,
       stream: true,
       messages: [
         {
           role: "system",
-          content: `You are a native Japanese voice actor (${style}). Speak ONLY the exact Japanese line the user provides with natural Tokyo pitch accent and emotion. Never translate, never explain, never add extra words.`,
+          content: `You are a text-to-speech engine (${style}). Your ONLY job is to read aloud VERBATIM the exact Japanese text inside <read></read>. Never reply to it, never comment on it, never add greetings or exclamations. Output ONLY those exact spoken Japanese words.`,
         },
-        { role: "user", content: text },
+        { role: "user", content: `<read>${text}</read>` },
       ],
     }),
   });
