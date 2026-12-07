@@ -305,23 +305,18 @@ export default function WatchTab({
       {circuitMode && (
         <div className={styles.card} style={{ padding: "14px 16px", display: "grid", gap: "10px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div>
-              <div className={styles.eyebrow}>Stage 3 · Native Listening</div>
-              <div style={{ fontSize: "14px", fontWeight: 800, marginTop: "2px" }}>
-                Watch as long as you want
-              </div>
-            </div>
+            <div style={{ fontSize: "14px", fontWeight: 800 }}>聴く</div>
             <span className={`${styles.badge} ${stopwatchSec >= targetSec && targetSec > 0 ? styles.badgeEmerald : styles.badgeAccent}`}>
-              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}m` : "Open"}
+              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}分` : "自由"}
             </span>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
             {[
-              { mins: 10, label: "10m" },
-              { mins: 20, label: "20m" },
-              { mins: 30, label: "30m" },
-              { mins: 0, label: "Open" },
+              { mins: 10, label: "10分" },
+              { mins: 20, label: "20分" },
+              { mins: 30, label: "30分" },
+              { mins: 0, label: "自由" },
             ].map((opt) => (
               <button
                 key={opt.mins}
@@ -402,7 +397,7 @@ export default function WatchTab({
           </div>
         ) : null}
 
-        {/* Live Immersion Stopwatch Bar */}
+        {/* Live Immersion Stopwatch Bar (clean tick only, no extra labels) */}
         <div
           style={{
             marginTop: "14px",
@@ -427,27 +422,27 @@ export default function WatchTab({
             <span style={{ fontSize: "16px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
               {formatClock(stopwatchSec)}
             </span>
-            <span className={styles.cardSub}>{isPlaying ? "Tracking" : "Tap video to play"}</span>
           </div>
           <div style={{ display: "flex", gap: "6px" }}>
             <button
               type="button"
               className={styles.iconBtn}
-              style={{ width: "34px", height: "34px" }}
+              style={{ width: "36px", height: "36px" }}
               onClick={() => setStopwatchSec(0)}
               disabled={!stopwatchSec}
-              aria-label="Reset timer"
+              aria-label="リセット"
             >
               <RotateCcw size={15} />
             </button>
             <button
               type="button"
               className={styles.primaryBtn}
-              style={{ padding: "7px 12px", fontSize: "12px" }}
+              style={{ width: "36px", height: "36px", padding: 0, background: "var(--k-emerald)" }}
               onClick={() => handleBank(false)}
               disabled={stopwatchSec < 10}
+              aria-label="記録する"
             >
-              <Check size={14} /> Bank
+              <Check size={17} />
             </button>
           </div>
         </div>
@@ -459,7 +454,7 @@ export default function WatchTab({
             style={{ flex: 1 }}
             onClick={() => setSheet("channels")}
           >
-            <SlidersHorizontal size={15} /> Channels ({subscribedChannels.filter((c) => c.enabled !== false).length})
+            <SlidersHorizontal size={15} /> チャンネル ({subscribedChannels.filter((c) => c.enabled !== false).length})
           </button>
           {!youtubeConnected ? (
             <button
@@ -468,7 +463,7 @@ export default function WatchTab({
               style={{ flex: 1 }}
               onClick={() => void forceReconnectYoutube?.()}
             >
-              Connect YouTube
+              YouTube連携
             </button>
           ) : (
             <button
@@ -477,7 +472,7 @@ export default function WatchTab({
               style={{ flex: 1 }}
               onClick={onOpenShorts}
             >
-              <Film size={15} /> Shorts Feed
+              <Film size={15} /> ショート
             </button>
           )}
         </div>
@@ -489,54 +484,11 @@ export default function WatchTab({
             style={{ width: "100%", marginTop: "12px", padding: "12px" }}
             onClick={() => handleBank(true)}
           >
-            {stopwatchSec >= 10 ? "Bank Time & Continue to Output" : "Continue to Output"}
+            次へ（出力）
             <ArrowRight size={16} />
           </button>
         )}
       </section>
-
-      {/* One-Tap Shorts Banner when in standalone Watch tab */}
-      {!circuitMode && (
-        <button
-          type="button"
-          onClick={onOpenShorts}
-          className={styles.card}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
-            textAlign: "left",
-            cursor: "pointer",
-            background: "linear-gradient(135deg, var(--k-accent-soft) 0%, var(--k-indigo-soft) 100%)",
-            borderColor: "var(--k-border-strong)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
-            <div
-              style={{
-                width: "42px",
-                height: "42px",
-                borderRadius: "14px",
-                background: "var(--k-accent)",
-                color: "#fff",
-                display: "grid",
-                placeItems: "center",
-                flexShrink: 0,
-              }}
-            >
-              <Film size={20} />
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: "15px", fontWeight: 800 }}>Japanese Shorts Feed</div>
-              <div className={styles.cardSub}>40+ native channels · learns from your likes</div>
-            </div>
-          </div>
-          <span className={`${styles.badge} ${styles.badgeAccent}`}>
-            <Sparkles size={12} /> Open
-          </span>
-        </button>
-      )}
 
       {/* Animated Queue / Channels Bottom Sheet */}
       <AnimatePresence>

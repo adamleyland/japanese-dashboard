@@ -4,15 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
-  BookmarkPlus,
   BookOpen,
   Check,
   CheckCircle2,
   Ear,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
+  Mic,
   Mic2,
+  MicOff,
   Pause,
   PenLine,
   Play,
@@ -23,26 +25,21 @@ import {
   Volume2,
 } from "lucide-react";
 import { DAILY_SENTENCES, MICRO_READINGS } from "@/data/kotonohaContent";
-import { addJournalEntry, getDueVocabCards } from "@/lib/kotonohaSrs";
+import { addJournalEntry, getDueVocabCards, readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText, speakJapanese } from "./TappableText";
 import WatchTab from "./WatchTab";
 import styles from "./Kotonoha.module.css";
 
-const PRIMER_WORDS = [
-  { word: "馴染む", reading: "なじむ", jlpt: "N2", meaning: "to become familiar with; to fit in naturally", contextSentence: "毎日聞いていると、日本語のリズムが耳に馴染んでくる。" },
-  { word: "何気ない", reading: "なにげない", jlpt: "N2", meaning: "casual; everyday; unassuming", contextSentence: "こういう何気ない瞬間が一番記憶に残る気がする。" },
-  { word: "言い回し", reading: "いいまわし", jlpt: "N2", meaning: "expression; phrasing; turn of phrase", contextSentence: "自然な言い回しを動画からそのまま覚えるのがコツだ。" },
-  { word: "落ち着く", reading: "おちつく", jlpt: "N3", meaning: "to calm down; to settle in", contextSentence: "静かなカフェで過ごす三十分が心を落ち着かせてくれる。" },
-];
-
 const STAGES = [
-  { key: "recall", label: "Recall", jp: "復習", icon: Sparkles },
-  { key: "read", label: "Read", jp: "読む", icon: BookOpen },
-  { key: "listen", label: "Listen", jp: "聴く", icon: Ear },
-  { key: "output", label: "Shadow", jp: "発話", icon: Mic2 },
+  { key: "recall", jp: "復習", icon: Sparkles },
+  { key: "read", jp: "読む", icon: BookOpen },
+  { key: "listen", jp: "聴く", icon: Ear },
+  { key: "output", jp: "出力", icon: Mic2 },
 ];
 
 const SHADOW_SPRINT_SIZE = 10;
+const SHADOW_REPEATS_PER_CARD = 2;
+const WK_TOKEN_STORAGE_KEY = "kotonoha_wk_token_v1";
 
 function shuffleArray(items) {
   const copy = [...items];
@@ -55,8 +52,6 @@ function shuffleArray(items) {
 
 function estimateSpeakingPauseMs(durationSeconds, rate = 1.0, expression = "") {
   const safeRate = Math.max(0.5, Number(rate) || 1.0);
-  // If audio.duration is valid, match the sentence's actual spoken length + 15% + 650ms buffer.
-  // Otherwise estimate from Japanese character count (~5.5 chars/sec).
   const baseSeconds =
     Number.isFinite(durationSeconds) && durationSeconds > 0.3
       ? durationSeconds / safeRate
@@ -71,6 +66,13 @@ function formatClock(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+function normalizeSpoken(text = "") {
+  return String(text || "")
+    .normalize("NFKC")
+    .trim()
+    .replace(/[。、！？\s]/g, "");
+}
+
 export default function CircuitFlow({
   userId,
   completedStages,
@@ -79,13 +81,13 @@ export default function CircuitFlow({
   savedWordsSet,
   activeWord,
   onTapWord,
-  onSaveWord,
   onReviewCard,
   onOpenShorts,
   onBankListeningSeconds,
   onBankShadowingSeconds,
   onLogReadingWords,
   onBankWritingWords,
+  onBankRecallSeconds,
   onNotify,
 }) {
   const initialStage = useMemo(() => {
@@ -94,19 +96,259 @@ export default function CircuitFlow({
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [stage, setStage] = useState(initialStage);
-  const [flipped, setFlipped] = useState(false);
-  const [primerIndex, setPrimerIndex] = useState(0);
+
+  // ---------------- STAGE 1: WaniKani Wrapper + Voice Recall ----------------
+  const [wkToken, setWkToken] = useState(() =>
+    typeof window !== "undefined" ? window.localStorage.getItem(WK_TOKEN_STORAGE_KEY) || "" : "",
+  );
+  const [wkTokenDraft, setWkTokenDraft] = useState("");
+  const [wkTokenFormOpen, setWkTokenFormOpen] = useState(false);
+  const [wkLoading, setWkLoading] = useState(false);
+  const [wkError, setWkError] = useState("");
+  const [wkUser, setWkUser] = useState(null);
+  const [wkReviews, setWkReviews] = useState([]);
+  const [wkMissedCounts, setWkMissedCounts] = useState({});
+  const [wkRevealed, setWkRevealed] = useState(false);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceHeard, setVoiceHeard] = useState("");
+  const [voiceStatus, setVoiceStatus] = useState(""); // "" | "correct" | "miss"
+  const [recallDoneCount, setRecallDoneCount] = useState(0);
+  const recallStartRef = useRef(Date.now());
+  const recognitionRef = useRef(null);
+
+  const loadWaniKani = useCallback(async (tokenOverride) => {
+    const activeToken = String(tokenOverride ?? wkToken ?? "").trim();
+    setWkLoading(true);
+    setWkError("");
+    try {
+      const res = await fetch("/api/wanikani", {
+        headers: activeToken ? { "x-wanikani-token": activeToken } : {},
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setWkError(data?.error || "WaniKaniに接続できませんでした");
+        setWkReviews([]);
+      } else if (data?.configured) {
+        setWkUser(data.user || null);
+        setWkReviews(Array.isArray(data.reviews) ? shuffleArray(data.reviews) : []);
+      } else {
+        setWkUser(null);
+        setWkReviews([]);
+      }
+    } catch {
+      setWkError("WaniKaniに接続できませんでした");
+    } finally {
+      setWkLoading(false);
+    }
+  }, [wkToken]);
+
+  useEffect(() => {
+    if (stage === "recall") {
+      recallStartRef.current = Date.now();
+      void loadWaniKani();
+    }
+    return () => {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {}
+    };
+  }, [loadWaniKani, stage]);
+
+  const dueLocalCards = useMemo(() => getDueVocabCards(vocabDeck), [vocabDeck]);
+  const usingWaniKani = Boolean(wkUser || wkReviews.length);
+  const currentWkCard = wkReviews[0] || null;
+  const currentLocalCard = !usingWaniKani ? dueLocalCards[0] || null : null;
+
+  const submitWkAnswer = useCallback(
+    async (card, passed) => {
+      if (!card) return;
+      setWkRevealed(false);
+      setVoiceHeard("");
+      setVoiceStatus("");
+
+      if (passed) {
+        const misses = wkMissedCounts[card.assignmentId] || 0;
+        setWkReviews((prev) => prev.slice(1));
+        setRecallDoneCount((c) => c + 1);
+        void fetch("/api/wanikani", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(wkToken ? { "x-wanikani-token": wkToken } : {}),
+          },
+          body: JSON.stringify({
+            assignmentId: card.assignmentId,
+            incorrectReadingAnswers: misses,
+          }),
+        }).catch(() => {});
+      } else {
+        setWkMissedCounts((prev) => ({
+          ...prev,
+          [card.assignmentId]: (prev[card.assignmentId] || 0) + 1,
+        }));
+        // Re-queue a few cards later so you drill it again cleanly
+        setWkReviews((prev) => {
+          const rest = prev.slice(1);
+          const insertAt = Math.min(3, rest.length);
+          return [...rest.slice(0, insertAt), card, ...rest.slice(insertAt)];
+        });
+      }
+    },
+    [wkMissedCounts, wkToken],
+  );
+
+  const startVoiceCheck = useCallback(
+    (card) => {
+      if (!card || typeof window === "undefined") return;
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        onNotify?.("このブラウザは音声認識に対応していません");
+        setVoiceMode(false);
+        return;
+      }
+
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {}
+
+      const rec = new SpeechRec();
+      rec.lang = "ja-JP";
+      rec.interimResults = false;
+      rec.maxAlternatives = 3;
+      recognitionRef.current = rec;
+
+      setVoiceListening(true);
+      setVoiceHeard("");
+      setVoiceStatus("");
+
+      rec.onresult = (event) => {
+        setVoiceListening(false);
+        const transcripts = [];
+        for (let i = 0; i < (event.results?.[0]?.length || 0); i += 1) {
+          transcripts.push(normalizeSpoken(event.results[0][i]?.transcript || ""));
+        }
+        const primaryHeard = transcripts[0] || "";
+        setVoiceHeard(primaryHeard);
+
+        const accepted = [
+          normalizeSpoken(card.word),
+          normalizeSpoken(card.reading),
+          ...(card.acceptedReadings || []).map(normalizeSpoken),
+        ].filter(Boolean);
+
+        const matched = transcripts.some((t) =>
+          accepted.some((ans) => t === ans || t.includes(ans) || ans.includes(t)),
+        );
+
+        if (matched) {
+          setVoiceStatus("correct");
+          window.setTimeout(() => {
+            if (card.assignmentId) void submitWkAnswer(card, true);
+            else onReviewCard(card.id, "good");
+          }, 480);
+        } else {
+          setVoiceStatus("miss");
+          setWkRevealed(true);
+        }
+      };
+
+      rec.onerror = () => {
+        setVoiceListening(false);
+      };
+      rec.onend = () => {
+        setVoiceListening(false);
+      };
+
+      try {
+        rec.start();
+      } catch {
+        setVoiceListening(false);
+      }
+    },
+    [onNotify, onReviewCard, submitWkAnswer],
+  );
+
+  function handleSaveWkToken(e) {
+    e.preventDefault();
+    const trimmed = wkTokenDraft.trim();
+    if (!trimmed) return;
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(WK_TOKEN_STORAGE_KEY, trimmed);
+    }
+    setWkToken(trimmed);
+    setWkTokenDraft("");
+    setWkTokenFormOpen(false);
+    void loadWaniKani(trimmed);
+  }
+
+  function handleFinishRecall() {
+    const elapsedSec = Math.round((Date.now() - recallStartRef.current) / 1000);
+    if (elapsedSec >= 15) {
+      onBankRecallSeconds?.(elapsedSec);
+    }
+    goNext("recall");
+  }
+
+  // ---------------- STAGE 2: OpenRouter AI Japanese Stories ----------------
+  const storyCacheKey = `kotonoha_ai_story_v1:${userId || "local"}`;
+  const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
+  const [storyLoading, setStoryLoading] = useState(false);
+  const [politeness, setPoliteness] = useState("random"); // "random" | "casual" | "polite" | "keigo"
   const [readSlow, setReadSlow] = useState(false);
 
-  // Stage 4: Real Shadowing Decks + Audio Sprint Player
+  const generateStory = useCallback(
+    async (politenessChoice = politeness) => {
+      setStoryLoading(true);
+      try {
+        const res = await fetch("/api/japanese/story", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            politeness: politenessChoice === "random" ? "" : politenessChoice,
+            level: "N3",
+          }),
+        });
+        const data = await res.json();
+        if (data?.story?.paragraphs?.length) {
+          setAiStory(data.story);
+          writeLocalJson(storyCacheKey, data.story);
+        }
+      } catch {
+        const fallback = MICRO_READINGS[Math.floor(Math.random() * MICRO_READINGS.length)];
+        setAiStory({
+          id: `fb_${Date.now()}`,
+          title: fallback.title,
+          genre: "短編",
+          politeness: "丁寧語",
+          level: fallback.level,
+          paragraphs: fallback.paragraphs,
+        });
+      } finally {
+        setStoryLoading(false);
+      }
+    },
+    [politeness, storyCacheKey],
+  );
+
+  useEffect(() => {
+    if (stage === "read" && !aiStory && !storyLoading) {
+      void generateStory();
+    }
+  }, [aiStory, generateStory, stage, storyLoading]);
+
+  // ---------------- STAGE 4: Output Toggle (Shadowing 2-Rep Auto-Advance vs Writing) ----------------
+  const [outputMode, setOutputMode] = useState("shadow"); // "shadow" | "write"
   const [decks, setDecks] = useState([]);
   const [selectedDeckId, setSelectedDeckId] = useState("");
   const [allDeckCards, setAllDeckCards] = useState([]);
   const [shadowCards, setShadowCards] = useState([]);
   const [shadowLoading, setShadowLoading] = useState(false);
   const [shadowIndex, setShadowIndex] = useState(0);
+  const [shadowRep, setShadowRep] = useState(1); // 1 or 2
   const [shadowRunning, setShadowRunning] = useState(false);
-  const [shadowPhase, setShadowPhase] = useState("idle"); // "idle" | "listening" | "speaking"
+  const [shadowPhase, setShadowPhase] = useState("idle"); // "idle" | "listening" | "speaking" | "done"
   const [speakingPauseMs, setSpeakingPauseMs] = useState(2000);
   const [speakingCycle, setSpeakingCycle] = useState(0);
   const [shadowSec, setShadowSec] = useState(0);
@@ -115,9 +357,20 @@ export default function CircuitFlow({
   const [journalDraft, setJournalDraft] = useState("");
   const audioRef = useRef(null);
   const pauseLoopTimerRef = useRef(null);
+  const shadowCardsRef = useRef(shadowCards);
+  const shadowRunningRef = useRef(shadowRunning);
+  const shadowRateRef = useRef(shadowRate);
 
-  const dayNumber = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
-  const todayStory = MICRO_READINGS[dayNumber % MICRO_READINGS.length];
+  useEffect(() => {
+    shadowCardsRef.current = shadowCards;
+  }, [shadowCards]);
+  useEffect(() => {
+    shadowRunningRef.current = shadowRunning;
+  }, [shadowRunning]);
+  useEffect(() => {
+    shadowRateRef.current = shadowRate;
+  }, [shadowRate]);
+
   const fallbackShadowCards = useMemo(
     () =>
       DAILY_SENTENCES.map((s) => ({
@@ -144,13 +397,15 @@ export default function CircuitFlow({
         if (list.length) {
           setSelectedDeckId(list[0].id);
         } else {
-          setShadowCards(fallbackShadowCards);
+          setAllDeckCards(fallbackShadowCards);
+          setShadowCards(shuffleArray(fallbackShadowCards));
           setShadowLoading(false);
         }
       })
       .catch(() => {
         if (active) {
-          setShadowCards(fallbackShadowCards);
+          setAllDeckCards(fallbackShadowCards);
+          setShadowCards(shuffleArray(fallbackShadowCards));
           setShadowLoading(false);
         }
       });
@@ -159,7 +414,7 @@ export default function CircuitFlow({
     };
   }, [decks.length, fallbackShadowCards, stage]);
 
-  // Load cards for the selected Shadowing deck
+  // Load randomized cards for the selected Shadowing deck
   useEffect(() => {
     if (!selectedDeckId) return undefined;
     let active = true;
@@ -180,10 +435,14 @@ export default function CircuitFlow({
           setAllDeckCards(pool);
           setShadowCards(shuffleArray(pool).slice(0, Math.min(SHADOW_SPRINT_SIZE, pool.length)));
           setShadowIndex(0);
+          setShadowRep(1);
         }
       })
       .catch(() => {
-        if (active) setShadowCards(fallbackShadowCards);
+        if (active) {
+          setAllDeckCards(fallbackShadowCards);
+          setShadowCards(shuffleArray(fallbackShadowCards));
+        }
       })
       .finally(() => {
         if (active) setShadowLoading(false);
@@ -192,12 +451,11 @@ export default function CircuitFlow({
     return () => {
       active = false;
     };
-  }, [dayNumber, fallbackShadowCards, selectedDeckId]);
+  }, [fallbackShadowCards, selectedDeckId]);
 
-  // Stop audio on unmount or stage change
   const stopShadowAudio = useCallback(() => {
     window.clearTimeout(pauseLoopTimerRef.current);
-    setShadowPhase("idle");
+    setShadowPhase((p) => (p === "done" ? "done" : "idle"));
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -213,26 +471,56 @@ export default function CircuitFlow({
   useEffect(() => () => stopShadowAudio(), [stopShadowAudio]);
 
   useEffect(() => {
-    if (stage !== "output") {
+    if (stage !== "output" || outputMode !== "shadow") {
       setShadowRunning(false);
       stopShadowAudio();
     }
-  }, [stage, stopShadowAudio]);
+  }, [outputMode, stage, stopShadowAudio]);
 
-  // Shadowing timer
   useEffect(() => {
     if (!shadowRunning) return undefined;
     const id = window.setInterval(() => setShadowSec((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, [shadowRunning]);
 
-  const currentShadowCard = shadowCards[shadowIndex] || fallbackShadowCards[0];
+  // Plays a card at (cardIdx, repNumber): 2 repeats per sentence with dynamic pause, then auto-advances!
+  const runShadowStep = useCallback(
+    (cardIdx, repNumber) => {
+      const cards = shadowCardsRef.current;
+      const card = cards[cardIdx];
+      if (!card) {
+        setShadowRunning(false);
+        setShadowPhase("done");
+        return;
+      }
 
-  const playShadowCard = useCallback(
-    (card, { autoRepeat = false, rate = shadowRate } = {}) => {
-      if (!card) return;
       stopShadowAudio();
+      setShadowIndex(cardIdx);
+      setShadowRep(repNumber);
       setShadowPhase("listening");
+      const rate = shadowRateRef.current;
+
+      const scheduleNextAfterSpeaking = (durationSeconds) => {
+        const pauseMs = estimateSpeakingPauseMs(durationSeconds, rate, card.expression);
+        setSpeakingPauseMs(pauseMs);
+        setSpeakingCycle((c) => c + 1);
+        setShadowPhase("speaking");
+
+        pauseLoopTimerRef.current = window.setTimeout(() => {
+          if (!shadowRunningRef.current) return;
+          if (repNumber < SHADOW_REPEATS_PER_CARD) {
+            runShadowStep(cardIdx, repNumber + 1);
+          } else if (cardIdx + 1 < cards.length) {
+            setShowShadowHints(false);
+            runShadowStep(cardIdx + 1, 1);
+          } else {
+            // Completed all cards in this shadowing review!
+            setShadowRunning(false);
+            setShadowPhase("done");
+            onNotify?.("シャドーイング完了！");
+          }
+        }, pauseMs);
+      };
 
       const hasNativeAudio = Boolean(card.isAudioAvailable || card.hasSentenceAudio);
       if (hasNativeAudio) {
@@ -240,77 +528,70 @@ export default function CircuitFlow({
         audio.playbackRate = rate;
         audioRef.current = audio;
         audio.onended = () => {
-          if (!autoRepeat) {
+          if (!shadowRunningRef.current) {
             setShadowPhase("idle");
             return;
           }
-          // Dynamic pause: matches this exact sentence's spoken duration + 15% + 650ms buffer
-          const pauseMs = estimateSpeakingPauseMs(audio.duration, rate, card.expression);
-          setSpeakingPauseMs(pauseMs);
-          setSpeakingCycle((c) => c + 1);
-          setShadowPhase("speaking");
-          pauseLoopTimerRef.current = window.setTimeout(() => {
-            if (audioRef.current === audio) {
-              setShadowPhase("listening");
-              audio.currentTime = 0;
-              audio.play().catch(() => {});
-            }
-          }, pauseMs);
+          scheduleNextAfterSpeaking(audio.duration);
         };
         audio.play().catch(() => {
           speakJapanese(card.expression, rate);
+          scheduleNextAfterSpeaking(0);
         });
       } else {
         speakJapanese(card.expression, rate);
-        if (autoRepeat) {
-          const pauseMs = estimateSpeakingPauseMs(0, rate, card.expression);
-          setSpeakingPauseMs(pauseMs);
-          pauseLoopTimerRef.current = window.setTimeout(() => {
-            setShadowPhase("speaking");
-          }, Math.round(pauseMs * 0.45));
-        }
+        const estListenMs = Math.max(1200, Math.round((card.expression.length / 5.5 / rate) * 1000));
+        pauseLoopTimerRef.current = window.setTimeout(() => {
+          if (shadowRunningRef.current) scheduleNextAfterSpeaking(estListenMs / 1000);
+        }, estListenMs);
       }
     },
-    [shadowRate, stopShadowAudio],
+    [onNotify, stopShadowAudio],
   );
-
-  function handleShuffleShadowCards() {
-    const sourcePool = allDeckCards.length ? allDeckCards : fallbackShadowCards;
-    const nextBatch = shuffleArray(sourcePool).slice(0, Math.min(SHADOW_SPRINT_SIZE, sourcePool.length));
-    setShadowCards(nextBatch);
-    setShadowIndex(0);
-    setShowShadowHints(false);
-    if (shadowRunning && nextBatch[0]) {
-      playShadowCard(nextBatch[0], { autoRepeat: true });
-    } else {
-      stopShadowAudio();
-    }
-    onNotify?.("Shuffled 10 random sentences");
-  }
 
   function handleToggleShadowSprint() {
     if (shadowRunning) {
       setShadowRunning(false);
+      shadowRunningRef.current = false;
       stopShadowAudio();
     } else {
+      const startIdx = shadowPhase === "done" ? 0 : shadowIndex;
+      const startRep = shadowPhase === "done" ? 1 : shadowRep;
       setShadowRunning(true);
-      playShadowCard(currentShadowCard, { autoRepeat: true });
+      shadowRunningRef.current = true;
+      runShadowStep(startIdx, startRep);
     }
   }
 
   function handleNextShadowCard() {
     const nextIdx = (shadowIndex + 1) % Math.max(1, shadowCards.length);
-    setShadowIndex(nextIdx);
     setShowShadowHints(false);
-    const nextCard = shadowCards[nextIdx];
-    if (shadowRunning && nextCard) {
-      playShadowCard(nextCard, { autoRepeat: true });
+    if (shadowRunning) {
+      runShadowStep(nextIdx, 1);
+    } else {
+      setShadowIndex(nextIdx);
+      setShadowRep(1);
     }
   }
 
-  const dueCards = useMemo(() => getDueVocabCards(vocabDeck), [vocabDeck]);
-  const activeCard = dueCards[0] || null;
-  const activePrimer = PRIMER_WORDS[primerIndex % PRIMER_WORDS.length];
+  function handleShuffleShadowCards() {
+    const sourcePool = allDeckCards.length ? allDeckCards : fallbackShadowCards;
+    const nextBatch = shuffleArray(sourcePool).slice(0, Math.min(SHADOW_SPRINT_SIZE, sourcePool.length));
+    shadowCardsRef.current = nextBatch;
+    setShadowCards(nextBatch);
+    setShadowIndex(0);
+    setShadowRep(1);
+    setShowShadowHints(false);
+    setShadowPhase("idle");
+    if (shadowRunning) {
+      runShadowStep(0, 1);
+    } else {
+      stopShadowAudio();
+    }
+    onNotify?.("ランダム10文をシャッフルしました");
+  }
+
+  const currentShadowCard = shadowCards[shadowIndex] || fallbackShadowCards[0];
   const allComplete = STAGES.every((s) => completedStages.has(s.key));
 
   function goNext(currentKey) {
@@ -322,21 +603,22 @@ export default function CircuitFlow({
   }
 
   function handleCompleteReading() {
-    const charCount = todayStory.paragraphs.join("").replace(/\s+/g, "").length;
-    const words = Math.max(40, Math.round(charCount / 2.2));
-    onLogReadingWords(words, todayStory.title);
-    onNotify(`Logged +${words} words read`);
+    if (aiStory?.paragraphs?.length) {
+      const charCount = aiStory.paragraphs.join("").replace(/\s+/g, "").length;
+      const words = Math.max(40, Math.round(charCount / 2.2));
+      onLogReadingWords(words, aiStory.title);
+      onNotify(`+${words}語 記録しました`);
+    }
     goNext("read");
   }
 
   function handleFinishOutput() {
-    let didLog = false;
     setShadowRunning(false);
+    shadowRunningRef.current = false;
     stopShadowAudio();
     if (shadowSec >= 10) {
       onBankShadowingSeconds(shadowSec);
       setShadowSec(0);
-      didLog = true;
     }
     const trimmed = journalDraft.trim();
     if (trimmed) {
@@ -344,16 +626,15 @@ export default function CircuitFlow({
       const words = Math.max(5, Math.round(trimmed.replace(/\s+/g, "").length / 2));
       onBankWritingWords(words);
       setJournalDraft("");
-      didLog = true;
     }
     onMarkStageDone("output");
-    onNotify(didLog ? "Circuit complete! Time banked." : "Shadowing stage complete");
+    onNotify("今日のサーキット完了！");
   }
 
   return (
     <div style={{ display: "grid", gap: "12px" }}>
-      {/* 4-Stage Interactive Circuit Rail */}
-      <div className={styles.circuitRail} role="tablist" aria-label="Today's study circuit">
+      {/* 4-Stage Japanese Circuit Rail */}
+      <div className={styles.circuitRail} role="tablist" aria-label="今日のサーキット">
         {STAGES.map((item, idx) => {
           const isActive = stage === item.key;
           const isDone = completedStages.has(item.key);
@@ -369,274 +650,367 @@ export default function CircuitFlow({
               <span className={styles.circuitDot}>
                 {isDone ? <Check size={14} strokeWidth={2.8} /> : idx + 1}
               </span>
-              <span className={styles.circuitNodeLabel}>{item.label}</span>
+              <span className={styles.circuitNodeLabel}>{item.jp}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Circuit Complete Banner */}
       {allComplete && (
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
           className={styles.card}
           style={{
-            padding: "14px 16px",
+            padding: "13px 16px",
             background: "var(--k-emerald-soft)",
             borderColor: "rgba(5, 150, 105, 0.25)",
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
+            gap: "10px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <CheckCircle2 size={20} color="var(--k-emerald)" />
-            <div>
-              <div style={{ fontSize: "14px", fontWeight: 800 }}>Today&apos;s Circuit Complete!</div>
-              <div className={styles.cardSub}>Keep immersing anytime — jump into Watch or Shorts.</div>
-            </div>
-          </div>
+          <CheckCircle2 size={20} color="var(--k-emerald)" />
+          <div style={{ fontSize: "14px", fontWeight: 800 }}>今日のサーキット完了！</div>
         </motion.div>
       )}
 
-      {/* Animated Active Stage Body */}
       <AnimatePresence mode="wait">
+        {/* STAGE 1: WANIKANI JAPANESE-ONLY WRAPPER */}
         {stage === "recall" && (
           <motion.section
             key="stage-recall"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.18 }}
+            className={styles.card}
             style={{ display: "grid", gap: "12px" }}
           >
-            <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
-              <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
-                <div>
-                  <div className={styles.eyebrow}>Stage 1 · 3 min Warm-Up</div>
-                  <h2 className={styles.cardTitle} style={{ marginTop: "2px" }}>
-                    {activeCard ? `Review Due Vocab (${dueCards.length})` : "Prime Today's Immersion"}
-                  </h2>
-                </div>
-                <span className={`${styles.badge} ${styles.badgeIndigo}`}>復習</span>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span className={`${styles.badge} ${styles.badgeIndigo}`}>
+                  {wkUser ? `WaniKani Lv.${wkUser.level}` : "復習"}
+                </span>
+                {wkReviews.length > 0 && (
+                  <span className={styles.badge}>残り {wkReviews.length}</span>
+                )}
               </div>
 
-              {activeCard ? (
-                <>
-                  <motion.div
-                    key={activeCard.id}
-                    className={styles.flashcard}
-                    whileTap={{ scale: 0.985 }}
-                    onClick={() => setFlipped((f) => !f)}
-                  >
-                    {activeCard.jlpt ? (
-                      <span className={`${styles.badge} ${styles.badgeIndigo}`}>{activeCard.jlpt}</span>
-                    ) : null}
-                    <div className={styles.flashcardWord}>{activeCard.word}</div>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button
+                  type="button"
+                  className={voiceMode ? styles.primaryBtn : styles.secondaryBtn}
+                  style={{ padding: "6px 10px", fontSize: "12px" }}
+                  onClick={() => setVoiceMode((v) => !v)}
+                  aria-pressed={voiceMode}
+                >
+                  {voiceMode ? <Mic size={14} /> : <MicOff size={14} />}
+                  音声
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  style={{ width: "32px", height: "32px" }}
+                  onClick={() => setWkTokenFormOpen((o) => !o)}
+                  aria-label="WaniKani API設定"
+                  title="WaniKani APIトークン"
+                >
+                  <KeyRound size={15} />
+                </button>
+              </div>
+            </div>
 
-                    {flipped ? (
-                      <motion.div
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        style={{ display: "grid", gap: "6px" }}
-                      >
-                        {activeCard.reading && activeCard.reading !== activeCard.word ? (
-                          <div className={styles.flashcardReading}>{activeCard.reading}</div>
-                        ) : null}
-                        <div className={styles.flashcardMeaning}>{activeCard.meaning}</div>
-                      </motion.div>
-                    ) : (
-                      <div className={styles.cardSub}>Tap to reveal Hiragana &amp; meaning</div>
-                    )}
+            {wkTokenFormOpen && (
+              <form onSubmit={handleSaveWkToken} style={{ display: "flex", gap: "6px" }}>
+                <input
+                  type="password"
+                  className={styles.input}
+                  style={{ fontSize: "13px", padding: "9px 11px" }}
+                  placeholder="WaniKani API v2 トークンを貼り付け…"
+                  value={wkTokenDraft}
+                  onChange={(e) => setWkTokenDraft(e.target.value)}
+                />
+                <button type="submit" className={styles.primaryBtn} style={{ whiteSpace: "nowrap" }}>
+                  連携
+                </button>
+              </form>
+            )}
 
-                    {activeCard.contextSentence ? (
-                      <div className={styles.flashcardContext}>{activeCard.contextSentence}</div>
-                    ) : null}
-                  </motion.div>
+            {wkLoading ? (
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "24px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
+                <Loader2 size={16} className="animate-spin" /> 読み込み中…
+              </div>
+            ) : currentWkCard ? (
+              <>
+                <motion.div
+                  key={currentWkCard.assignmentId}
+                  className={styles.flashcard}
+                  whileTap={{ scale: 0.985 }}
+                  onClick={() => {
+                    if (voiceMode && !wkRevealed) startVoiceCheck(currentWkCard);
+                    else setWkRevealed((r) => !r);
+                  }}
+                >
+                  <span className={`${styles.badge} ${currentWkCard.type === "kanji" ? styles.badgeAccent : styles.badgeIndigo}`}>
+                    {currentWkCard.type === "kanji" ? "漢字" : "単語"} · Lv.{currentWkCard.level}
+                  </span>
+                  <div className={styles.flashcardWord}>{currentWkCard.word}</div>
 
-                  {flipped ? (
-                    <div className={styles.srsRow}>
-                      {[
-                        { r: "again", label: "Again", sub: "10m", color: "var(--k-accent)" },
-                        { r: "hard", label: "Hard", sub: "1d", color: "var(--k-amber)" },
-                        { r: "good", label: "Good", sub: "3d", color: "var(--k-emerald)" },
-                        { r: "easy", label: "Easy", sub: "4d+", color: "var(--k-indigo)" },
-                      ].map((btn) => (
-                        <button
-                          key={btn.r}
-                          type="button"
-                          className={styles.srsBtn}
-                          onClick={() => {
-                            onReviewCard(activeCard.id, btn.r);
-                            setFlipped(false);
-                          }}
-                        >
-                          <span style={{ color: btn.color }}>{btn.label}</span>
-                          <span className={styles.srsSub}>{btn.sub}</span>
-                        </button>
-                      ))}
-                    </div>
+                  {wkRevealed ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      style={{ display: "grid", gap: "6px" }}
+                    >
+                      <div className={styles.flashcardReading}>{currentWkCard.reading}</div>
+                      {currentWkCard.contextSentence ? (
+                        <div className={styles.flashcardContext}>{currentWkCard.contextSentence}</div>
+                      ) : null}
+                    </motion.div>
                   ) : (
-                    <button type="button" className={styles.ghostBtn} onClick={() => goNext("recall")}>
-                      Skip warm-up for now <ArrowRight size={14} />
-                    </button>
+                    <div className={styles.cardSub}>
+                      {voiceMode
+                        ? voiceListening
+                          ? "🎙️ 話してください…"
+                          : "タップして声に出して読む"
+                        : "タップして読みを確認"}
+                    </div>
                   )}
-                </>
-              ) : (
-                <>
-                  <p className={styles.cardSub}>
-                    No cards due! Prime your ear with a high-frequency native word before reading &amp; watching:
-                  </p>
-                  <div
-                    style={{
-                      padding: "18px 16px",
-                      borderRadius: "18px",
-                      background: "var(--k-surface-soft)",
-                      display: "grid",
-                      gap: "8px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <div>
-                        <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--k-accent)" }}>
-                          {activePrimer.reading}
-                        </div>
-                        <div style={{ fontSize: "26px", fontWeight: 800 }}>{activePrimer.word}</div>
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.iconBtn}
-                        onClick={() => speakJapanese(activePrimer.reading)}
-                        aria-label="Listen"
-                      >
-                        <Volume2 size={18} />
-                      </button>
-                    </div>
-                    <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--k-text-soft)" }}>
-                      {activePrimer.meaning}
-                    </div>
-                    <div style={{ fontSize: "13px", color: "var(--k-text-muted)", lineHeight: 1.6 }}>
-                      {activePrimer.contextSentence}
-                    </div>
-                    <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        style={{ flex: 1, fontSize: "12px" }}
-                        onClick={() => {
-                          onSaveWord(activePrimer);
-                          setPrimerIndex((i) => i + 1);
-                        }}
-                      >
-                        <BookmarkPlus size={14} /> Mine Word
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        style={{ flex: 1, fontSize: "12px" }}
-                        onClick={() => setPrimerIndex((i) => i + 1)}
-                      >
-                        Next Word
-                      </button>
-                    </div>
-                  </div>
 
+                  {voiceHeard && (
+                    <div
+                      style={{
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: voiceStatus === "correct" ? "var(--k-emerald)" : "var(--k-accent)",
+                      }}
+                    >
+                      「{voiceHeard}」 {voiceStatus === "correct" ? "✓ 正解！" : "× もう一回"}
+                    </div>
+                  )}
+                </motion.div>
+
+                {voiceMode && !wkRevealed ? (
                   <button
                     type="button"
                     className={styles.primaryBtn}
-                    style={{ width: "100%", padding: "12px" }}
-                    onClick={() => goNext("recall")}
+                    style={{ width: "100%", padding: "13px" }}
+                    onClick={() => startVoiceCheck(currentWkCard)}
                   >
-                    Continue to Reading <ArrowRight size={16} />
+                    <Mic size={17} /> {voiceListening ? "聞き取り中…" : "声に出して答える"}
                   </button>
-                </>
-              )}
-            </div>
+                ) : null}
+
+                {wkRevealed && (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      style={{ padding: "13px", color: "var(--k-accent)" }}
+                      onClick={() => void submitWkAnswer(currentWkCard, false)}
+                    >
+                      もう一回
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      style={{ padding: "13px", background: "var(--k-emerald)" }}
+                      onClick={() => void submitWkAnswer(currentWkCard, true)}
+                    >
+                      <Check size={16} /> 覚えた
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : currentLocalCard ? (
+              <>
+                <motion.div
+                  key={currentLocalCard.id}
+                  className={styles.flashcard}
+                  whileTap={{ scale: 0.985 }}
+                  onClick={() => setWkRevealed((r) => !r)}
+                >
+                  <div className={styles.flashcardWord}>{currentLocalCard.word}</div>
+                  {wkRevealed ? (
+                    <div className={styles.flashcardReading}>{currentLocalCard.reading}</div>
+                  ) : (
+                    <div className={styles.cardSub}>タップして読みを確認</div>
+                  )}
+                  {currentLocalCard.contextSentence ? (
+                    <div className={styles.flashcardContext}>{currentLocalCard.contextSentence}</div>
+                  ) : null}
+                </motion.div>
+                {wkRevealed && (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      style={{ padding: "12px", color: "var(--k-accent)" }}
+                      onClick={() => {
+                        onReviewCard(currentLocalCard.id, "again");
+                        setWkRevealed(false);
+                      }}
+                    >
+                      もう一回
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      style={{ padding: "12px", background: "var(--k-emerald)" }}
+                      onClick={() => {
+                        onReviewCard(currentLocalCard.id, "good");
+                        setWkRevealed(false);
+                      }}
+                    >
+                      <Check size={16} /> 覚えた
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div style={{ textAlign: "center", padding: "16px 6px", display: "grid", gap: "10px" }}>
+                <div style={{ fontSize: "16px", fontWeight: 800 }}>
+                  {wkUser ? "WaniKaniの復習はすべて完了！" : "WaniKaniを連携して復習しよう"}
+                </div>
+                {wkError ? <div className={styles.cardSub}>{wkError}</div> : null}
+                {!wkUser && !wkTokenFormOpen && (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    style={{ justifySelf: "center" }}
+                    onClick={() => setWkTokenFormOpen(true)}
+                  >
+                    <KeyRound size={15} /> WaniKani APIを連携
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              style={{ width: "100%", padding: "12px" }}
+              onClick={handleFinishRecall}
+            >
+              {recallDoneCount > 0 ? `${recallDoneCount}問完了 · 次へ` : "次へ（読む）"}
+              <ArrowRight size={16} />
+            </button>
           </motion.section>
         )}
 
+        {/* STAGE 2: OPENROUTER AI VARIED JAPANESE STORIES */}
         {stage === "read" && (
           <motion.section
             key="stage-read"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.18 }}
             className={styles.card}
             style={{ display: "grid", gap: "14px" }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
               <div>
-                <div className={styles.eyebrow}>Stage 2 · Comprehensible Reading</div>
-                <h2 style={{ margin: "3px 0 0", fontSize: "20px", fontWeight: 800 }}>
-                  {todayStory.title}
-                </h2>
-                <div className={styles.cardSub}>
-                  {todayStory.subtitle} · {todayStory.level} · Tap any word to define &amp; mine
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
+                  {aiStory?.politeness ? <span className={`${styles.badge} ${styles.badgeAccent}`}>{aiStory.politeness}</span> : null}
+                  {aiStory?.genre ? <span className={styles.badge}>{aiStory.genre}</span> : null}
                 </div>
+                <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 800 }}>
+                  {storyLoading ? "物語を作成中…" : aiStory?.title || "今日の物語"}
+                </h2>
               </div>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                onClick={() => speakJapanese(todayStory.paragraphs.join(" "), readSlow ? 0.78 : 0.96)}
-                aria-label="Read passage aloud"
-              >
-                <Volume2 size={18} />
-              </button>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  onClick={() => aiStory?.paragraphs && speakJapanese(aiStory.paragraphs.join(" "), readSlow ? 0.8 : 0.98)}
+                  aria-label="読み上げ"
+                >
+                  <Volume2 size={18} />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  onClick={() => void generateStory(politeness)}
+                  disabled={storyLoading}
+                  aria-label="新しい物語"
+                >
+                  <Sparkles size={17} className={storyLoading ? "animate-spin" : undefined} />
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: "flex", gap: "6px" }}>
-              <button
-                type="button"
-                className={!readSlow ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "6px 10px", fontSize: "11px" }}
-                onClick={() => setReadSlow(false)}
-              >
-                1.0x Normal
-              </button>
-              <button
-                type="button"
-                className={readSlow ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "6px 10px", fontSize: "11px" }}
-                onClick={() => setReadSlow(true)}
-              >
-                0.8x Slow
-              </button>
-            </div>
-
-            <div style={{ display: "grid", gap: "16px" }}>
-              {todayStory.paragraphs.map((para, idx) => (
-                <TappableText
-                  key={idx}
-                  text={para}
-                  savedWordsSet={savedWordsSet}
-                  activeWord={activeWord}
-                  onTapWord={onTapWord}
-                />
+            {/* Politeness / Style Picker */}
+            <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
+              {[
+                { key: "random", label: "おまかせ" },
+                { key: "casual", label: "タメ口" },
+                { key: "polite", label: "丁寧語" },
+                { key: "keigo", label: "敬語" },
+              ].map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  className={politeness === p.key ? styles.primaryBtn : styles.secondaryBtn}
+                  style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
+                  onClick={() => {
+                    setPoliteness(p.key);
+                    void generateStory(p.key);
+                  }}
+                >
+                  {p.label}
+                </button>
               ))}
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
+                onClick={() => setReadSlow((s) => !s)}
+              >
+                {readSlow ? "0.8x" : "1.0x"}
+              </button>
             </div>
+
+            {storyLoading ? (
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "26px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
+                <Loader2 size={16} className="animate-spin" /> AIが新しい日本語の物語を書いています…
+              </div>
+            ) : (
+              <div style={{ display: "grid", gap: "15px" }}>
+                {(aiStory?.paragraphs || []).map((para, idx) => (
+                  <TappableText
+                    key={idx}
+                    text={para}
+                    savedWordsSet={savedWordsSet}
+                    activeWord={activeWord}
+                    onTapWord={onTapWord}
+                  />
+                ))}
+              </div>
+            )}
 
             <button
               type="button"
               className={styles.primaryBtn}
-              style={{ width: "100%", padding: "12px", marginTop: "4px" }}
+              style={{ width: "100%", padding: "12px" }}
               onClick={handleCompleteReading}
+              disabled={storyLoading}
             >
-              <Check size={16} /> Log Words &amp; Start Listening
+              <Check size={16} /> 読み終わり · 次へ
               <ArrowRight size={16} />
             </button>
           </motion.section>
         )}
 
+        {/* STAGE 3: YOUTUBE & SHORTS */}
         {stage === "listen" && (
           <motion.section
             key="stage-listen"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.18 }}
           >
             <WatchTab
               circuitMode
@@ -648,203 +1022,239 @@ export default function CircuitFlow({
           </motion.section>
         )}
 
+        {/* STAGE 4: CLEAN OUTPUT TOGGLE (SHADOWING 2-REP AUTO-ADVANCE vs WRITING) */}
         {stage === "output" && (
           <motion.section
             key="stage-output"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.18 }}
             style={{ display: "grid", gap: "12px" }}
           >
-            {/* Plug-and-Play Native Audio Shadowing Lesson */}
-            <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
-              <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
-                <div>
-                  <div className={styles.eyebrow}>Stage 4 · Ready-to-Go Shadowing</div>
-                  <h2 className={styles.cardTitle} style={{ marginTop: "2px" }}>
-                    <Mic2 size={16} color="var(--k-accent)" />
-                    {decks.find((d) => d.id === selectedDeckId)?.name || "Shadowing Sprint"}
-                  </h2>
-                </div>
-                <span style={{ fontSize: "17px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
-                  {formatClock(shadowSec)}
-                </span>
-              </div>
-
-              {decks.length > 1 && (
-                <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
-                  {decks.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      className={selectedDeckId === d.id ? styles.primaryBtn : styles.secondaryBtn}
-                      style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
-                      onClick={() => {
-                        setShadowRunning(false);
-                        stopShadowAudio();
-                        setSelectedDeckId(d.id);
-                      }}
-                    >
-                      {d.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {shadowLoading ? (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "22px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
-                  <Loader2 size={16} className="animate-spin" /> Loading your shadowing deck…
-                </div>
-              ) : (
-                <>
-                  <div
-                    style={{
-                      padding: "16px",
-                      borderRadius: "18px",
-                      background: "var(--k-surface-soft)",
-                      display: "grid",
-                      gap: "10px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span className={styles.badge}>
-                          Line {shadowIndex + 1} / {Math.max(1, shadowCards.length)}
-                        </span>
-                        {shadowPhase === "listening" && (
-                          <span className={`${styles.badge} ${styles.badgeIndigo}`}>Listen</span>
-                        )}
-                        {shadowPhase === "speaking" && (
-                          <span className={`${styles.badge} ${styles.badgeEmerald}`}>
-                            Your turn ({(speakingPauseMs / 1000).toFixed(1)}s)
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ display: "flex", gap: "6px" }}>
-                        <button
-                          type="button"
-                          className={styles.iconBtn}
-                          style={{ width: "32px", height: "32px" }}
-                          onClick={handleShuffleShadowCards}
-                          aria-label="Shuffle random sentences"
-                          title="Shuffle random sentences"
-                        >
-                          <Shuffle size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.iconBtn}
-                          style={{ width: "32px", height: "32px" }}
-                          onClick={() => setShowShadowHints((v) => !v)}
-                          aria-label="Toggle translation"
-                        >
-                          {showShadowHints ? <EyeOff size={15} /> : <Eye size={15} />}
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.secondaryBtn}
-                          style={{ padding: "4px 9px", fontSize: "11px" }}
-                          onClick={() => {
-                            const nextRate = shadowRate === 1.0 ? 0.85 : 1.0;
-                            setShadowRate(nextRate);
-                            if (shadowRunning) playShadowCard(currentShadowCard, { autoRepeat: true, rate: nextRate });
-                          }}
-                        >
-                          {shadowRate}x
-                        </button>
-                      </div>
-                    </div>
-
-                    {shadowPhase === "speaking" && (
-                      <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
-                        <motion.div
-                          key={`${currentShadowCard?.id}-${speakingCycle}`}
-                          initial={{ width: "0%" }}
-                          animate={{ width: "100%" }}
-                          transition={{ duration: speakingPauseMs / 1000, ease: "linear" }}
-                          style={{ height: "100%", background: "var(--k-emerald)" }}
-                        />
-                      </div>
-                    )}
-
-                    <TappableText
-                      text={currentShadowCard?.expression || ""}
-                      savedWordsSet={savedWordsSet}
-                      activeWord={activeWord}
-                      onTapWord={onTapWord}
-                    />
-
-                    {showShadowHints && (
-                      <div style={{ display: "grid", gap: "4px", paddingTop: "8px", borderTop: "1px solid var(--k-border)" }}>
-                        {currentShadowCard?.sentenceKana ? (
-                          <div style={{ fontSize: "13px", color: "var(--k-accent)", fontWeight: 600 }}>
-                            {currentShadowCard.sentenceKana}
-                          </div>
-                        ) : null}
-                        {currentShadowCard?.sentenceEnglish ? (
-                          <div style={{ fontSize: "13px", color: "var(--k-text-soft)" }}>
-                            {currentShadowCard.sentenceEnglish}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Big GO / Next Controls */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: "8px" }}>
-                    <button
-                      type="button"
-                      className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
-                      style={{ padding: "13px 16px" }}
-                      onClick={handleToggleShadowSprint}
-                    >
-                      {shadowRunning ? <Pause size={17} /> : <Play size={17} />}
-                      {shadowRunning ? "Pause Loop" : "Start Shadowing"}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      style={{ width: "46px", height: "46px" }}
-                      onClick={() => playShadowCard(currentShadowCard, { autoRepeat: shadowRunning })}
-                      aria-label="Replay audio"
-                    >
-                      <RotateCcw size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      style={{ width: "46px", height: "46px" }}
-                      onClick={handleNextShadowCard}
-                      aria-label="Next line"
-                    >
-                      <SkipForward size={18} />
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* Optional 1-Line Output */}
-            <div className={styles.card} style={{ display: "grid", gap: "10px" }}>
-              <h3 className={styles.cardTitle}>
-                <PenLine size={16} color="var(--k-emerald)" /> 今日の一言 · Quick Output (Optional)
-              </h3>
-              <textarea
-                className={styles.textarea}
-                placeholder="Write 1 sentence about what you watched or shadowed today…"
-                value={journalDraft}
-                onChange={(e) => setJournalDraft(e.target.value)}
-              />
+            <div className={styles.pillTrack}>
               <button
                 type="button"
-                className={styles.primaryBtn}
-                style={{ width: "100%", padding: "13px" }}
-                onClick={handleFinishOutput}
+                className={`${styles.pillBtn} ${outputMode === "shadow" ? styles.pillBtnActive : ""}`}
+                onClick={() => setOutputMode("shadow")}
               >
-                <Check size={16} /> Finish &amp; Bank Circuit
+                <Mic2 size={15} /> シャドーイング
+              </button>
+              <button
+                type="button"
+                className={`${styles.pillBtn} ${outputMode === "write" ? styles.pillBtnActive : ""}`}
+                onClick={() => setOutputMode("write")}
+              >
+                <PenLine size={15} /> 日記
               </button>
             </div>
+
+            {outputMode === "shadow" ? (
+              <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
+                <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
+                  <h2 className={styles.cardTitle}>
+                    <Mic2 size={16} color="var(--k-accent)" />
+                    {decks.find((d) => d.id === selectedDeckId)?.name || "シャドーイング"}
+                  </h2>
+                  <span style={{ fontSize: "17px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+                    {formatClock(shadowSec)}
+                  </span>
+                </div>
+
+                {decks.length > 1 && (
+                  <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
+                    {decks.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        className={selectedDeckId === d.id ? styles.primaryBtn : styles.secondaryBtn}
+                        style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
+                        onClick={() => {
+                          setShadowRunning(false);
+                          shadowRunningRef.current = false;
+                          stopShadowAudio();
+                          setSelectedDeckId(d.id);
+                        }}
+                      >
+                        {d.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {shadowLoading ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "22px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
+                    <Loader2 size={16} className="animate-spin" /> 読み込み中…
+                  </div>
+                ) : shadowPhase === "done" ? (
+                  <div style={{ textAlign: "center", padding: "20px 8px", display: "grid", gap: "10px" }}>
+                    <div style={{ fontSize: "18px", fontWeight: 800 }}>10文完了！</div>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      <button type="button" className={styles.secondaryBtn} style={{ flex: 1 }} onClick={handleShuffleShadowCards}>
+                        <Shuffle size={15} /> もう10文
+                      </button>
+                      <button type="button" className={styles.primaryBtn} style={{ flex: 1 }} onClick={handleFinishOutput}>
+                        <Check size={16} /> 完了
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      style={{
+                        padding: "16px",
+                        borderRadius: "18px",
+                        background: "var(--k-surface-soft)",
+                        display: "grid",
+                        gap: "10px",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <span className={styles.badge}>
+                            {shadowIndex + 1}/{Math.max(1, shadowCards.length)} · {shadowRep}/2回
+                          </span>
+                          {shadowPhase === "listening" && (
+                            <span className={`${styles.badge} ${styles.badgeIndigo}`}>聞く</span>
+                          )}
+                          {shadowPhase === "speaking" && (
+                            <span className={`${styles.badge} ${styles.badgeEmerald}`}>
+                              話す ({(speakingPauseMs / 1000).toFixed(1)}秒)
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: "flex", gap: "6px" }}>
+                          <button
+                            type="button"
+                            className={styles.iconBtn}
+                            style={{ width: "32px", height: "32px" }}
+                            onClick={handleShuffleShadowCards}
+                            aria-label="シャッフル"
+                          >
+                            <Shuffle size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.iconBtn}
+                            style={{ width: "32px", height: "32px" }}
+                            onClick={() => setShowShadowHints((v) => !v)}
+                            aria-label="ヒント表示"
+                          >
+                            {showShadowHints ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            style={{ padding: "4px 9px", fontSize: "11px" }}
+                            onClick={() => {
+                              const nextRate = shadowRate === 1.0 ? 0.85 : 1.0;
+                              setShadowRate(nextRate);
+                              shadowRateRef.current = nextRate;
+                            }}
+                          >
+                            {shadowRate}x
+                          </button>
+                        </div>
+                      </div>
+
+                      {shadowPhase === "speaking" && (
+                        <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                          <motion.div
+                            key={`${currentShadowCard?.id}-${speakingCycle}`}
+                            initial={{ width: "0%" }}
+                            animate={{ width: "100%" }}
+                            transition={{ duration: speakingPauseMs / 1000, ease: "linear" }}
+                            style={{ height: "100%", background: "var(--k-emerald)" }}
+                          />
+                        </div>
+                      )}
+
+                      <TappableText
+                        text={currentShadowCard?.expression || ""}
+                        savedWordsSet={savedWordsSet}
+                        activeWord={activeWord}
+                        onTapWord={onTapWord}
+                      />
+
+                      {showShadowHints && (
+                        <div style={{ display: "grid", gap: "4px", paddingTop: "8px", borderTop: "1px solid var(--k-border)" }}>
+                          {currentShadowCard?.sentenceKana ? (
+                            <div style={{ fontSize: "13px", color: "var(--k-accent)", fontWeight: 600 }}>
+                              {currentShadowCard.sentenceKana}
+                            </div>
+                          ) : null}
+                          {currentShadowCard?.sentenceEnglish ? (
+                            <div style={{ fontSize: "13px", color: "var(--k-text-soft)" }}>
+                              {currentShadowCard.sentenceEnglish}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: "8px" }}>
+                      <button
+                        type="button"
+                        className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
+                        style={{ padding: "13px 14px" }}
+                        onClick={handleToggleShadowSprint}
+                      >
+                        {shadowRunning ? <Pause size={17} /> : <Play size={17} />}
+                        {shadowRunning ? "一時停止" : "スタート"}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.iconBtn}
+                        style={{ width: "46px", height: "46px" }}
+                        onClick={() => runShadowStep(shadowIndex, 1)}
+                        aria-label="もう一回"
+                      >
+                        <RotateCcw size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.iconBtn}
+                        style={{ width: "46px", height: "46px" }}
+                        onClick={handleNextShadowCard}
+                        aria-label="次へ"
+                      >
+                        <SkipForward size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        style={{ width: "46px", height: "46px", padding: 0, background: "var(--k-emerald)" }}
+                        onClick={handleFinishOutput}
+                        aria-label="記録して完了"
+                      >
+                        <Check size={19} />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
+                <h2 className={styles.cardTitle}>
+                  <PenLine size={16} color="var(--k-emerald)" /> 今日の日記
+                </h2>
+                <textarea
+                  className={styles.textarea}
+                  placeholder="今日観た動画や読んだ物語について、日本語で書いてみよう…"
+                  value={journalDraft}
+                  onChange={(e) => setJournalDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  style={{ width: "100%", padding: "13px" }}
+                  onClick={handleFinishOutput}
+                  disabled={!journalDraft.trim()}
+                >
+                  <Check size={16} /> 保存して完了
+                </button>
+              </div>
+            )}
           </motion.section>
         )}
       </AnimatePresence>
