@@ -17,6 +17,7 @@ import {
   PenLine,
   Play,
   RotateCcw,
+  Shuffle,
   SkipForward,
   Sparkles,
   Volume2,
@@ -42,6 +43,26 @@ const STAGES = [
 ];
 
 const SHADOW_SPRINT_SIZE = 10;
+
+function shuffleArray(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function estimateSpeakingPauseMs(durationSeconds, rate = 1.0, expression = "") {
+  const safeRate = Math.max(0.5, Number(rate) || 1.0);
+  // If audio.duration is valid, match the sentence's actual spoken length + 15% + 650ms buffer.
+  // Otherwise estimate from Japanese character count (~5.5 chars/sec).
+  const baseSeconds =
+    Number.isFinite(durationSeconds) && durationSeconds > 0.3
+      ? durationSeconds / safeRate
+      : Math.max(1.2, (String(expression || "").replace(/\s+/g, "").length / 5.5) / safeRate);
+  return Math.max(1200, Math.min(12000, Math.round(baseSeconds * 1150 + 650)));
+}
 
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -80,10 +101,14 @@ export default function CircuitFlow({
   // Stage 4: Real Shadowing Decks + Audio Sprint Player
   const [decks, setDecks] = useState([]);
   const [selectedDeckId, setSelectedDeckId] = useState("");
+  const [allDeckCards, setAllDeckCards] = useState([]);
   const [shadowCards, setShadowCards] = useState([]);
   const [shadowLoading, setShadowLoading] = useState(false);
   const [shadowIndex, setShadowIndex] = useState(0);
   const [shadowRunning, setShadowRunning] = useState(false);
+  const [shadowPhase, setShadowPhase] = useState("idle"); // "idle" | "listening" | "speaking"
+  const [speakingPauseMs, setSpeakingPauseMs] = useState(2000);
+  const [speakingCycle, setSpeakingCycle] = useState(0);
   const [shadowSec, setShadowSec] = useState(0);
   const [shadowRate, setShadowRate] = useState(1.0);
   const [showShadowHints, setShowShadowHints] = useState(false);
@@ -149,15 +174,11 @@ export default function CircuitFlow({
         const playable = rawCards.filter((c) => c.isAudioAvailable || c.hasSentenceAudio);
         const pool = playable.length ? playable : rawCards;
         if (!pool.length) {
-          setShadowCards(fallbackShadowCards);
+          setAllDeckCards(fallbackShadowCards);
+          setShadowCards(shuffleArray(fallbackShadowCards));
         } else {
-          // Pick a daily deterministic slice of SHADOW_SPRINT_SIZE cards so it feels like today's lesson
-          const start = (dayNumber * SHADOW_SPRINT_SIZE) % pool.length;
-          const slice = [];
-          for (let i = 0; i < Math.min(SHADOW_SPRINT_SIZE, pool.length); i += 1) {
-            slice.push(pool[(start + i) % pool.length]);
-          }
-          setShadowCards(slice);
+          setAllDeckCards(pool);
+          setShadowCards(shuffleArray(pool).slice(0, Math.min(SHADOW_SPRINT_SIZE, pool.length)));
           setShadowIndex(0);
         }
       })
@@ -176,6 +197,7 @@ export default function CircuitFlow({
   // Stop audio on unmount or stage change
   const stopShadowAudio = useCallback(() => {
     window.clearTimeout(pauseLoopTimerRef.current);
+    setShadowPhase("idle");
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -210,6 +232,7 @@ export default function CircuitFlow({
     (card, { autoRepeat = false, rate = shadowRate } = {}) => {
       if (!card) return;
       stopShadowAudio();
+      setShadowPhase("listening");
 
       const hasNativeAudio = Boolean(card.isAudioAvailable || card.hasSentenceAudio);
       if (hasNativeAudio) {
@@ -217,24 +240,53 @@ export default function CircuitFlow({
         audio.playbackRate = rate;
         audioRef.current = audio;
         audio.onended = () => {
-          if (!autoRepeat) return;
-          // Give 1.6s of breathing room to finish shadowing out loud, then replay
+          if (!autoRepeat) {
+            setShadowPhase("idle");
+            return;
+          }
+          // Dynamic pause: matches this exact sentence's spoken duration + 15% + 650ms buffer
+          const pauseMs = estimateSpeakingPauseMs(audio.duration, rate, card.expression);
+          setSpeakingPauseMs(pauseMs);
+          setSpeakingCycle((c) => c + 1);
+          setShadowPhase("speaking");
           pauseLoopTimerRef.current = window.setTimeout(() => {
             if (audioRef.current === audio) {
+              setShadowPhase("listening");
               audio.currentTime = 0;
               audio.play().catch(() => {});
             }
-          }, 1600);
+          }, pauseMs);
         };
         audio.play().catch(() => {
           speakJapanese(card.expression, rate);
         });
       } else {
         speakJapanese(card.expression, rate);
+        if (autoRepeat) {
+          const pauseMs = estimateSpeakingPauseMs(0, rate, card.expression);
+          setSpeakingPauseMs(pauseMs);
+          pauseLoopTimerRef.current = window.setTimeout(() => {
+            setShadowPhase("speaking");
+          }, Math.round(pauseMs * 0.45));
+        }
       }
     },
     [shadowRate, stopShadowAudio],
   );
+
+  function handleShuffleShadowCards() {
+    const sourcePool = allDeckCards.length ? allDeckCards : fallbackShadowCards;
+    const nextBatch = shuffleArray(sourcePool).slice(0, Math.min(SHADOW_SPRINT_SIZE, sourcePool.length));
+    setShadowCards(nextBatch);
+    setShadowIndex(0);
+    setShowShadowHints(false);
+    if (shadowRunning && nextBatch[0]) {
+      playShadowCard(nextBatch[0], { autoRepeat: true });
+    } else {
+      stopShadowAudio();
+    }
+    onNotify?.("Shuffled 10 random sentences");
+  }
 
   function handleToggleShadowSprint() {
     if (shadowRunning) {
@@ -656,10 +708,30 @@ export default function CircuitFlow({
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span className={styles.badge}>
-                        Line {shadowIndex + 1} / {Math.max(1, shadowCards.length)}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <span className={styles.badge}>
+                          Line {shadowIndex + 1} / {Math.max(1, shadowCards.length)}
+                        </span>
+                        {shadowPhase === "listening" && (
+                          <span className={`${styles.badge} ${styles.badgeIndigo}`}>Listen</span>
+                        )}
+                        {shadowPhase === "speaking" && (
+                          <span className={`${styles.badge} ${styles.badgeEmerald}`}>
+                            Your turn ({(speakingPauseMs / 1000).toFixed(1)}s)
+                          </span>
+                        )}
+                      </div>
                       <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          type="button"
+                          className={styles.iconBtn}
+                          style={{ width: "32px", height: "32px" }}
+                          onClick={handleShuffleShadowCards}
+                          aria-label="Shuffle random sentences"
+                          title="Shuffle random sentences"
+                        >
+                          <Shuffle size={14} />
+                        </button>
                         <button
                           type="button"
                           className={styles.iconBtn}
@@ -683,6 +755,18 @@ export default function CircuitFlow({
                         </button>
                       </div>
                     </div>
+
+                    {shadowPhase === "speaking" && (
+                      <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                        <motion.div
+                          key={`${currentShadowCard?.id}-${speakingCycle}`}
+                          initial={{ width: "0%" }}
+                          animate={{ width: "100%" }}
+                          transition={{ duration: speakingPauseMs / 1000, ease: "linear" }}
+                          style={{ height: "100%", background: "var(--k-emerald)" }}
+                        />
+                      </div>
+                    )}
 
                     <TappableText
                       text={currentShadowCard?.expression || ""}

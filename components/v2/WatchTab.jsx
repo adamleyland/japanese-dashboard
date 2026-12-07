@@ -67,7 +67,10 @@ export default function WatchTab({
 }) {
   const {
     youtubeConnected,
-    accountVideos,
+    youtubeStatusMessage,
+    playbackList,
+    activeFeed,
+    selectedVideo,
     subscribedChannels,
     selectedVideoId,
     setSelectedVideoId,
@@ -76,19 +79,25 @@ export default function WatchTab({
     toggleChannelEnabled,
   } = useYoutubeSession();
 
-  const queue = useMemo(
-    () => (accountVideos?.length ? accountVideos : SEEDED_VIDEOS),
-    [accountVideos],
-  );
+  const queue = useMemo(() => {
+    if (Array.isArray(playbackList) && playbackList.length) return playbackList;
+    if (Array.isArray(activeFeed) && activeFeed.length) return activeFeed;
+    return SEEDED_VIDEOS;
+  }, [activeFeed, playbackList]);
+
   const currentIndex = useMemo(() => {
-    const idx = queue.findIndex((v) => v.id === selectedVideoId);
+    const targetId = selectedVideo?.id || selectedVideoId;
+    const idx = queue.findIndex((v) => v.id === targetId);
     return idx >= 0 ? idx : 0;
-  }, [queue, selectedVideoId]);
-  const currentVideo = queue[currentIndex] || queue[0] || {
-    id: DEFAULT_VIDEO_ID,
-    title: "Listening Queue",
-    channel: "YouTube",
-  };
+  }, [queue, selectedVideo?.id, selectedVideoId]);
+
+  const currentVideo = selectedVideo?.id
+    ? selectedVideo
+    : queue[currentIndex] || queue[0] || {
+        id: DEFAULT_VIDEO_ID,
+        title: "Listening Queue",
+        channel: "YouTube",
+      };
 
   const hostRef = useRef(null);
   const playerRef = useRef(null);
@@ -387,9 +396,9 @@ export default function WatchTab({
           </button>
         </div>
 
-        {refreshMsg ? (
+        {refreshMsg || youtubeStatusMessage ? (
           <div style={{ marginTop: "10px", fontSize: "12px", color: "var(--k-text-muted)" }}>
-            {refreshMsg}
+            {refreshMsg || youtubeStatusMessage}
           </div>
         ) : null}
 
