@@ -189,48 +189,62 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
         ctx.fill();
       }
 
-      // Real Layered Wooden Sliding Shoji Doors (dark warm interior recess + 2 sliding lattice panels!)
-      if (doorOpenAmt > 0.01) {
-        const doorX = 104;
-        const doorY = 132;
-        const doorW = 48;
-        const doorH = 42;
-        const slidePx = Math.round(doorOpenAmt * 19);
+      // REAL PIXEL-ART SLIDING DOORS: slice the actual left & right door halves directly out of `bg`
+      // and slide those real pixel-art panels apart over the warm lit interior cutout!
+      if (bg && doorOpenAmt > 0.01) {
+        const cropX = 12;
+        const srcW = bg.width - cropX * 2;
+        const scaleX = srcW / LOGICAL_W;
+        const scaleY = bg.height / LOGICAL_H;
+
+        const doorX = 98;
+        const doorY = 128;
+        const doorW = 60;
+        const doorH = 44;
+        const halfW = doorW / 2;
+        const slidePx = Math.round(doorOpenAmt * 22);
 
         ctx.save();
         ctx.beginPath();
         ctx.rect(doorX, doorY, doorW, doorH);
         ctx.clip();
 
-        // Warm lit interior visible inside the opened doorway
+        // Warm lit interior doorway behind the real sliding doors
         const interiorGrad = ctx.createLinearGradient(doorX, doorY, doorX, doorY + doorH);
-        interiorGrad.addColorStop(0, "#78350f");
-        interiorGrad.addColorStop(0.55, "#b45309");
-        interiorGrad.addColorStop(1, "#451a03");
+        interiorGrad.addColorStop(0, "#451a03");
+        interiorGrad.addColorStop(0.5, "#92400e");
+        interiorGrad.addColorStop(1, "#291408");
         ctx.fillStyle = interiorGrad;
         ctx.fillRect(doorX, doorY, doorW, doorH);
-        // Subtle warm interior light glow
         ctx.fillStyle = "rgba(254,240,138,0.28)";
-        ctx.fillRect(doorX + 10, doorY + 4, doorW - 20, doorH - 10);
+        ctx.fillRect(doorX + 12, doorY + 4, doorW - 24, doorH - 8);
 
-        // Left & Right wooden shoji lattice door panels sliding outward!
-        const panelW = doorW / 2;
-        for (const side of [-1, 1]) {
-          const px = side === -1 ? doorX - slidePx : doorX + panelW + slidePx;
-          ctx.fillStyle = "#5c3317";
-          ctx.fillRect(px, doorY, panelW, doorH);
-          // Warm frosted glass panes inside wooden mullions
-          ctx.fillStyle = night ? "rgba(253,224,71,0.38)" : "rgba(226,232,240,0.45)";
-          for (let gy = doorY + 4; gy < doorY + doorH - 12; gy += 9) {
-            ctx.fillRect(px + 3, gy, panelW - 6, 6);
-          }
-          // Solid lower wood kickplate
-          ctx.fillStyle = "#3b2010";
-          ctx.fillRect(px + 2, doorY + doorH - 12, panelW - 4, 10);
-          ctx.strokeStyle = "#291408";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px, doorY, panelW, doorH);
-        }
+        // Slide the ACTUAL left pixel-art door panel left!
+        ctx.drawImage(
+          bg,
+          cropX + doorX * scaleX,
+          doorY * scaleY,
+          halfW * scaleX,
+          doorH * scaleY,
+          doorX - slidePx,
+          doorY,
+          halfW,
+          doorH,
+        );
+
+        // Slide the ACTUAL right pixel-art door panel right!
+        ctx.drawImage(
+          bg,
+          cropX + (doorX + halfW) * scaleX,
+          doorY * scaleY,
+          halfW * scaleX,
+          doorH * scaleY,
+          doorX + halfW + slidePx,
+          doorY,
+          halfW,
+          doorH,
+        );
+
         ctx.restore();
       }
 
