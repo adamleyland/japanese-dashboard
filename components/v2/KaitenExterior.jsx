@@ -189,14 +189,49 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
         ctx.fill();
       }
 
-      // Animated Wooden Sliding Doors opening when user clicks Play!
+      // Real Layered Wooden Sliding Shoji Doors (dark warm interior recess + 2 sliding lattice panels!)
       if (doorOpenAmt > 0.01) {
-        const openW = Math.round(doorOpenAmt * 34);
-        ctx.fillStyle = "rgba(254,243,199,0.92)";
-        ctx.fillRect(128 - Math.round(openW / 2), 132, openW, 42);
-        ctx.fillStyle = "#5c3317";
-        ctx.fillRect(128 - Math.round(openW / 2) - 4, 132, 4, 42);
-        ctx.fillRect(128 + Math.round(openW / 2), 132, 4, 42);
+        const doorX = 104;
+        const doorY = 132;
+        const doorW = 48;
+        const doorH = 42;
+        const slidePx = Math.round(doorOpenAmt * 19);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(doorX, doorY, doorW, doorH);
+        ctx.clip();
+
+        // Warm lit interior visible inside the opened doorway
+        const interiorGrad = ctx.createLinearGradient(doorX, doorY, doorX, doorY + doorH);
+        interiorGrad.addColorStop(0, "#78350f");
+        interiorGrad.addColorStop(0.55, "#b45309");
+        interiorGrad.addColorStop(1, "#451a03");
+        ctx.fillStyle = interiorGrad;
+        ctx.fillRect(doorX, doorY, doorW, doorH);
+        // Subtle warm interior light glow
+        ctx.fillStyle = "rgba(254,240,138,0.28)";
+        ctx.fillRect(doorX + 10, doorY + 4, doorW - 20, doorH - 10);
+
+        // Left & Right wooden shoji lattice door panels sliding outward!
+        const panelW = doorW / 2;
+        for (const side of [-1, 1]) {
+          const px = side === -1 ? doorX - slidePx : doorX + panelW + slidePx;
+          ctx.fillStyle = "#5c3317";
+          ctx.fillRect(px, doorY, panelW, doorH);
+          // Warm frosted glass panes inside wooden mullions
+          ctx.fillStyle = night ? "rgba(253,224,71,0.38)" : "rgba(226,232,240,0.45)";
+          for (let gy = doorY + 4; gy < doorY + doorH - 12; gy += 9) {
+            ctx.fillRect(px + 3, gy, panelW - 6, 6);
+          }
+          // Solid lower wood kickplate
+          ctx.fillStyle = "#3b2010";
+          ctx.fillRect(px + 2, doorY + doorH - 12, panelW - 4, 10);
+          ctx.strokeStyle = "#291408";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px, doorY, panelW, doorH);
+        }
+        ctx.restore();
       }
 
       // Swaying Doorway Noren & Glowing Red Chochin Lantern

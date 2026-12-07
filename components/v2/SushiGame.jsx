@@ -331,22 +331,14 @@ export default function SushiGame({
 
   const pickNextOrder = useCallback(
     (avoidWord = "") => {
-      // In Voice Mode: 100% pure fluid Kanji Speaking session (zero multiple-choice interruptions!)
-      // In Type Mode: 65% Kanji Typing, 15% Full-Sentence Audio MCQ (no text!), 10% Silent Cloze, 10% Meaning MCQ
+      // CLEAN 2-MODE GAMEPLAY LOOP (Zero Cloze, Zero Clutter!):
+      // 1. "read" (65%): Kanji Word -> Type (auto-romaji->kana) or Speak hands-free
+      // 2. "describe" (35%): Character describes a word in natural Japanese -> Type or Speak the Japanese word!
       const roll = Math.random();
-      const orderType =
-        inputMode === "voice"
-          ? "read"
-          : roll < 0.15
-            ? "audio"
-            : roll < 0.25
-              ? "cloze"
-              : roll < 0.35
-                ? "choice"
-                : "read";
+      const orderType = roll < 0.35 ? "describe" : "read";
 
       const missedMap = saveRef.current?.missed || {};
-      const sourcePool = orderType === "audio" || orderType === "cloze" ? sentencePool : wordPool;
+      const sourcePool = orderType === "describe" ? sentencePool : wordPool;
 
       const missedKeys = Object.keys(missedMap).filter((w) => w !== avoidWord);
       let chosen = null;
@@ -371,57 +363,17 @@ export default function SushiGame({
       const vipChar = KAITEN_CHARACTERS.find((c) => c.isVip) || KAITEN_CHARACTERS[0];
       const character = isVip ? vipChar : pickRandom(regularChars);
 
-      // Build 4-choice sushi plates for audio, cloze, and choice!
-      let choices = [];
-      if (orderType === "audio" || orderType === "cloze" || orderType === "choice") {
-        const distractors = [];
-        for (let tries = 0; tries < 35 && distractors.length < 3; tries += 1) {
-          const d = pickRandom(wordPool);
-          if (
-            d &&
-            d.word !== chosen.word &&
-            d.meaning !== chosen.meaning &&
-            !distractors.some((x) => x.word === d.word)
-          ) {
-            distractors.push(d);
-          }
-        }
-        choices = [chosen, ...distractors]
-          .sort(() => Math.random() - 0.5)
-          .map((c) => ({
-            word: c.word,
-            reading: c.reading,
-            meaning: c.meaning,
-            label: orderType === "choice" ? c.meaning : c.word,
-          }));
-      }
-
-      let promptLine = "";
-      let spokenLine = "";
-      if (orderType === "audio") {
-        // Full natural Japanese sentence played aloud WITHOUT showing the text!
-        promptLine = "🎧 聞いて選ぼう";
-        spokenLine = chosen.clue || chosen.word;
-      } else if (orderType === "cloze") {
-        // Visual fill-in-the-gap sentence (never speaks "なに" aloud!)
-        promptLine = chosen.cloze;
-        spokenLine = "";
-      } else if (orderType === "choice") {
-        promptLine = chosen.word;
-        spokenLine = chosen.word;
-      } else {
-        promptLine = chosen.word;
-        spokenLine = "";
-      }
+      const promptLine = orderType === "describe" ? (chosen.clue || chosen.word) : chosen.word;
+      const spokenLine = orderType === "describe" ? (chosen.clue || chosen.word) : "";
 
       if (isVip) playVipBell();
       setPortraitEating(false);
 
-      // Play audio if it's an Audio order OR if Auto-Read is ON (and NOT when voice mic is active!)
-      if (!sfxOff && spokenLine && (orderType === "audio" || (autoRead && inputMode !== "voice"))) {
+      // In Describe mode, read the Japanese description aloud if Auto-Read is ON!
+      if (!sfxOff && spokenLine && autoRead) {
         window.setTimeout(() => {
           void speakCharacterLine(spokenLine, character.id, { muted: sfxOff });
-        }, 180);
+        }, 160);
       }
 
       return {
@@ -432,7 +384,7 @@ export default function SushiGame({
         spokenLine,
         isVip,
         character,
-        choices,
+        choices: [],
         sushiIndex: Math.floor(Math.random() * 6),
       };
     },
@@ -823,15 +775,16 @@ export default function SushiGame({
     }
   }, [handleServe, handleSpoil, onNotify, status, stopRecording]);
 
-  // Automatically start hands-free voice listening whenever a Kanji order appears in Voice mode!
+  // Automatically start hands-free voice listening for BOTH Kanji & Description orders in Voice mode!
   useEffect(() => {
     if (status !== "playing" || inputMode !== "voice" || !currentOrder) return undefined;
-    if (currentOrder.orderType !== "read") return undefined;
+    // If Auto-Read is speaking a description, wait 1.8s before opening mic so guest voice never triggers mic!
+    const waitMs = currentOrder.orderType === "describe" && autoRead && !sfxOff ? 1850 : 250;
     const t = window.setTimeout(() => {
       void startAutoVoiceListen(currentOrder);
-    }, 220);
+    }, waitMs);
     return () => window.clearTimeout(t);
-  }, [currentOrder, inputMode, startAutoVoiceListen, status]);
+  }, [autoRead, currentOrder, inputMode, sfxOff, startAutoVoiceListen, status]);
 
   const handleToggleVoiceRecord = useCallback(() => {
     if (voiceState === "recording") {
@@ -1010,10 +963,7 @@ export default function SushiGame({
       ? Math.round((servedCount / (servedCount + spoiledCount)) * 100)
       : 100;
 
-  const isChoiceOrder =
-    currentOrder?.orderType === "audio" ||
-    currentOrder?.orderType === "cloze" ||
-    currentOrder?.orderType === "choice";
+  const isChoiceOrder = false;
 
   const portraitSrc =
     portraitEating && currentOrder?.character?.eatSprite
@@ -1116,9 +1066,10 @@ export default function SushiGame({
             overflow: "hidden",
             cursor: "pointer",
             padding: 0,
+            margin: 0,
+            display: "block",
             background: "#120c18",
             transformOrigin: "50% 74%",
-            boxShadow: "0 12px 28px rgba(0,0,0,0.28)",
           }}
         >
           <KaitenExterior forceMode={exteriorPreviewMode} opening={doorOpening} />
@@ -1223,9 +1174,100 @@ export default function SushiGame({
                 feverActive={feverActive}
                 isPlaying={status === "playing"}
                 upgrades={save?.upgrades}
-                activeOrder={currentOrder ? { ...currentOrder, hintRevealed } : null}
                 eventSignal={canvasEvent}
               />
+
+              {/* RAZOR-SHARP RETINA IN-WORLD ORDER BUBBLE FLOATING RIGHT OVER THE SUSHI BAR! */}
+              {status === "playing" && currentOrder && (
+                <motion.div
+                  key={currentOrder.id}
+                  initial={{ scale: 0.86, opacity: 0, y: 6 }}
+                  animate={{ scale: 1, opacity: 1, y: 0 }}
+                  transition={{ type: "spring", stiffness: 450, damping: 28 }}
+                  style={{
+                    position: "absolute",
+                    top: "max(48px, calc(env(safe-area-inset-top) + 42px))",
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    zIndex: 6,
+                    width: currentOrder.orderType === "describe" ? "88%" : "auto",
+                    maxWidth: "340px",
+                    minWidth: "155px",
+                    background: currentOrder.isVip ? "rgba(254,243,199,0.97)" : "rgba(255,251,235,0.97)",
+                    color: "#0f172a",
+                    borderRadius: "16px",
+                    border: currentOrder.isVip ? "2.5px solid #f59e0b" : "2px solid #b45309",
+                    boxShadow: "0 10px 26px rgba(0,0,0,0.5)",
+                    padding: "8px 14px",
+                    textAlign: "center",
+                    display: "grid",
+                    gap: "4px",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", fontSize: "11px", fontWeight: 900, color: "#b45309" }}>
+                    {currentOrder.isVip && <Crown size={12} />}
+                    <span>{currentOrder.character?.jpName}</span>
+                    <span style={{ color: "#e11d48", display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                      <Heart size={10} fill="#e11d48" />
+                      {getHeartLevel(save?.friendship?.[currentOrder.character?.id] || 0)}
+                    </span>
+                    {currentOrder.orderType === "describe" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void speakCharacterLine(
+                            currentOrder.spokenLine,
+                            currentOrder.character?.id || "word",
+                            { muted: false },
+                          )
+                        }
+                        style={{
+                          border: "none",
+                          background: "rgba(180,83,9,0.14)",
+                          color: "#92400e",
+                          borderRadius: "999px",
+                          padding: "2px 7px",
+                          fontSize: "10.5px",
+                          fontWeight: 800,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "3px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <Headphones size={11} /> Hear
+                      </button>
+                    )}
+                  </div>
+
+                  {currentOrder.orderType === "describe" ? (
+                    <div style={{ fontSize: "16px", fontWeight: 800, lineHeight: 1.4, color: "#0f172a" }}>
+                      「{currentOrder.promptLine}」
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.06em", lineHeight: 1.15, color: "#0f172a" }}>
+                      {currentOrder.word}
+                    </div>
+                  )}
+
+                  {hintRevealed && (
+                    <div style={{ fontSize: "12.5px", fontWeight: 800, color: "#e11d48" }}>
+                      {currentOrder.reading} — {currentOrder.meaning}
+                    </div>
+                  )}
+
+                  <div style={{ height: "5px", borderRadius: "999px", background: "#fde68a", overflow: "hidden", marginTop: "2px" }}>
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${orderProgress}%`,
+                        background: orderProgress > 35 ? "#10b981" : "#e11d48",
+                        transition: "width 75ms linear",
+                      }}
+                    />
+                  </div>
+                </motion.div>
+              )}
 
               {/* Clear Floating HUD Bar */}
               <div

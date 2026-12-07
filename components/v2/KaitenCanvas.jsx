@@ -389,13 +389,13 @@ export default function KaitenCanvas({
       ctx.fillStyle = "rgba(0,0,0,0.22)";
       for (let y = 156; y < LOGICAL_H; y += 12) ctx.fillRect(0, y, LOGICAL_W, 1);
 
-      // 2. Chef Behind Hinoki Prep Counter (clipped cleanly at y=114 so waist rests behind counter!)
+      // 2. Chef Planted Behind Hinoki Prep Counter (NO bobbing up & down — real sushi-making hand motion!)
       const chefCol = chefIsWalking ? Math.floor(chef.walkTimer) % 4 : 1;
-      const chefBob = chef.state === "serving" ? -2.5 : !chefIsWalking ? Math.sin(chef.chopPhase) * 1.1 : 0;
-      const chefShake = chef.state === "shock" ? Math.sin(sim.time * 40) * 3 : 0;
-      drawSpriteFrame(imgs.chef, chefCol, chef.dirRow, chef.x + chefShake, chef.y + chefBob, 48, 114);
+      const chefLeanY = chef.state === "serving" ? 2 : 0;
+      const chefShake = chef.state === "shock" ? Math.sin(sim.time * 40) * 2.5 : 0;
+      drawSpriteFrame(imgs.chef, chefCol, chef.dirRow, chef.x + chefShake, chef.y + chefLeanY, 48, 114);
 
-      // Hinoki Prep Counter + Glass Fish Display Case + Chef's Cutting Board
+      // Hinoki Prep Counter + Glass Fish Display Case + Active Sushi Shaping Animation!
       ctx.fillStyle = "#78350f";
       ctx.fillRect(36, 110, 248, 16);
       ctx.fillStyle = "#d97706";
@@ -414,14 +414,30 @@ export default function KaitenCanvas({
       ctx.fillStyle = "#facc15";
       ctx.fillRect(80, 107, 12, 4);
 
-      // Chef's Hinoki Cutting Board with Fresh Tuna (no detached floating knife!)
-      const boardX = Math.round(chef.x - 15);
+      // Chef's Hinoki Cutting Board + Animated Hands Shaping Sushi!
+      const boardX = Math.round(chef.x - 16);
       ctx.fillStyle = "#fde68a";
-      ctx.fillRect(boardX, 110, 30, 8);
+      ctx.fillRect(boardX, 110, 32, 8);
       ctx.fillStyle = "#ef4444";
-      ctx.fillRect(boardX + 6, 111, 14, 4);
+      ctx.fillRect(boardX + 6, 111, 13, 4);
       ctx.fillStyle = "#ffffff";
-      ctx.fillRect(boardX + 21, 112, 5, 3);
+      ctx.fillRect(boardX + 20, 112, 6, 3);
+
+      // Animated Chef Hands pressing rice & slicing right on the cutting board!
+      if (!chefIsWalking && chef.state === "chopping") {
+        const handStep = Math.floor(chef.chopPhase) % 4;
+        const leftHandX = boardX + 6 + (handStep === 1 ? 2 : 0);
+        const rightHandX = boardX + 18 + (handStep === 3 ? -2 : 0);
+        const pressY = handStep % 2 === 0 ? 108 : 110;
+        ctx.fillStyle = "#fed7aa";
+        ctx.fillRect(leftHandX, pressY, 5, 4);
+        ctx.fillRect(rightHandX, pressY, 5, 4);
+        // Subtle steam / shaping sparkle above board
+        if (handStep === 1 || handStep === 3) {
+          ctx.fillStyle = "rgba(255,255,255,0.75)";
+          ctx.fillRect(boardX + 14, 104, 2, 2);
+        }
+      }
 
       // Upgraded Waving Maneki-Neko & Steaming Matcha Kettle on Counter!
       if (hasKettle) {
@@ -537,76 +553,7 @@ export default function KaitenCanvas({
         ctx.restore();
       }
 
-      // 6. IN-WORLD FLOATING KANJI / ORDER SPEECH BUBBLE RIGHT ABOVE THE SUSHI BAR!
-      // Keeps the player's eyes LOCKED ON THE GAME WORLD (Chef, Belt & Guests) instead of the bottom!
-      const { activeOrder: ord } = propsRef.current;
-      if (playing && ord) {
-        const activeSeat = SEATS[sim.activeSeatIndex] || SEATS[1];
-        const isKanjiBig = ord.orderType === "read" || ord.orderType === "choice";
-        const boxW = isKanjiBig ? Math.max(96, Math.min(180, (ord.word?.length || 2) * 26 + 38)) : 238;
-        const boxH = ord.hintRevealed ? 50 : isKanjiBig ? 40 : 44;
-        const boxX = Math.max(12, Math.min(LOGICAL_W - boxW - 12, Math.round(activeSeat.x - boxW / 2)));
-        const boxY = 30;
-
-        // Warm drop shadow
-        ctx.fillStyle = "rgba(0,0,0,0.48)";
-        ctx.fillRect(boxX + 2, boxY + 3, boxW, boxH);
-
-        // Wooden-rimmed cream speech ticket
-        ctx.fillStyle = ord.isVip ? "#fef3c7" : "#fffbeb";
-        ctx.fillRect(boxX, boxY, boxW, boxH);
-        ctx.strokeStyle = ord.isVip ? "#f59e0b" : "#b45309";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(boxX, boxY, boxW, boxH);
-
-        // Pointer triangle toward the ordering guest
-        const ptrX = Math.max(boxX + 12, Math.min(boxX + boxW - 12, activeSeat.x));
-        ctx.fillStyle = ord.isVip ? "#fef3c7" : "#fffbeb";
-        ctx.beginPath();
-        ctx.moveTo(ptrX - 5, boxY + boxH);
-        ctx.lineTo(ptrX + 5, boxY + boxH);
-        ctx.lineTo(ptrX, boxY + boxH + 7);
-        ctx.closePath();
-        ctx.fill();
-
-        // Patience fuse along bottom of ticket
-        ctx.fillStyle = "#fde68a";
-        ctx.fillRect(boxX + 4, boxY + boxH - 6, boxW - 8, 3);
-        ctx.fillStyle = progress > 35 ? "#10b981" : "#e11d48";
-        ctx.fillRect(boxX + 4, boxY + boxH - 6, Math.round(((boxW - 8) * Math.max(0, progress)) / 100), 3);
-
-        // Crisp Kanji or Audio/Cloze text right inside the restaurant!
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#0f172a";
-        if (isKanjiBig) {
-          ctx.font = "900 22px sans-serif";
-          ctx.fillText(ord.word || "", boxX + boxW / 2, boxY + 25);
-        } else if (ord.orderType === "audio") {
-          ctx.font = "800 11px sans-serif";
-          ctx.fillStyle = "#b45309";
-          ctx.fillText("🎧 LISTEN & PICK", boxX + boxW / 2, boxY + 16);
-          ctx.fillStyle = "#0f172a";
-          ctx.font = "800 12px sans-serif";
-          ctx.fillText("どの言葉のことかな？", boxX + boxW / 2, boxY + 32);
-        } else {
-          ctx.font = "800 11.5px sans-serif";
-          const txt = String(ord.promptLine || "");
-          if (txt.length > 17) {
-            ctx.fillText(txt.slice(0, 17), boxX + boxW / 2, boxY + 17);
-            ctx.fillText(txt.slice(17, 34), boxX + boxW / 2, boxY + 32);
-          } else {
-            ctx.fillText(txt, boxX + boxW / 2, boxY + 26);
-          }
-        }
-
-        if (ord.hintRevealed) {
-          ctx.font = "800 10px sans-serif";
-          ctx.fillStyle = "#e11d48";
-          ctx.fillText(`${ord.reading} · ${ord.meaning}`.slice(0, 28), boxX + boxW / 2, boxY + boxH - 10);
-        }
-      }
-
-      // 7. Slashes, Particles, Popups
+      // 6. Slashes, Particles, Popups (Question speech bubble is now rendered as razor-sharp Retina HTML overlay!)
       for (const sl of sim.slashes) {
         ctx.save();
         ctx.strokeStyle = `rgba(254,240,138,${Math.min(1, sl.life * 3.5)})`;
