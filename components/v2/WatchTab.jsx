@@ -305,18 +305,18 @@ export default function WatchTab({
       {circuitMode && (
         <div className={styles.card} style={{ padding: "14px 16px", display: "grid", gap: "10px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ fontSize: "14px", fontWeight: 800 }}>聴く</div>
+            <div style={{ fontSize: "14px", fontWeight: 800 }}>Listening Session</div>
             <span className={`${styles.badge} ${stopwatchSec >= targetSec && targetSec > 0 ? styles.badgeEmerald : styles.badgeAccent}`}>
-              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}分` : "自由"}
+              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}m` : "Open"}
             </span>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
             {[
-              { mins: 10, label: "10分" },
-              { mins: 20, label: "20分" },
-              { mins: 30, label: "30分" },
-              { mins: 0, label: "自由" },
+              { mins: 10, label: "10m" },
+              { mins: 20, label: "20m" },
+              { mins: 30, label: "30m" },
+              { mins: 0, label: "Open" },
             ].map((opt) => (
               <button
                 key={opt.mins}
@@ -454,7 +454,7 @@ export default function WatchTab({
             style={{ flex: 1 }}
             onClick={() => setSheet("channels")}
           >
-            <SlidersHorizontal size={15} /> チャンネル ({subscribedChannels.filter((c) => c.enabled !== false).length})
+            <SlidersHorizontal size={15} /> Channels ({subscribedChannels.filter((c) => c.enabled !== false).length})
           </button>
           {!youtubeConnected ? (
             <button
@@ -463,7 +463,7 @@ export default function WatchTab({
               style={{ flex: 1 }}
               onClick={() => void forceReconnectYoutube?.()}
             >
-              YouTube連携
+              Connect YouTube
             </button>
           ) : (
             <button
@@ -472,7 +472,7 @@ export default function WatchTab({
               style={{ flex: 1 }}
               onClick={onOpenShorts}
             >
-              <Film size={15} /> ショート
+              <Film size={15} /> Shorts
             </button>
           )}
         </div>
@@ -484,7 +484,7 @@ export default function WatchTab({
             style={{ width: "100%", marginTop: "12px", padding: "12px" }}
             onClick={() => handleBank(true)}
           >
-            次へ（出力）
+            Continue to Output
             <ArrowRight size={16} />
           </button>
         )}
