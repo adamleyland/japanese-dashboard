@@ -414,19 +414,14 @@ export default function KaitenCanvas({
       ctx.fillStyle = "#facc15";
       ctx.fillRect(80, 107, 12, 4);
 
-      // Chef's Active Cutting Board + Animated Slicing Knife & Tuna!
+      // Chef's Hinoki Cutting Board with Fresh Tuna (no detached floating knife!)
       const boardX = Math.round(chef.x - 15);
       ctx.fillStyle = "#fde68a";
       ctx.fillRect(boardX, 110, 30, 8);
       ctx.fillStyle = "#ef4444";
-      ctx.fillRect(boardX + 5, 111, 16, 4);
-      if (!chefIsWalking && chef.state === "chopping") {
-        const knifeY = 104 + Math.abs(Math.sin(chef.chopPhase)) * 6;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(boardX + 12, Math.round(knifeY), 14, 2.5);
-        ctx.fillStyle = "#78350f";
-        ctx.fillRect(boardX + 24, Math.round(knifeY - 1), 5, 4);
-      }
+      ctx.fillRect(boardX + 6, 111, 14, 4);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(boardX + 21, 112, 5, 3);
 
       // Upgraded Waving Maneki-Neko & Steaming Matcha Kettle on Counter!
       if (hasKettle) {

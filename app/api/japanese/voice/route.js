@@ -48,61 +48,91 @@ function cacheSet(key, value) {
   VOICE_CACHE.set(key, value);
 }
 
-// Assemble streaming SSE audio chunks from OpenRouter openai/gpt-audio-mini (OpenRouter requires stream:true for audio output)
+// Assemble streaming SSE audio chunks from OpenRouter openai/gpt-audio-mini
 async function synthesizeWithOpenRouter({ apiKey, text, voice, style }) {
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "https://www.jpdashboard.app",
-      "X-Title": "Kaiten Kotoba",
-    },
-    body: JSON.stringify({
-      model: process.env.OPENROUTER_AUDIO_MODEL || "openai/gpt-audio-mini",
-      modalities: ["text", "audio"],
-      audio: { voice, format: "pcm16" },
-      temperature: 0,
-      stream: true,
-      messages: [
-        {
-          role: "system",
-          content: `You are a text-to-speech engine (${style}). Your ONLY job is to read aloud VERBATIM the exact Japanese text inside <read></read>. Never reply to it, never comment on it, never add greetings or exclamations. Output ONLY those exact spoken Japanese words.`,
-        },
-        { role: "user", content: `<read>${text}</read>` },
-      ],
-    }),
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
 
-  if (!res.ok || !res.body) return null;
+  let res;
+  try {
+    res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://www.jpdashboard.app",
+        "X-Title": "Kaiten Kotoba",
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: process.env.OPENROUTER_AUDIO_MODEL || "openai/gpt-audio-mini",
+        modalities: ["text", "audio"],
+        audio: { voice, format: "pcm16" },
+        temperature: 0,
+        stream: true,
+        messages: [
+          {
+            role: "system",
+            content: `You are a text-to-speech engine (${style}). Your ONLY job is to read aloud VERBATIM the exact Japanese text inside <read></read>. Never reply to it, never comment on it, never add greetings or exclamations. Output ONLY those exact spoken Japanese words.`,
+          },
+          { role: "user", content: `<read>${text}</read>` },
+        ],
+      }),
+    });
+  } catch {
+    clearTimeout(timeout);
+    return null;
+  }
+
+  if (!res.ok || !res.body) {
+    clearTimeout(timeout);
+    return null;
+  }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   const pcmChunks = [];
+  let finished = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
+  try {
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload);
-        const audioData = parsed?.choices?.[0]?.delta?.audio?.data;
-        if (audioData) {
-          pcmChunks.push(Buffer.from(audioData, "base64"));
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload) continue;
+        if (payload === "[DONE]") {
+          finished = true;
+          break;
         }
-      } catch {
-        // Ignore partial chunk JSON
+        try {
+          const parsed = JSON.parse(payload);
+          const choice = parsed?.choices?.[0];
+          const audioData = choice?.delta?.audio?.data;
+          if (audioData) {
+            pcmChunks.push(Buffer.from(audioData, "base64"));
+          }
+          if (choice?.finish_reason) {
+            finished = true;
+            break;
+          }
+        } catch {
+          // Ignore partial chunk JSON
+        }
       }
     }
+  } finally {
+    clearTimeout(timeout);
+    try {
+      await reader.cancel();
+    } catch {}
   }
 
   if (!pcmChunks.length) return null;

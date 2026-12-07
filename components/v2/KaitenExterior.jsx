@@ -102,10 +102,14 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
       lastTs = now;
       time += dt;
 
-      if (openingRef.current) {
-        doorOpenAmt = Math.min(1, doorOpenAmt + dt * 3.8);
+      // Slide wooden door open when user clicks Play OR when a street guest walks up to enter!
+      const guestAtDoor = walkers.some(
+        (w) => (w.state === "entering") || (w.state === "walkIn" && Math.abs(w.x - 128) < 18),
+      );
+      if (openingRef.current || guestAtDoor) {
+        doorOpenAmt = Math.min(1, doorOpenAmt + dt * (openingRef.current ? 4.2 : 2.8));
       } else {
-        doorOpenAmt = Math.max(0, doorOpenAmt - dt * 4);
+        doorOpenAmt = Math.max(0, doorOpenAmt - dt * 2.4);
       }
 
       const night = modeRef.current ? modeRef.current === "night" : isNightTime();
@@ -163,9 +167,11 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
 
       // ===== RENDER =====
       ctx.imageSmoothingEnabled = false;
+      // Crop 12px off left/right edges so baked-in Retro Diffusion side bars never appear!
       const bg = night ? imgs.night : imgs.day;
       if (bg) {
-        ctx.drawImage(bg, 0, 0, LOGICAL_W, LOGICAL_H);
+        const cropX = 12;
+        ctx.drawImage(bg, cropX, 0, bg.width - cropX * 2, bg.height, 0, 0, LOGICAL_W, LOGICAL_H);
       } else {
         ctx.fillStyle = night ? "#141022" : "#bae6fd";
         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);

@@ -331,18 +331,19 @@ export default function SushiGame({
 
   const pickNextOrder = useCallback(
     (avoidWord = "") => {
-      // Focused, rewarding order mix:
-      // 65% Core Kanji Sushi (big Kanji floating above guest -> Type romaji/kana or Speak hands-free!)
-      // 15% Audio Clue 4-choice, 10% Fill-in-Gap 4-choice, 10% Fast Meaning 4-choice
+      // In Voice Mode: 100% pure fluid Kanji Speaking session (zero multiple-choice interruptions!)
+      // In Type Mode: 65% Kanji Typing, 15% Full-Sentence Audio MCQ (no text!), 10% Silent Cloze, 10% Meaning MCQ
       const roll = Math.random();
       const orderType =
-        roll < 0.15
-          ? "audio"
-          : roll < 0.25
-            ? "cloze"
-            : roll < 0.35
-              ? "choice"
-              : "read";
+        inputMode === "voice"
+          ? "read"
+          : roll < 0.15
+            ? "audio"
+            : roll < 0.25
+              ? "cloze"
+              : roll < 0.35
+                ? "choice"
+                : "read";
 
       const missedMap = saveRef.current?.missed || {};
       const sourcePool = orderType === "audio" || orderType === "cloze" ? sentencePool : wordPool;
@@ -395,20 +396,21 @@ export default function SushiGame({
           }));
       }
 
-      // What the character ACTUALLY says in the Stardew dialogue box is 100% tied to the question!
       let promptLine = "";
       let spokenLine = "";
       if (orderType === "audio") {
-        promptLine = "よく聞いて！どの言葉のことかな？";
+        // Full natural Japanese sentence played aloud WITHOUT showing the text!
+        promptLine = "🎧 聞いて選ぼう";
         spokenLine = chosen.clue || chosen.word;
       } else if (orderType === "cloze") {
+        // Visual fill-in-the-gap sentence (never speaks "なに" aloud!)
         promptLine = chosen.cloze;
-        spokenLine = chosen.cloze.replace(/＿+/g, "、なに、");
+        spokenLine = "";
       } else if (orderType === "choice") {
-        promptLine = `「${chosen.word}」ってどういう意味だっけ？`;
+        promptLine = chosen.word;
         spokenLine = chosen.word;
       } else {
-        promptLine = `「${chosen.word}」を一貫たのむよ！`;
+        promptLine = chosen.word;
         spokenLine = "";
       }
 
@@ -886,6 +888,15 @@ export default function SushiGame({
     if (doorOpening) return;
     unlockAudio();
     playVipBell();
+    // Unlock iOS Safari microphone SYNCHRONOUSLY inside this exact user tap when in Voice Mode!
+    if (inputMode === "voice" && navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current?.active) {
+      navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          mediaStreamRef.current = stream;
+        })
+        .catch(() => {});
+    }
     setDoorOpening(true);
     window.setTimeout(() => {
       startGame();
@@ -1100,14 +1111,14 @@ export default function SushiGame({
             position: "relative",
             width: "100%",
             aspectRatio: "4 / 3",
-            borderRadius: "20px",
-            border: "2px solid #5c3a21",
+            borderRadius: "16px",
+            border: "none",
             overflow: "hidden",
             cursor: "pointer",
             padding: 0,
             background: "#120c18",
             transformOrigin: "50% 74%",
-            boxShadow: "0 14px 32px rgba(0,0,0,0.34)",
+            boxShadow: "0 12px 28px rgba(0,0,0,0.28)",
           }}
         >
           <KaitenExterior forceMode={exteriorPreviewMode} opening={doorOpening} />
