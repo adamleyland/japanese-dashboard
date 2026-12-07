@@ -338,14 +338,11 @@ export default function SushiGame({
 
   const pickNextOrder = useCallback(
     (avoidWord = "") => {
-      // CLEAN 2-MODE GAMEPLAY LOOP (Zero Cloze, Zero Clutter!):
-      // 1. "read" (65%): Kanji Word -> Type (auto-romaji->kana) or Speak hands-free
-      // 2. "describe" (35%): Character describes a word in natural Japanese -> Type or Speak the Japanese word!
-      const roll = Math.random();
-      const orderType = roll < 0.35 ? "describe" : "read";
+      // Pure, snappy Japanese Kanji vocabulary loop (words only!)
+      const orderType = "read";
 
       const missedMap = saveRef.current?.missed || {};
-      const sourcePool = orderType === "describe" ? sentencePool : wordPool;
+      const sourcePool = wordPool;
 
       const missedKeys = Object.keys(missedMap).filter((w) => w !== avoidWord);
       let chosen = null;
@@ -1159,6 +1156,10 @@ export default function SushiGame({
         {status !== "idle" && (
           <motion.div
             key="kaiten-viewport-locked"
+            data-no-circuit-swipe="true"
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -1171,6 +1172,8 @@ export default function SushiGame({
               height: `${viewport.height}px`,
               zIndex: 150,
               overflow: "hidden",
+              overscrollBehavior: "none",
+              touchAction: "none",
               background: "#1a1116",
               color: "#f8fafc",
               display: "flex",
@@ -1447,8 +1450,8 @@ export default function SushiGame({
                 flex: isLandscape ? "1 1 0%" : "0 0 auto",
                 background: "linear-gradient(180deg, #1b131d 0%, #110c14 100%)",
                 padding: isKeyboardCompact
-                  ? "8px 10px 8px"
-                  : "10px 12px max(12px, env(safe-area-inset-bottom))",
+                  ? "8px 10px 10px"
+                  : "10px 12px max(38px, calc(env(safe-area-inset-bottom) + 22px))",
                 display: "flex",
                 flexDirection: "column",
                 justifyContent: "space-between",

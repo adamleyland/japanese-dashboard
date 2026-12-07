@@ -103,7 +103,7 @@ export default function CircuitFlow({
   function handleTouchStart(e) {
     if (e.touches.length !== 1) return;
     const target = e.target;
-    if (target instanceof Element && target.closest("input, textarea, iframe, select")) {
+    if (target instanceof Element && target.closest("input, textarea, iframe, select, [data-no-circuit-swipe='true']")) {
       swipeStartRef.current = null;
       return;
     }
