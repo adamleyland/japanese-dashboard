@@ -10,6 +10,7 @@ import {
   Crown,
   Flame,
   Headphones,
+  Heart,
   HelpCircle,
   Keyboard,
   Lightbulb,
@@ -21,6 +22,7 @@ import {
   ShoppingBag,
   Sparkles,
   Square,
+  Star,
   Timer,
   Trophy,
   Volume2,
@@ -64,10 +66,25 @@ const DEFAULT_SAVE = {
   bestScore: 0,
   totalServed: 0,
   shiftsCompleted: 0,
+  starRating: 1.0,
+  friendship: {}, // { [charId]: points } -> 1 heart per 5 served (max 5 hearts)
+  dailyDate: "",
+  dailyServed: 0,
+  dailyMaxCombo: 0,
+  dailyVipServed: 0,
+  dailyClaimed: {},
   missed: {},
   mastered: {},
   upgrades: { knife: 0, kettle: 0, cat: 0, belt: 0 },
 };
+
+function getHeartLevel(points = 0) {
+  return Math.min(5, Math.floor(Number(points || 0) / 5) + 1);
+}
+
+function getTodayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
 
 function normalizeJp(str = "") {
   return String(str || "")
@@ -394,7 +411,7 @@ export default function SushiGame({
           window.setTimeout(() => void speakCharacterLine(chosen.word, character.id, { muted: sfxOff }), 180);
         } else if (orderType === "clue" && chosen.clue) {
           window.setTimeout(() => void speakCharacterLine(chosen.clue, character.id, { muted: sfxOff }), 180);
-        } else if (playGreet && Math.random() < 0.5) {
+        } else if (playGreet && isVip) {
           window.setTimeout(() => void speakCharacterLine(character.greet, character.id, { muted: sfxOff }), 220);
         }
       }
@@ -451,7 +468,7 @@ export default function SushiGame({
       setCharacterLine(sadLine);
       setPortraitEating(false);
       if (!sfxOff) {
-        void speakCharacterLine(`${order.word}。${sadLine}`, order.character?.id || "word", { muted: sfxOff });
+        void speakCharacterLine(order.word, "word", { muted: sfxOff });
       }
 
       setCanvasEvent({
@@ -502,6 +519,10 @@ export default function SushiGame({
       const beltLv = Number(upgradesRef.current?.belt || 0);
       const catLv = Number(upgradesRef.current?.cat || 0);
 
+      const charId = order.character?.id || "shiba";
+      const heartLv = getHeartLevel(saveRef.current?.friendship?.[charId] || 0);
+      const heartMult = 1 + (heartLv - 1) * 0.1;
+
       const baseYen = 160 + Math.min(360, combo * 45);
       const vipMult = order.isVip ? 3 : 1;
       const feverMult = feverActive ? 2 : 1;
@@ -509,7 +530,7 @@ export default function SushiGame({
       const knifeMult = 1 + knifeLv * 0.2;
       const beltMult = 1 + beltLv * 0.2;
 
-      const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * knifeMult);
+      const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * knifeMult * heartMult);
       const earnedXp = Math.round((30 + Math.min(45, combo * 5)) * vipMult * feverMult * beltMult);
 
       if (wasabiCharges > 0) setWasabiCharges((c) => Math.max(0, c - 1));
@@ -527,10 +548,11 @@ export default function SushiGame({
       setCharacterLine(happyLine);
       setPortraitEating(true);
 
-      // Voice word + character reaction via OpenRouter openai/gpt-audio-mini!
+      // Keep audio snappy: always pronounce the word cleanly; full character reaction ONLY on VIP or ×5/×10/×15 combo!
       if (!sfxOff) {
-        const lineToSpeak = nextCombo % 2 === 0 ? `${order.word}！${happyLine}` : order.word;
-        void speakCharacterLine(lineToSpeak, order.character?.id || "word", { muted: sfxOff });
+        const speakFullReaction = order.isVip || nextCombo % 5 === 0;
+        const lineToSpeak = speakFullReaction ? `${order.word}！${happyLine}` : order.word;
+        void speakCharacterLine(lineToSpeak, speakFullReaction ? charId : "word", { muted: sfxOff });
       }
 
       if (!feverActive) {
@@ -578,17 +600,54 @@ export default function SushiGame({
       }
 
       persistSave((prev) => {
+        const today = getTodayIso();
+        const sameDay = prev.dailyDate === today;
+        const nextDailyServed = (sameDay ? prev.dailyServed || 0 : 0) + 1;
+        const nextDailyCombo = Math.max(sameDay ? prev.dailyMaxCombo || 0 : 0, nextCombo);
+        const nextDailyVip = (sameDay ? prev.dailyVipServed || 0 : 0) + (order.isVip ? 1 : 0);
+        const nextClaimed = sameDay ? { ...(prev.dailyClaimed || {}) } : {};
+
+        let bountyYen = 0;
+        let bountyXp = 0;
+        if (nextDailyServed >= 10 && !nextClaimed.serve10) {
+          nextClaimed.serve10 = true;
+          bountyYen += 500;
+          bountyXp += 80;
+        }
+        if (nextDailyCombo >= 5 && !nextClaimed.combo5) {
+          nextClaimed.combo5 = true;
+          bountyYen += 600;
+          bountyXp += 100;
+        }
+        if (nextDailyVip >= 1 && !nextClaimed.vip1) {
+          nextClaimed.vip1 = true;
+          bountyYen += 800;
+          bountyXp += 120;
+        }
+
         const nextMissed = { ...(prev.missed || {}) };
         if (nextMissed[order.word]) {
           nextMissed[order.word] = Math.max(0, nextMissed[order.word] - 1);
           if (nextMissed[order.word] === 0) delete nextMissed[order.word];
         }
+        const nextFriendship = {
+          ...(prev.friendship || {}),
+          [charId]: (prev.friendship?.[charId] || 0) + (order.isVip ? 2 : 1),
+        };
+        const nextStar = Math.min(5.0, Math.round(((prev.starRating || 1.0) + (order.isVip ? 0.08 : 0.02)) * 100) / 100);
         return {
           ...prev,
-          xp: (prev.xp || 0) + earnedXp,
-          yen: (prev.yen || 0) + earnedYen,
+          xp: (prev.xp || 0) + earnedXp + bountyXp,
+          yen: (prev.yen || 0) + earnedYen + bountyYen,
           bestScore: Math.max(prev.bestScore || 0, nextScore),
           totalServed: (prev.totalServed || 0) + 1,
+          starRating: nextStar,
+          friendship: nextFriendship,
+          dailyDate: today,
+          dailyServed: nextDailyServed,
+          dailyMaxCombo: nextDailyCombo,
+          dailyVipServed: nextDailyVip,
+          dailyClaimed: nextClaimed,
           missed: nextMissed,
           mastered: {
             ...(prev.mastered || {}),
@@ -894,7 +953,10 @@ export default function SushiGame({
             <span className={styles.badge} style={{ color: "#d97706" }}>
               <Coins size={12} /> ¥{(save?.yen || 0).toLocaleString()}
             </span>
-            <span className={styles.badge}>{wordPool.length.toLocaleString()}w</span>
+            <span className={styles.badge} style={{ color: "#eab308" }}>
+              <Star size={11} fill="#eab308" /> {(save?.starRating || 1.0).toFixed(1)}
+            </span>
+            <span className={styles.badge}>Night #{(save?.shiftsCompleted || 0) + 1}</span>
           </div>
 
           <div style={{ display: "flex", gap: "5px" }}>
@@ -958,7 +1020,7 @@ export default function SushiGame({
             boxShadow: "0 14px 32px rgba(0,0,0,0.34)",
           }}
         >
-          <KaitenCanvas activeCharId="shiba" isPlaying={false} />
+          <KaitenCanvas activeCharId="shiba" isPlaying={false} upgrades={save?.upgrades} />
           {/* Bilingual JP + EN Pixel Logo floating over top of live simulation */}
           <motion.div
             animate={{ y: [0, -4, 0] }}
@@ -986,6 +1048,44 @@ export default function SushiGame({
             />
           </motion.div>
         </motion.button>
+
+        {/* Daily Bounties Strip (3 nightly goals with auto-claimed ¥ & XP!) */}
+        {(() => {
+          const isToday = save?.dailyDate === getTodayIso();
+          const dServed = isToday ? save?.dailyServed || 0 : 0;
+          const dCombo = isToday ? save?.dailyMaxCombo || 0 : 0;
+          const dVip = isToday ? save?.dailyVipServed || 0 : 0;
+          const bounties = [
+            { id: "serve10", label: `${Math.min(10, dServed)}/10 Plates`, done: dServed >= 10 },
+            { id: "combo5", label: `×${Math.min(5, dCombo)}/5 Combo`, done: dCombo >= 5 },
+            { id: "vip1", label: `${Math.min(1, dVip)}/1 VIP`, done: dVip >= 1 },
+          ];
+          return (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
+              {bounties.map((b) => (
+                <div
+                  key={b.id}
+                  style={{
+                    padding: "6px 8px",
+                    borderRadius: "10px",
+                    background: b.done ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
+                    border: `1px solid ${b.done ? "rgba(5,150,105,0.35)" : "transparent"}`,
+                    fontSize: "11px",
+                    fontWeight: 800,
+                    color: b.done ? "var(--k-emerald)" : "var(--k-text-muted)",
+                    textAlign: "center",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "4px",
+                  }}
+                >
+                  {b.done && <Check size={12} />} {b.label}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {!circuitMode && (
           <div className={styles.pillTrack}>
@@ -1046,6 +1146,7 @@ export default function SushiGame({
                 orderProgress={orderProgress}
                 feverActive={feverActive}
                 isPlaying={status === "playing"}
+                upgrades={save?.upgrades}
                 eventSignal={canvasEvent}
               />
 
@@ -1241,9 +1342,13 @@ export default function SushiGame({
 
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                        <span style={{ fontSize: "11px", fontWeight: 900, color: "#fbbf24" }}>
-                          {currentOrder?.isVip && "👑 "}
-                          {currentOrder?.character?.jpName} · {currentOrder?.character?.name}
+                        <span style={{ fontSize: "11px", fontWeight: 900, color: "#fbbf24", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                          {currentOrder?.isVip && <Crown size={11} />}
+                          {currentOrder?.character?.jpName}
+                          <span style={{ color: "#fb7185", display: "inline-flex", alignItems: "center", gap: "2px", fontSize: "10.5px" }}>
+                            <Heart size={10} fill="#fb7185" />
+                            {getHeartLevel(save?.friendship?.[currentOrder?.character?.id] || 0)}
+                          </span>
                         </span>
                         {feedback && (
                           <span
