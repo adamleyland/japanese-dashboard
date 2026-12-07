@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowRight,
   Check,
   Film,
   ListVideo,
@@ -16,8 +18,34 @@ import {
 } from "lucide-react";
 import { useYoutubeSession } from "@/hooks/useYoutubeSession";
 import { DEFAULT_VIDEO_ID, SEEDED_VIDEOS } from "@/lib/youtubeDefaults";
-import { preloadYouTubePlayerApi } from "@/components/features/listening/shorts/useShortsPlayer";
 import styles from "./Kotonoha.module.css";
+
+const YT_API_SRC = "https://www.youtube.com/iframe_api";
+
+function ensureYouTubeApiLoaded() {
+  if (typeof window === "undefined") return Promise.reject(new Error("SSR"));
+  if (window.YT?.Player) return Promise.resolve(window.YT.Player);
+
+  return new Promise((resolve, reject) => {
+    if (!document.querySelector(`script[src="${YT_API_SRC}"]`)) {
+      const script = document.createElement("script");
+      script.src = YT_API_SRC;
+      script.async = true;
+      document.head.appendChild(script);
+    }
+
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      if (window.YT?.Player) {
+        window.clearInterval(timer);
+        resolve(window.YT.Player);
+      } else if (Date.now() - startedAt > 12000) {
+        window.clearInterval(timer);
+        reject(new Error("YouTube API timed out"));
+      }
+    }, 80);
+  });
+}
 
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -30,7 +58,13 @@ function formatClock(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotify }) {
+export default function WatchTab({
+  circuitMode = false,
+  onOpenShorts,
+  onBankListeningSeconds,
+  onCompleteStage,
+  onNotify,
+}) {
   const {
     youtubeConnected,
     accountVideos,
@@ -50,91 +84,126 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
     const idx = queue.findIndex((v) => v.id === selectedVideoId);
     return idx >= 0 ? idx : 0;
   }, [queue, selectedVideoId]);
-  const currentVideo = queue[currentIndex] || queue[0] || { id: DEFAULT_VIDEO_ID, title: "Listening Queue", channel: "YouTube" };
+  const currentVideo = queue[currentIndex] || queue[0] || {
+    id: DEFAULT_VIDEO_ID,
+    title: "Listening Queue",
+    channel: "YouTube",
+  };
 
   const hostRef = useRef(null);
   const playerRef = useRef(null);
   const readyRef = useRef(false);
   const loadedIdRef = useRef("");
+  const queueRef = useRef(queue);
+  const indexRef = useRef(currentIndex);
+  const setSelectedVideoIdRef = useRef(setSelectedVideoId);
+
+  useEffect(() => {
+    queueRef.current = queue;
+    indexRef.current = currentIndex;
+    setSelectedVideoIdRef.current = setSelectedVideoId;
+  }, [queue, currentIndex, setSelectedVideoId]);
+
+  const [playerReady, setPlayerReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [stopwatchSec, setStopwatchSec] = useState(0);
+  const [targetMinutes, setTargetMinutes] = useState(20); // 10 | 20 | 30 | 0 (Open)
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState("");
   const [sheet, setSheet] = useState(null); // "queue" | "channels" | null
   const [channelQuery, setChannelQuery] = useState("");
 
-  useEffect(() => {
-    preloadYouTubePlayerApi();
-  }, []);
-
-  // Mount lightweight YouTube iframe player
+  // Mount YouTube IFrame Player reliably on mobile iOS/Android
   useEffect(() => {
     let cancelled = false;
-    let poll;
 
-    function mount() {
-      if (cancelled || !hostRef.current || !window.YT?.Player || playerRef.current) return;
-      const mountEl = document.createElement("div");
-      hostRef.current.replaceChildren(mountEl);
-      loadedIdRef.current = currentVideo.id;
-      playerRef.current = new window.YT.Player(mountEl, {
-        width: "100%",
-        height: "100%",
-        videoId: currentVideo.id,
-        playerVars: {
-          playsinline: 1,
-          rel: 0,
-          modestbranding: 1,
-          origin: window.location.origin,
-        },
-        events: {
-          onReady: () => {
-            readyRef.current = true;
+    ensureYouTubeApiLoaded()
+      .then((Player) => {
+        if (cancelled || !hostRef.current) return;
+        const mountEl = document.createElement("div");
+        hostRef.current.replaceChildren(mountEl);
+
+        const initialId = queueRef.current[indexRef.current]?.id || DEFAULT_VIDEO_ID;
+        loadedIdRef.current = initialId;
+
+        playerRef.current = new Player(mountEl, {
+          width: "100%",
+          height: "100%",
+          videoId: initialId,
+          playerVars: {
+            playsinline: 1,
+            controls: 1,
+            rel: 0,
+            modestbranding: 1,
+            enablejsapi: 1,
+            origin: window.location.origin,
           },
-          onStateChange: (event) => {
-            const state = window.YT?.PlayerState;
-            if (!state) return;
-            setIsPlaying(event.data === state.PLAYING);
-            if (event.data === state.ENDED) {
-              const next = queue[(currentIndex + 1) % queue.length];
-              if (next?.id) setSelectedVideoId(next.id);
-            }
+          events: {
+            onReady: () => {
+              if (cancelled) return;
+              readyRef.current = true;
+              setPlayerReady(true);
+            },
+            onStateChange: (event) => {
+              if (cancelled) return;
+              const YTState = window.YT?.PlayerState;
+              if (!YTState) return;
+              const playing = event.data === YTState.PLAYING;
+              setIsPlaying(playing);
+              if (event.data === YTState.ENDED) {
+                const list = queueRef.current;
+                if (list.length > 1) {
+                  const nextVideo = list[(indexRef.current + 1) % list.length];
+                  if (nextVideo?.id) {
+                    loadedIdRef.current = nextVideo.id;
+                    setSelectedVideoIdRef.current?.(nextVideo.id);
+                    event.target?.loadVideoById?.(nextVideo.id);
+                  }
+                }
+              }
+            },
+            onError: () => {
+              if (cancelled) return;
+              const list = queueRef.current;
+              if (list.length > 1) {
+                const nextVideo = list[(indexRef.current + 1) % list.length];
+                if (nextVideo?.id && nextVideo.id !== loadedIdRef.current) {
+                  loadedIdRef.current = nextVideo.id;
+                  setSelectedVideoIdRef.current?.(nextVideo.id);
+                  playerRef.current?.loadVideoById?.(nextVideo.id);
+                }
+              }
+            },
           },
-        },
+        });
+      })
+      .catch(() => {
+        // Fallback handled gracefully by UI
       });
-    }
-
-    if (window.YT?.Player) {
-      mount();
-    } else {
-      poll = window.setInterval(() => {
-        if (window.YT?.Player) {
-          window.clearInterval(poll);
-          mount();
-        }
-      }, 150);
-    }
 
     return () => {
       cancelled = true;
-      window.clearInterval(poll);
       readyRef.current = false;
+      setPlayerReady(false);
+      setIsPlaying(false);
       playerRef.current?.destroy?.();
       playerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sync external video selection changes (e.g. after Refresh Queue or Up Next tap)
   useEffect(() => {
-    if (!readyRef.current || !playerRef.current || !currentVideo?.id) return;
+    if (!playerReady || !readyRef.current || !playerRef.current || !currentVideo?.id) return;
     if (loadedIdRef.current === currentVideo.id) return;
     loadedIdRef.current = currentVideo.id;
-    if (isPlaying) {
-      playerRef.current.loadVideoById?.(currentVideo.id);
-    } else {
-      playerRef.current.cueVideoById?.(currentVideo.id);
-    }
-  }, [currentVideo?.id, isPlaying]);
+    try {
+      if (isPlaying) {
+        playerRef.current.loadVideoById?.(currentVideo.id);
+      } else {
+        playerRef.current.cueVideoById?.(currentVideo.id);
+      }
+    } catch {}
+  }, [currentVideo?.id, isPlaying, playerReady]);
 
   // Auto-increment immersion stopwatch while playing
   useEffect(() => {
@@ -148,8 +217,10 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
   const handleTogglePlay = useCallback(() => {
     const player = playerRef.current;
     if (!readyRef.current || !player) return;
-    if (isPlaying) player.pauseVideo?.();
-    else player.playVideo?.();
+    try {
+      if (isPlaying) player.pauseVideo?.();
+      else player.playVideo?.();
+    } catch {}
   }, [isPlaying]);
 
   const handleSkip = useCallback(() => {
@@ -178,7 +249,12 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
       } else if (result?.quotaExceeded) {
         setRefreshMsg("YouTube quota temporarily reached.");
       } else {
-        setRefreshMsg("Fresh queue loaded.");
+        const firstVideoId = result?.snapshot?.accountVideos?.[0]?.id;
+        if (firstVideoId && readyRef.current && playerRef.current) {
+          loadedIdRef.current = firstVideoId;
+          playerRef.current.cueVideoById?.(firstVideoId);
+        }
+        setRefreshMsg("Fresh queue ready.");
         onNotify?.("Queue refreshed");
         window.setTimeout(() => setRefreshMsg(""), 3000);
       }
@@ -189,12 +265,19 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
     }
   }, [generateYoutubeQueue, onNotify, queue, refreshing]);
 
-  const handleBank = useCallback(() => {
-    if (stopwatchSec < 10) return;
-    onBankListeningSeconds?.(stopwatchSec);
-    setStopwatchSec(0);
-    onNotify?.(`Banked ${Math.max(1, Math.round(stopwatchSec / 60))}m listening`);
-  }, [onBankListeningSeconds, onNotify, stopwatchSec]);
+  const handleBank = useCallback(
+    (advanceAfter = false) => {
+      if (stopwatchSec >= 10) {
+        onBankListeningSeconds?.(stopwatchSec);
+        onNotify?.(`Banked ${Math.max(1, Math.round(stopwatchSec / 60))}m listening`);
+        setStopwatchSec(0);
+      }
+      if (advanceAfter) {
+        onCompleteStage?.();
+      }
+    },
+    [onBankListeningSeconds, onCompleteStage, onNotify, stopwatchSec],
+  );
 
   const filteredChannels = useMemo(() => {
     const q = channelQuery.trim().toLowerCase();
@@ -204,57 +287,68 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
     );
   }, [channelQuery, subscribedChannels]);
 
-  return (
-    <div style={{ display: "grid", gap: "14px" }}>
-      {/* One-Tap Shorts Banner */}
-      <button
-        type="button"
-        onClick={onOpenShorts}
-        className={styles.card}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-          textAlign: "left",
-          cursor: "pointer",
-          background: "linear-gradient(135deg, var(--k-accent-soft) 0%, var(--k-indigo-soft) 100%)",
-          borderColor: "var(--k-border-strong)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
-          <div
-            style={{
-              width: "44px",
-              height: "44px",
-              borderRadius: "14px",
-              background: "var(--k-accent)",
-              color: "#fff",
-              display: "grid",
-              placeItems: "center",
-              flexShrink: 0,
-            }}
-          >
-            <Film size={21} />
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: "15px", fontWeight: 800 }}>Japanese Shorts Feed</div>
-            <div className={styles.cardSub}>40+ native channels · adapts to your likes</div>
-          </div>
-        </div>
-        <span className={`${styles.badge} ${styles.badgeAccent}`}>
-          <Sparkles size={12} /> Open
-        </span>
-      </button>
+  const targetSec = targetMinutes * 60;
+  const targetPct = targetSec > 0 ? Math.min(100, (stopwatchSec / targetSec) * 100) : 0;
 
-      {/* Main YouTube Queue Player Card */}
+  return (
+    <div style={{ display: "grid", gap: "12px" }}>
+      {/* Flexible Session Target Picker in Circuit Mode */}
+      {circuitMode && (
+        <div className={styles.card} style={{ padding: "14px 16px", display: "grid", gap: "10px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <div className={styles.eyebrow}>Stage 3 · Native Listening</div>
+              <div style={{ fontSize: "14px", fontWeight: 800, marginTop: "2px" }}>
+                Watch as long as you want
+              </div>
+            </div>
+            <span className={`${styles.badge} ${stopwatchSec >= targetSec && targetSec > 0 ? styles.badgeEmerald : styles.badgeAccent}`}>
+              {targetMinutes > 0 ? `${Math.floor(stopwatchSec / 60)}/${targetMinutes}m` : "Open"}
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
+            {[
+              { mins: 10, label: "10m" },
+              { mins: 20, label: "20m" },
+              { mins: 30, label: "30m" },
+              { mins: 0, label: "Open" },
+            ].map((opt) => (
+              <button
+                key={opt.mins}
+                type="button"
+                className={targetMinutes === opt.mins ? styles.primaryBtn : styles.secondaryBtn}
+                style={{ padding: "7px 4px", fontSize: "12px" }}
+                onClick={() => setTargetMinutes(opt.mins)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {targetSec > 0 && (
+            <div style={{ height: "5px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
+              <div
+                style={{
+                  height: "100%",
+                  width: `${targetPct}%`,
+                  background: targetPct >= 100 ? "var(--k-emerald)" : "var(--k-accent)",
+                  transition: "width 400ms ease",
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main YouTube Player Card */}
       <section className={styles.card}>
         <div className={styles.videoFrame}>
           <div ref={hostRef} className={styles.videoHost} />
         </div>
 
         <div style={{ marginTop: "12px", display: "grid", gap: "3px" }}>
-          <div style={{ fontSize: "15px", fontWeight: 800, lineHeight: 1.3 }}>
+          <div style={{ fontSize: "15px", fontWeight: 800, lineHeight: 1.35 }}>
             {currentVideo.title}
           </div>
           <div className={styles.cardSub}>
@@ -299,7 +393,7 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
           </div>
         ) : null}
 
-        {/* Auto-tracking Immersion Stopwatch Bar */}
+        {/* Live Immersion Stopwatch Bar */}
         <div
           style={{
             marginTop: "14px",
@@ -321,10 +415,10 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
                 background: isPlaying ? "var(--k-emerald)" : "var(--k-text-muted)",
               }}
             />
-            <span style={{ fontSize: "15px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ fontSize: "16px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
               {formatClock(stopwatchSec)}
             </span>
-            <span className={styles.cardSub}>{isPlaying ? "Tracking" : "Session timer"}</span>
+            <span className={styles.cardSub}>{isPlaying ? "Tracking" : "Tap video to play"}</span>
           </div>
           <div style={{ display: "flex", gap: "6px" }}>
             <button
@@ -341,7 +435,7 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
               type="button"
               className={styles.primaryBtn}
               style={{ padding: "7px 12px", fontSize: "12px" }}
-              onClick={handleBank}
+              onClick={() => handleBank(false)}
               disabled={stopwatchSec < 10}
             >
               <Check size={14} /> Bank
@@ -358,7 +452,7 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
           >
             <SlidersHorizontal size={15} /> Channels ({subscribedChannels.filter((c) => c.enabled !== false).length})
           </button>
-          {!youtubeConnected && (
+          {!youtubeConnected ? (
             <button
               type="button"
               className={styles.primaryBtn}
@@ -367,83 +461,167 @@ export default function WatchTab({ onOpenShorts, onBankListeningSeconds, onNotif
             >
               Connect YouTube
             </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              style={{ flex: 1 }}
+              onClick={onOpenShorts}
+            >
+              <Film size={15} /> Shorts Feed
+            </button>
           )}
         </div>
+
+        {circuitMode && (
+          <button
+            type="button"
+            className={styles.primaryBtn}
+            style={{ width: "100%", marginTop: "12px", padding: "12px" }}
+            onClick={() => handleBank(true)}
+          >
+            {stopwatchSec >= 10 ? "Bank Time & Continue to Output" : "Continue to Output"}
+            <ArrowRight size={16} />
+          </button>
+        )}
       </section>
 
-      {/* Queue / Channels Bottom Sheet */}
-      {sheet && (
-        <div className={styles.sheetBackdrop} onClick={() => setSheet(null)}>
-          <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.sheetHandle} />
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <h3 className={styles.cardTitle}>
-                {sheet === "queue" ? `Up Next (${queue.length})` : "YouTube Channels"}
-              </h3>
-              <button type="button" className={styles.iconBtn} onClick={() => setSheet(null)}>
-                <X size={18} />
-              </button>
+      {/* One-Tap Shorts Banner when in standalone Watch tab */}
+      {!circuitMode && (
+        <button
+          type="button"
+          onClick={onOpenShorts}
+          className={styles.card}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+            textAlign: "left",
+            cursor: "pointer",
+            background: "linear-gradient(135deg, var(--k-accent-soft) 0%, var(--k-indigo-soft) 100%)",
+            borderColor: "var(--k-border-strong)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
+            <div
+              style={{
+                width: "42px",
+                height: "42px",
+                borderRadius: "14px",
+                background: "var(--k-accent)",
+                color: "#fff",
+                display: "grid",
+                placeItems: "center",
+                flexShrink: 0,
+              }}
+            >
+              <Film size={20} />
             </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: "15px", fontWeight: 800 }}>Japanese Shorts Feed</div>
+              <div className={styles.cardSub}>40+ native channels · learns from your likes</div>
+            </div>
+          </div>
+          <span className={`${styles.badge} ${styles.badgeAccent}`}>
+            <Sparkles size={12} /> Open
+          </span>
+        </button>
+      )}
 
-            {sheet === "queue" ? (
-              <div className={styles.list}>
-                {queue.map((video) => {
-                  const active = video.id === currentVideo.id;
-                  return (
-                    <button
-                      key={video.id}
-                      type="button"
-                      className={styles.listRow}
-                      style={active ? { borderColor: "var(--k-accent)", background: "var(--k-accent-soft)" } : undefined}
-                      onClick={() => {
-                        setSelectedVideoId(video.id);
-                        setSheet(null);
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: "13px", fontWeight: 700, lineHeight: 1.35 }}>{video.title}</div>
-                        <div className={styles.cardSub}>{video.channel}</div>
-                      </div>
-                      {active ? <span className={`${styles.badge} ${styles.badgeAccent}`}>Now</span> : null}
-                    </button>
-                  );
-                })}
+      {/* Animated Queue / Channels Bottom Sheet */}
+      <AnimatePresence>
+        {sheet ? (
+          <motion.div
+            key="watch-sheet-backdrop"
+            className={styles.sheetBackdrop}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setSheet(null)}
+          >
+            <motion.div
+              key="watch-sheet"
+              className={styles.sheet}
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", stiffness: 420, damping: 36 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className={styles.sheetHandle} />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <h3 className={styles.cardTitle}>
+                  {sheet === "queue" ? `Up Next (${queue.length})` : "YouTube Channels"}
+                </h3>
+                <button type="button" className={styles.iconBtn} onClick={() => setSheet(null)}>
+                  <X size={18} />
+                </button>
               </div>
-            ) : (
-              <div style={{ display: "grid", gap: "10px" }}>
-                <input
-                  type="text"
-                  className={styles.input}
-                  placeholder="Search channels…"
-                  value={channelQuery}
-                  onChange={(e) => setChannelQuery(e.target.value)}
-                />
+
+              {sheet === "queue" ? (
                 <div className={styles.list}>
-                  {filteredChannels.slice(0, 60).map((ch) => {
-                    const enabled = ch.enabled !== false;
+                  {queue.map((video) => {
+                    const active = video.id === currentVideo.id;
                     return (
                       <button
-                        key={ch.channelId || ch.id}
+                        key={video.id}
                         type="button"
                         className={styles.listRow}
-                        onClick={() => toggleChannelEnabled?.(ch.channelId || ch.id)}
+                        style={active ? { borderColor: "var(--k-accent)", background: "var(--k-accent-soft)" } : undefined}
+                        onClick={() => {
+                          loadedIdRef.current = video.id;
+                          setSelectedVideoId(video.id);
+                          playerRef.current?.loadVideoById?.(video.id);
+                          setSheet(null);
+                        }}
                       >
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: "13px", fontWeight: 700 }}>{ch.name}</div>
-                          <div className={styles.cardSub}>{ch.handle || ch.category}</div>
+                          <div style={{ fontSize: "13px", fontWeight: 700, lineHeight: 1.35 }}>{video.title}</div>
+                          <div className={styles.cardSub}>{video.channel}</div>
                         </div>
-                        <span className={`${styles.badge} ${enabled ? styles.badgeEmerald : ""}`}>
-                          {enabled ? "ON" : "OFF"}
-                        </span>
+                        {active ? <span className={`${styles.badge} ${styles.badgeAccent}`}>Now</span> : null}
                       </button>
                     );
                   })}
                 </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+              ) : (
+                <div style={{ display: "grid", gap: "10px" }}>
+                  <input
+                    type="text"
+                    className={styles.input}
+                    placeholder="Search channels…"
+                    value={channelQuery}
+                    onChange={(e) => setChannelQuery(e.target.value)}
+                  />
+                  <div className={styles.list}>
+                    {filteredChannels.slice(0, 60).map((ch) => {
+                      const enabled = ch.enabled !== false;
+                      return (
+                        <button
+                          key={ch.channelId || ch.id}
+                          type="button"
+                          className={styles.listRow}
+                          onClick={() => toggleChannelEnabled?.(ch.channelId || ch.id)}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: "13px", fontWeight: 700 }}>{ch.name}</div>
+                            <div className={styles.cardSub}>{ch.handle || ch.category}</div>
+                          </div>
+                          <span className={`${styles.badge} ${enabled ? styles.badgeEmerald : ""}`}>
+                            {enabled ? "ON" : "OFF"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 }
