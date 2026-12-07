@@ -57,7 +57,15 @@ function loadPlayerApi(signal) {
 }
 
 function newPlayback(videoId = "") {
-  return { videoId, playing: false, sample: null, triedMuted: false, playingSince: 0, startPosition: 0 };
+  return {
+    videoId,
+    playing: false,
+    sample: null,
+    triedMuted: false,
+    playingSince: 0,
+    startPosition: 0,
+    loadedAt: performance.now(),
+  };
 }
 
 export function useShortsPlayer(
@@ -164,7 +172,8 @@ export function useShortsPlayer(
       }
     }
 
-    function applyCaptionsPreference(player) {
+    function applyCaptionsPreference(player, { force = false } = {}) {
+      if (!captionsRef.current && !force) return;
       try {
         if (captionsRef.current) {
           player.loadModule?.("captions");
@@ -390,9 +399,16 @@ export function useShortsPlayer(
       }
       player.loadVideoById(videoId);
     } else if (!document.hidden) {
+      // Skip calling playVideo() if loadVideoNow() just called loadVideoById() for this video;
+      // firing playVideo() while YouTube is still UNSTARTED wakes YouTube's play/pause HUD overlay.
+      const recentlyLoaded = performance.now() - (playbackRef.current.loadedAt || 0) < 3500;
       const playerState = player.getPlayerState?.();
       const state = window.YT?.PlayerState;
-      if (state && playerState !== state.PLAYING && playerState !== state.BUFFERING) {
+      if (
+        !recentlyLoaded &&
+        state &&
+        (playerState === state.PAUSED || playerState === state.CUED || playerState === state.ENDED)
+      ) {
         if (soundRef.current) {
           if (player.getVolume?.() === 0) player.setVolume(100);
           player.unMute?.();
@@ -420,7 +436,7 @@ export function useShortsPlayer(
       if (stillPlaying && playback.videoId && playback.playingSince) {
         const position = playerRef.current?.getCurrentTime?.() || 0;
         const elapsedSincePlay = performance.now() - playback.playingSince;
-        if (position - playback.startPosition >= 0.45 || position >= 0.5 || elapsedSincePlay >= 650) {
+        if (position - playback.startPosition >= 0.2 || position >= 0.25 || elapsedSincePlay >= 380) {
           const idToReveal = playback.videoId;
           setRevealedVideoId((current) => (current === idToReveal ? current : idToReveal));
         }
