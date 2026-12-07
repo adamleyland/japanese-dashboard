@@ -55,27 +55,116 @@ function readPreferences(key) {
   };
 }
 
-function spreadCreators(videos) {
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "you", "your", "are", "how", "what",
+  "why", "when", "where", "who", "shorts", "short", "japanese", "japan", "video", "youtube",
+  "日本語", "ショート", "切り抜き", "動画",
+]);
+
+function extractTitleKeywords(title) {
+  const normalized = String(title || "").normalize("NFKC").toLowerCase();
+  const tokens = normalized.match(/[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf]{2,}|[a-z0-9]{3,}/g) || [];
+  const unique = [];
+  const seen = new Set();
+  for (const token of tokens) {
+    if (STOP_WORDS.has(token) || seen.has(token)) continue;
+    seen.add(token);
+    unique.push(token);
+    if (unique.length >= 8) break;
+  }
+  return unique;
+}
+
+function summarizeLikedSignals(interests = []) {
+  const channelScores = new Map();
+  const topicScores = new Map();
+  interests.forEach((item, idx) => {
+    const recencyWeight = Math.max(0.35, 1 - idx * 0.03);
+    if (item?.channelId && /^UC[\w-]{22}$/.test(item.channelId)) {
+      channelScores.set(item.channelId, (channelScores.get(item.channelId) || 0) + recencyWeight);
+    }
+    if (item?.topic && item.topic !== "Subscribed") {
+      topicScores.set(item.topic, (topicScores.get(item.topic) || 0) + recencyWeight);
+    }
+  });
+  const likedChannels = [...channelScores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => id)
+    .slice(0, 20);
+  const likedTopics = [...topicScores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([topic]) => topic)
+    .slice(0, 10);
+  return { likedChannels, likedTopics };
+}
+
+function spreadCreatorsAndTopics(videos) {
   const pool = [...videos];
   const ordered = [];
   let lastCreator = "";
+  let lastTopic = "";
+  let sameTopicStreak = 0;
   while (pool.length) {
-    const nextIndex = pool.findIndex((video) => creatorKey(video) !== lastCreator);
+    let nextIndex = pool.findIndex(
+      (video) =>
+        creatorKey(video) !== lastCreator &&
+        (sameTopicStreak < 2 || !video.topic || video.topic !== lastTopic),
+    );
+    if (nextIndex < 0) {
+      nextIndex = pool.findIndex((video) => creatorKey(video) !== lastCreator);
+    }
     const chosen = pool.splice(nextIndex >= 0 ? nextIndex : 0, 1)[0];
     ordered.push(chosen);
     lastCreator = creatorKey(chosen);
+    if (chosen.topic && chosen.topic === lastTopic) {
+      sameTopicStreak += 1;
+    } else {
+      lastTopic = chosen.topic || "";
+      sameTopicStreak = 1;
+    }
   }
   return ordered;
 }
 
 function rankVideos(videos, { seen, interests }, subscribedSet = new Set()) {
   const seenRank = new Map(seen.map((id, index) => [id, index]));
+  const likedKeywordWeights = new Map();
+  const likedTopicWeights = new Map();
+  const likedCreatorWeights = new Map();
+  const likedChannelWeights = new Map();
+
+  (interests || []).forEach((item, idx) => {
+    const recency = Math.max(0.35, 1 - idx * 0.035);
+    const cKey = creatorKey(item);
+    if (cKey) likedCreatorWeights.set(cKey, (likedCreatorWeights.get(cKey) || 0) + recency);
+    if (item?.channelId) {
+      likedChannelWeights.set(item.channelId, (likedChannelWeights.get(item.channelId) || 0) + recency);
+    }
+    if (item?.topic) {
+      likedTopicWeights.set(item.topic, (likedTopicWeights.get(item.topic) || 0) + recency);
+    }
+    const itemKeywords = Array.isArray(item?.keywords) && item.keywords.length
+      ? item.keywords
+      : extractTitleKeywords(item?.title);
+    for (const kw of itemKeywords) {
+      likedKeywordWeights.set(kw, (likedKeywordWeights.get(kw) || 0) + recency);
+    }
+  });
+
   const score = (video) => {
-    const interestScore = interests.reduce((total, item) => total +
-      (creatorKey(item) === creatorKey(video) ? 3 : 0) + (item.topic === video.topic ? 1 : 0), 0);
-    const subscribedBonus = video.subscribed || subscribedSet.has(video.channelId) ? 2.5 : 0;
+    const cKey = creatorKey(video);
+    const creatorAffinity = Math.min(9, (likedCreatorWeights.get(cKey) || 0) * 4.5);
+    const channelAffinity = Math.min(9, (likedChannelWeights.get(video.channelId) || 0) * 4.5);
+    const topicAffinity = Math.min(8, (likedTopicWeights.get(video.topic) || 0) * 2.2);
+    const titleKeywords = extractTitleKeywords(video.title);
+    let keywordAffinity = 0;
+    for (const kw of titleKeywords) {
+      keywordAffinity += (likedKeywordWeights.get(kw) || 0) * 1.4;
+    }
+    keywordAffinity = Math.min(5, keywordAffinity);
+    const subscribedBonus = video.subscribed || subscribedSet.has(video.channelId) ? 2.0 : 0;
     const freshBonus = starterVideos.has(video.id) ? 0 : 1.5;
-    return interestScore + subscribedBonus + freshBonus;
+    return Math.max(creatorAffinity, channelAffinity) + topicAffinity + keywordAffinity + subscribedBonus + freshBonus;
   };
 
   const unseen = [];
@@ -85,10 +174,40 @@ function rankVideos(videos, { seen, interests }, subscribedSet = new Set()) {
     else unseen.push(video);
   }
 
-  unseen.sort((first, second) => score(second) - score(first));
+  const scoredUnseen = unseen.map((video) => ({
+    video,
+    affinity: score(video),
+    jitter: Math.random() * 0.6,
+  }));
+
+  // When the user has liked videos, blend personalized picks (3:1) with fresh exploration clips
+  // from other topics/creators so the feed stays both tailored and varied.
+  let orderedUnseen;
+  if (interests?.length && scoredUnseen.length > 8) {
+    const preferred = scoredUnseen
+      .filter((entry) => entry.affinity >= 3.5)
+      .sort((a, b) => (b.affinity + b.jitter) - (a.affinity + a.jitter))
+      .map((entry) => entry.video);
+    const explore = scoredUnseen
+      .filter((entry) => entry.affinity < 3.5)
+      .sort((a, b) => (b.affinity + b.jitter * 2) - (a.affinity + a.jitter * 2))
+      .map((entry) => entry.video);
+    const blended = [];
+    let p = 0;
+    let e = 0;
+    while (p < preferred.length || e < explore.length) {
+      for (let i = 0; i < 3 && p < preferred.length; i += 1) blended.push(preferred[p++]);
+      if (e < explore.length) blended.push(explore[e++]);
+    }
+    orderedUnseen = spreadCreatorsAndTopics(blended);
+  } else {
+    scoredUnseen.sort((a, b) => (b.affinity + b.jitter) - (a.affinity + a.jitter));
+    orderedUnseen = spreadCreatorsAndTopics(scoredUnseen.map((entry) => entry.video));
+  }
+
   previouslySeen.sort((first, second) => (seenRank.get(second.id) ?? 0) - (seenRank.get(first.id) ?? 0));
 
-  return [...spreadCreators(unseen), ...spreadCreators(previouslySeen)];
+  return [...orderedUnseen, ...spreadCreatorsAndTopics(previouslySeen)];
 }
 
 function mergeVideos(existing, incoming) {
@@ -139,7 +258,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
   const channelsKey = enabledChannelIds.join(",");
 
   const storageKey = `jp_japanese_shorts_v1:${userId || "local"}`;
-  const cacheKey = `${storageKey}:catalogue_v2`;
+  const cacheKey = `${storageKey}:catalogue_v3`;
   const avatarCacheKey = `${storageKey}:avatars`;
   const timerKey = `${storageKey}:timer`;
   const [preferences, setPreferences] = useState(() => readPreferences(storageKey));
@@ -162,7 +281,6 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor(Number(readStorage(timerKey)) || 0)));
   const [hiddenToast, setHiddenToast] = useState(null);
   const [infoVideoId, setInfoVideoId] = useState("");
-  const [userPausedVideoId, setUserPausedVideoId] = useState("");
   const [heartBurst, setHeartBurst] = useState(0);
   const elapsedRef = useRef(seconds);
   const exitRef = useRef(null);
@@ -177,6 +295,7 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
   const lastTap = useRef(null);
   const closedRef = useRef(false);
   const currentVideoIdRef = useRef("");
+  const fetchedSimilarKeysRef = useRef(new Set());
 
   const queue = catalogue.filter((video) => !isBlocked(video, preferences.blocked) && !unavailable.has(video.id));
   const index = Math.max(0, queue.findIndex((video) => video.id === videoId));
@@ -307,11 +426,14 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
 
     async function refill() {
       try {
+        const { likedChannels, likedTopics } = summarizeLikedSignals(preferencesRef.current.interests);
         const response = await fetch("/api/youtube/shorts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             channels: enabledChannelIds,
+            likedChannels,
+            likedTopics,
             batch: activeCursor.batch,
             round: activeCursor.round,
             pageTokens: activeCursor.pageTokens,
@@ -391,8 +513,6 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
 
   function handleTogglePlayback() {
     if (!current) return;
-    if (isPlaying) setUserPausedVideoId(current.id);
-    else setUserPausedVideoId("");
     togglePlayback();
   }
 
@@ -408,7 +528,6 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     window.clearTimeout(tapTimer.current);
     window.clearTimeout(infoTimer.current);
     setInfoVideoId("");
-    setUserPausedVideoId("");
     if (status === "unavailable") setUnavailable((blocked) => new Set([...blocked, current.id]));
     else if (isPlaying || hasStarted) rememberSeen(current.id);
     loadVideoNow(target.id);
@@ -454,7 +573,6 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     window.clearTimeout(toastTimer.current);
     setMenuOpen(false);
     setInfoVideoId("");
-    setUserPausedVideoId("");
     setHiddenToast(null);
     pausePlayback();
     if (current && (isPlaying || hasStarted)) rememberSeen(current.id);
@@ -507,12 +625,81 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     }, 80);
   }
 
+  function fetchMoreLikeVideo(likedVideo, nextPreferences) {
+    if (!likedVideo) return;
+    const dedupeKey = `${likedVideo.channelId || ""}|${likedVideo.topic || ""}`;
+    if (!dedupeKey || fetchedSimilarKeysRef.current.has(dedupeKey)) return;
+    fetchedSimilarKeysRef.current.add(dedupeKey);
+
+    const { likedChannels, likedTopics } = summarizeLikedSignals(nextPreferences.interests);
+    void fetch("/api/youtube/shorts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "similar",
+        channels: enabledChannelIds,
+        seedChannelId: likedVideo.channelId || "",
+        seedTopic: likedVideo.topic || "",
+        likedChannels,
+        likedTopics,
+      }),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => {
+        if (!payload) return;
+        if (payload.avatars && typeof payload.avatars === "object" && Object.keys(payload.avatars).length) {
+          setFetchedAvatars((previousAvatars) => {
+            const mergedAvatars = { ...previousAvatars, ...payload.avatars };
+            writeStorage(avatarCacheKey, mergedAvatars);
+            return mergedAvatars;
+          });
+        }
+        if (Array.isArray(payload.videos) && payload.videos.length) {
+          setCatalogue((previousCatalogue) => {
+            const merged = mergeVideos(previousCatalogue, payload.videos);
+            const activeId = currentVideoIdRef.current || previousCatalogue[0]?.id;
+            const currentPos = previousCatalogue.findIndex((video) => video.id === activeId);
+            if (currentPos < 0) {
+              return rankVideos(merged, preferencesRef.current, enabledChannelSet);
+            }
+            const head = previousCatalogue.slice(0, currentPos + 1);
+            const headIds = new Set(head.map((video) => video.id));
+            const tail = merged.filter((video) => !headIds.has(video.id));
+            return [...head, ...rankVideos(tail, preferencesRef.current, enabledChannelSet)];
+          });
+
+          const cached = readStorage(cacheKey);
+          const cacheIsFresh = Date.now() - cached?.at < VIDEO_CACHE_MS && Array.isArray(cached.videos);
+          writeStorage(cacheKey, {
+            at: cacheIsFresh ? cached.at : Date.now(),
+            videos: mergeVideos(cacheIsFresh ? cached.videos : [], payload.videos).slice(-1500),
+          });
+        }
+      })
+      .catch(() => {
+        fetchedSimilarKeysRef.current.delete(dedupeKey);
+      });
+  }
+
   function likeCurrent(allowUnlike = false) {
     if (!current || (liked && !allowUnlike)) return;
+    const isAddingLike = !liked;
     const nextPreferences = savePreferences((previousPrefs) => ({
       ...previousPrefs,
-      interests: liked ? previousPrefs.interests.filter((item) => item.id !== current.id)
-        : [{ id: current.id, creator: current.creator, topic: current.topic }, ...previousPrefs.interests].slice(0, 200),
+      interests: liked
+        ? previousPrefs.interests.filter((item) => item.id !== current.id)
+        : [
+            {
+              id: current.id,
+              creator: current.creator,
+              channelId: current.channelId || "",
+              topic: current.topic || "",
+              title: current.title || "",
+              keywords: extractTitleKeywords(current.title),
+              likedAt: Date.now(),
+            },
+            ...previousPrefs.interests,
+          ].slice(0, 200),
     }));
     setVideoId(current.id);
     setCatalogue((previousCatalogue) => {
@@ -522,6 +709,9 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
         ...rankVideos(previousCatalogue.slice(position), nextPreferences, enabledChannelSet),
       ];
     });
+    if (isAddingLike) {
+      fetchMoreLikeVideo(current, nextPreferences);
+    }
   }
 
   function hideCreator() {
@@ -610,7 +800,6 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
     : "";
   const currentAvatarUrl = rawAvatarUrl && !failedAvatarUrls.has(rawAvatarUrl) ? rawAvatarUrl : "";
   const infoVisible = open && Boolean(current && infoVideoId === current.id);
-  const showUserPauseBadge = open && Boolean(current && userPausedVideoId === current.id && !isPlaying);
 
   if (typeof document === "undefined") return null;
 
@@ -648,11 +837,6 @@ export default function ShortsFeed({ ref, open = true, userId, onClose, onBankTi
                     onPointerUp={handleVideoPointerUp}
                     onPointerCancel={() => { tapPointer.current = null; }}
                   />
-                )}
-                {showUserPauseBadge && (
-                  <div className={styles.pauseBadge} aria-hidden="true">
-                    <Play size={30} fill="currentColor" />
-                  </div>
                 )}
                 {heartBurst > 0 && (
                   <div key={heartBurst} className={styles.heartBurst} aria-hidden="true">

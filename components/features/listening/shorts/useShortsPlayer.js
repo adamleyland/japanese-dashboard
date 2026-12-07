@@ -420,7 +420,7 @@ export function useShortsPlayer(
       if (stillPlaying && playback.videoId && playback.playingSince) {
         const position = playerRef.current?.getCurrentTime?.() || 0;
         const elapsedSincePlay = performance.now() - playback.playingSince;
-        if (position - playback.startPosition >= 0.2 || position >= 0.25 || elapsedSincePlay >= 420) {
+        if (position - playback.startPosition >= 0.45 || position >= 0.5 || elapsedSincePlay >= 650) {
           const idToReveal = playback.videoId;
           setRevealedVideoId((current) => (current === idToReveal ? current : idToReveal));
         }

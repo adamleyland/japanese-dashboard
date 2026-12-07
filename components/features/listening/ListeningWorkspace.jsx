@@ -397,8 +397,11 @@ export default function ListeningWorkspace({
         aria-label="Refresh queue"
         title="Refresh queue"
       >
-        <RefreshCcw size={isMobile ? 18 : 12} />
-        {!isMobile ? "Refresh queue" : null}
+        <RefreshCcw
+          size={isMobile ? 18 : 12}
+          className={isRefreshingQueue ? "animate-spin" : undefined}
+        />
+        {!isMobile ? (isRefreshingQueue ? "Refreshing…" : "Refresh queue") : null}
       </button>
     </div>
   );

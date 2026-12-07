@@ -266,7 +266,8 @@ async function getAccount(request, user) {
   const requestReason = requestUrl.searchParams.get("reason") || "unknown";
   if (requestReason === "google-auth-return") clearCachedAccountBundle(user.id);
   const queueOptions = {
-    selectedChannelIds: parseCsvParam(requestUrl.searchParams, "selectedChannelIds", 100),
+    selectedChannelIds: parseCsvParam(requestUrl.searchParams, "selectedChannelIds", 250),
+    excludedChannelIds: parseCsvParam(requestUrl.searchParams, "excludedChannelIds", 250),
     excludeVideoIds: parseCsvParam(requestUrl.searchParams, "excludeVideoIds", 100),
     recentVideoIds: parseCsvParam(requestUrl.searchParams, "recentVideoIds", 100),
     preferredChannelIds: parseCsvListParam(requestUrl.searchParams, "preferredChannelIds", 100),
@@ -337,7 +338,13 @@ async function getAccount(request, user) {
       };
     }
 
-    if (inflightAccountBundleRequests.get(cacheKey) === responsePromise && !response.payload.quotaExceeded) {
+    const shouldUpdateCache =
+      !response.payload.quotaExceeded &&
+      (inflightAccountBundleRequests.get(cacheKey) === responsePromise ||
+        ((requestReason === "manual_queue_refresh" || requestReason === "end_of_queue") &&
+          Array.isArray(response.payload.accountVideos) &&
+          response.payload.accountVideos.length > 0));
+    if (shouldUpdateCache) {
       writeCachedAccountBundle(user.id, response.payload);
     }
 

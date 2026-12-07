@@ -789,6 +789,7 @@ export function YoutubeSessionProvider({ children }) {
     reason = "refresh",
     caller = "unknown",
     selectedChannelIds = [],
+    excludedChannelIds = [],
     excludeVideoIds = [],
     recentVideoIds = [],
     preferredChannelIds = [],
@@ -798,6 +799,9 @@ export function YoutubeSessionProvider({ children }) {
     requestUrl.searchParams.set("reason", reason);
     if (selectedChannelIds.length) {
       requestUrl.searchParams.set("selectedChannelIds", selectedChannelIds.join(","));
+    }
+    if (excludedChannelIds.length) {
+      requestUrl.searchParams.set("excludedChannelIds", excludedChannelIds.join(","));
     }
     if (excludeVideoIds.length) {
       requestUrl.searchParams.set("excludeVideoIds", excludeVideoIds.join(","));
@@ -884,7 +888,7 @@ export function YoutubeSessionProvider({ children }) {
       const requestVersion = accountRequestVersionRef.current;
       try {
         const currentSnapshotState = stateRef.current;
-        const selectedChannelIds =
+        const rawSelectedChannelIds =
           Array.isArray(options.selectedChannelIds) && options.selectedChannelIds.length
             ? options.selectedChannelIds
             : currentSnapshotState.accountProfile || currentSnapshotState.wasConnected
@@ -893,10 +897,19 @@ export function YoutubeSessionProvider({ children }) {
                   .map((channel) => channel.channelId || channel.id)
                   .filter(Boolean)
               : [];
+        const selectedChannelIds = rawSelectedChannelIds.filter((channelId) =>
+          /^UC[\w-]{22}$/.test(String(channelId || "")),
+        );
+        const excludedChannelIds = (
+          Array.isArray(options.excludedChannelIds)
+            ? options.excludedChannelIds
+            : currentSnapshotState.excludedChannelIds || []
+        ).filter((channelId) => /^UC[\w-]{22}$/.test(String(channelId || "")));
         const snapshot = await fetchYoutubeAccountSnapshot({
           reason: options.reason || "refresh",
           caller: options.caller || "YoutubeSessionProvider.refreshYoutubeAccountData",
           selectedChannelIds,
+          excludedChannelIds,
           excludeVideoIds: Array.isArray(options.excludeVideoIds) ? options.excludeVideoIds : [],
           recentVideoIds: Array.isArray(options.recentVideoIds) ? options.recentVideoIds : [],
           preferredChannelIds: Array.isArray(options.preferredChannelIds)
@@ -1408,14 +1421,21 @@ export function YoutubeSessionProvider({ children }) {
       preferredVideoIds = [],
     } = {}) => {
       const currentState = stateRef.current;
-      const selectedChannelIds = currentState.subscribedChannels
-        .filter((channel) => channel.enabled !== false)
-        .map((channel) => channel.channelId || channel.id)
-        .filter(Boolean);
+      const hasConnectedChannels = Boolean(currentState.accountProfile || currentState.wasConnected);
+      const selectedChannelIds = hasConnectedChannels
+        ? currentState.subscribedChannels
+            .filter((channel) => channel.enabled !== false)
+            .map((channel) => channel.channelId || channel.id)
+            .filter((channelId) => /^UC[\w-]{22}$/.test(String(channelId || "")))
+        : [];
+      const excludedChannelIds = (currentState.excludedChannelIds || []).filter((channelId) =>
+        /^UC[\w-]{22}$/.test(String(channelId || "")),
+      );
 
       console.info("[YouTube Queue] Requesting fresh queue", {
         reason,
         selectedChannelCount: selectedChannelIds.length,
+        excludedChannelCount: excludedChannelIds.length,
         currentQueueVideoCount: currentVideoIds.length,
         recentVideoCount: recentVideoIds.length,
         preferredChannelCount: preferredChannelIds.length,
@@ -1428,6 +1448,7 @@ export function YoutubeSessionProvider({ children }) {
         preserveSelectedVideo: false,
         reason,
         selectedChannelIds,
+        excludedChannelIds,
         excludeVideoIds: currentVideoIds,
         recentVideoIds,
         preferredChannelIds,

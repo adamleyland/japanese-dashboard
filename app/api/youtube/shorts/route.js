@@ -6,25 +6,61 @@ import { japaneseShorts } from "@/data/japaneseShorts";
 
 const BATCH_SIZE = 6;
 const MAX_USER_CHANNELS = 120;
+const MAX_ROUNDS = 6;
 const AVATAR_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const channelAvatarCache = new Map();
 
-// Native Japanese creators posting regular spoken Japanese Shorts across comedy, food, variety, gaming, and culture.
+// Verified native Japanese creators posting regular spoken Japanese Shorts across comedy, food,
+// variety, gaming, travel, culture, music, vlog, lifestyle, animals, and Japanese learning.
 const nativeJapaneseChannels = [
-  ["UCQ_MqAw18jFTlBB-f8BP7dw", "Variety"],     // QuizKnock
-  ["UChwgNUWPM-ksOP3BbfQHS5Q", "Comedy"],      // ジャルジャルタワー
-  ["UCIR2mQ77wHrLMreV45nYhgw", "Comedy"],      // かまいたちチャンネル
-  ["UCaPJaMy0_OZlNjq7BVyTnkA", "Variety"],     // 佐久間宣行のNOBROCK TV
-  ["UCW01sMEVYQdhcvkrhbxdBpw", "Food"],        // 料理研究家リュウジのバズレシピ
+  // Variety & Entertainment
+  ["UCQ_MqAw18jFTlBB-f8BP7dw", "Variety"],       // QuizKnock
+  ["UCaPJaMy0_OZlNjq7BVyTnkA", "Variety"],       // 佐久間宣行のNOBROCK TV
+  ["UCpOjLndjOqMoffA-fr8cbKA", "Variety"],       // 水溜りボンド
+  ["UCibEhpu5HP45-w7Bq1ZIulw", "Variety"],       // Fischer's-フィッシャーズ-
+  ["UCRxPrFmRHsXGWfAyE6oqrPQ", "Variety"],       // コムドット
   ["UCutJqz56653xV2wwSvut_hQ", "Entertainment"], // 東海オンエア
-  ["UCaak9sggUeIBPOd8iK_BXcQ", "Food"],        // きまぐれクック
-  ["UCZf__ehlCEBPop-_sldpBUQ", "Vlog"],        // HikakinTV
   ["UCgMPP6RRjktV7krOfyUewqw", "Entertainment"], // はじめしゃちょー
-  ["UCPSx50w7WavmAXmYowlhNWQ", "Culture"],     // TAKASHii
-  ["UCMJiPpN_09F0aWpQrgbc_qg", "Gaming"],      // キヨ。
-  ["UCzXjPL7zo0bxhOYDxLJ9YEg", "Gaming"],      // ポッキー
-  ["UCFo4kqllbcQ4nV83WCyraiw", "Culture"],     // 中田敦彦のYouTube大学
-  ["UCf-wG6PlxW7rpixx1tmODJw", "Comedy"],      // ジャルジャルアイランド
+  // Comedy
+  ["UChwgNUWPM-ksOP3BbfQHS5Q", "Comedy"],        // ジャルジャルタワー
+  ["UCIR2mQ77wHrLMreV45nYhgw", "Comedy"],        // かまいたちチャンネル
+  ["UCpGpA7mSYmNJjLiJxKso5QA", "Comedy"],        // しもふりチューブ
+  ["UC642pLj4GXSj-0Ybdx3ytmA", "Comedy"],        // カジサック KAJISAC
+  ["UCf-wG6PlxW7rpixx1tmODJw", "Comedy"],        // ジャルジャルアイランド
+  // Food & Cooking
+  ["UCW01sMEVYQdhcvkrhbxdBpw", "Food"],          // 料理研究家リュウジのバズレシピ
+  ["UCaak9sggUeIBPOd8iK_BXcQ", "Food"],          // きまぐれクック
+  ["UC3p5OTQsMEnmZktWUkw_Y0A", "Food"],          // Koh Kentetsu Kitchen
+  ["UCXcjvt8cOfwtcqaMeE7-hqA", "Food"],          // SUSURU TV.
+  ["UCbCJmNKAL85O1VFeD6Wj60g", "Food"],          // Bayashi TV
+  ["UC1JMhM9TJT7yMLx8ZtbDO8g", "Food"],          // 大石結花
+  // Gaming & VTubers
+  ["UCzXjPL7zo0bxhOYDxLJ9YEg", "Gaming"],        // ポッキー
+  ["UCX1xppLvuj03ubLio8jslyA", "Gaming"],        // HikakinGames
+  ["UCSFCh5NL4qXrAy9u-u2lX3g", "Gaming"],        // Kuzuha Channel
+  ["UC1DCedRgGHBdm81E1llLhOQ", "Gaming"],        // 兎田ぺこら
+  ["UCkIimWZ9gBJRamKF0rmPU8w", "Gaming"],        // 天宮 こころ
+  ["UCD-miitqNY3nyukJ4Fnf4_A", "Gaming"],        // 月ノ美兎
+  // Travel & Vlog
+  ["UCZf__ehlCEBPop-_sldpBUQ", "Vlog"],          // HikakinTV
+  ["UCIOk-Q5kyDtSRaTIW7hIsng", "Vlog"],          // 平成フラミンゴ
+  ["UCixD9UbKvDxzGNiPC_fgHyA", "Travel"],        // Paolo fromTOKYO
+  ["UCNIXUCzBMXoWu69iDOtbx5A", "Travel"],        // Nomad Push
+  // Culture & Learning
+  ["UCPSx50w7WavmAXmYowlhNWQ", "Culture"],       // TAKASHii
+  ["UCFo4kqllbcQ4nV83WCyraiw", "Culture"],       // 中田敦彦のYouTube大学
+  ["UCSX0NhNdBA-ZnEFkYFzdw4A", "Culture"],       // Dogen
+  ["UCSbH_BPR_AoARW6RDYLlLog", "Daily life"],    // Speak Japanese Naturally
+  ["UCBSyd8tXJoEJKIXfrwkPdbA", "Expressions"],   // Japanese Ammo with Misa
+  ["UCrOSvD4kmjTXzR7ov5zwT-A", "Conversation"],  // Meshclass 日本語
+  // Music
+  ["UC9zY_E8mcAo_Oq772LEZq8Q", "Music"],         // THE FIRST TAKE
+  ["UCvpredjG93ifbCP1Y77JyFA", "Music"],         // YOASOBI
+  ["UCUCeZaZeJbEYAAzvMgrKOPQ", "Music"],         // 米津玄師
+  ["UCln9P4Qm3-EAY4aiEPmRwEA", "Music"],         // Ado
+  // Lifestyle & Animals
+  ["UCw7HTQv0F4CB9zGRhqosYsg", "Lifestyle"],     // Marina Takewaki
+  ["UCQwug8A0MnUy5sILT1KMEIg", "Animals"],       // 柴犬りんご郎
 ];
 
 const defaultPlaylists = [
@@ -172,8 +208,58 @@ function normalizeChannelIds(rawChannels) {
   return unique;
 }
 
-function buildSources(userChannelIds) {
+function normalizeTopics(rawTopics) {
+  const list = Array.isArray(rawTopics)
+    ? rawTopics
+    : String(rawTopics || "").split(",");
+  const unique = [];
   const seen = new Set();
+  for (const entry of list) {
+    const topic = String(entry || "").trim();
+    if (!topic || seen.has(topic)) continue;
+    seen.add(topic);
+    unique.push(topic);
+    if (unique.length >= 20) break;
+  }
+  return unique;
+}
+
+function spreadByTopic(sources) {
+  const byTopic = new Map();
+  for (const source of sources) {
+    const key = source.topic || "Japanese";
+    if (!byTopic.has(key)) byTopic.set(key, []);
+    byTopic.get(key).push(source);
+  }
+  const groups = [...byTopic.values()];
+  const ordered = [];
+  let maxLen = groups.reduce((max, group) => Math.max(max, group.length), 0);
+  for (let offset = 0; offset < maxLen; offset += 1) {
+    for (const group of groups) {
+      if (group[offset]) ordered.push(group[offset]);
+    }
+  }
+  return ordered;
+}
+
+function buildSources(userChannelIds, { likedChannels = [], likedTopics = [] } = {}) {
+  const seen = new Set();
+  const likedTopicRank = new Map(likedTopics.map((topic, index) => [topic, index]));
+
+  const likedChannelSources = [];
+  for (const id of likedChannels) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const nativeMatch = nativeJapaneseChannels.find(([nativeId]) => nativeId === id);
+    const topic = nativeMatch?.[1] || starterChannelTopics.get(id) || "Liked";
+    likedChannelSources.push({
+      id,
+      topic,
+      channel: true,
+      fromSubscribed: userChannelIds.includes(id),
+    });
+  }
+
   const userSources = [];
   for (const id of userChannelIds) {
     if (seen.has(id)) continue;
@@ -181,16 +267,22 @@ function buildSources(userChannelIds) {
     userSources.push({ id, topic: "Subscribed", channel: true, fromSubscribed: true });
   }
 
-  const discoverSources = [];
+  const preferredDiscover = [];
+  const exploreDiscover = [];
+  const pushDiscover = (source) => {
+    if (likedTopicRank.has(source.topic)) preferredDiscover.push(source);
+    else exploreDiscover.push(source);
+  };
+
   for (const [id, topic] of nativeJapaneseChannels) {
     if (seen.has(id)) continue;
     seen.add(id);
-    discoverSources.push({ id, topic, channel: true, fromSubscribed: false });
+    pushDiscover({ id, topic, channel: true, fromSubscribed: false });
   }
   for (const [id, topic] of starterChannelTopics) {
     if (seen.has(id)) continue;
     seen.add(id);
-    discoverSources.push({ id, topic, channel: true, fromSubscribed: false });
+    pushDiscover({ id, topic, channel: true, fromSubscribed: false });
   }
 
   const envPlaylistIds = getOptionalServerEnv("YOUTUBE_SHORTS_PLAYLIST_IDS")
@@ -202,22 +294,108 @@ function buildSources(userChannelIds) {
   for (const [id, topic] of playlistSources) {
     if (seen.has(id)) continue;
     seen.add(id);
-    discoverSources.push({ id, topic, channel: false, fromSubscribed: false });
+    pushDiscover({ id, topic, channel: false, fromSubscribed: false });
   }
 
-  // Interleave user-selected channels (2:1) with native Japanese channels so the feed mixes both immediately.
-  const combined = [];
-  let userIndex = 0;
-  let discoverIndex = 0;
-  while (userIndex < userSources.length || discoverIndex < discoverSources.length) {
-    for (let count = 0; count < 2 && userIndex < userSources.length; count += 1) {
-      combined.push(userSources[userIndex++]);
+  // Sort preferred topics by how strongly/recently the user liked them, then spread across topics.
+  preferredDiscover.sort(
+    (a, b) => (likedTopicRank.get(a.topic) ?? 99) - (likedTopicRank.get(b.topic) ?? 99),
+  );
+  const spacedPreferred = spreadByTopic(preferredDiscover);
+  const spacedExplore = spreadByTopic(exploreDiscover);
+
+  // Mix preferred-topic channels (2:1) with unexplored topics so variety stays high.
+  const discoverSources = [];
+  let prefIdx = 0;
+  let expIdx = 0;
+  while (prefIdx < spacedPreferred.length || expIdx < spacedExplore.length) {
+    for (let c = 0; c < 2 && prefIdx < spacedPreferred.length; c += 1) {
+      discoverSources.push(spacedPreferred[prefIdx++]);
     }
-    if (discoverIndex < discoverSources.length) {
+    if (expIdx < spacedExplore.length) {
+      discoverSources.push(spacedExplore[expIdx++]);
+    }
+  }
+
+  // Interleave liked creators, user-selected channels, and diverse discover channels.
+  const combined = [...likedChannelSources.slice(0, 4)];
+  const remainingLiked = likedChannelSources.slice(4);
+  const primaryPool = [...remainingLiked, ...userSources];
+  let primaryIndex = 0;
+  let discoverIndex = 0;
+  while (primaryIndex < primaryPool.length || discoverIndex < discoverSources.length) {
+    if (primaryIndex < primaryPool.length) {
+      combined.push(primaryPool[primaryIndex++]);
+    }
+    for (let count = 0; count < 2 && discoverIndex < discoverSources.length; count += 1) {
       combined.push(discoverSources[discoverIndex++]);
     }
   }
   return combined;
+}
+
+async function handleSimilarShortsRequest(user, payload) {
+  const seedChannelId = String(payload.seedChannelId || "").trim();
+  const seedTopic = String(payload.seedTopic || "").trim();
+  const userChannelSet = new Set(normalizeChannelIds(payload.channels));
+  const targetSources = [];
+  const seen = new Set();
+
+  if (/^UC[\w-]{22}$/.test(seedChannelId)) {
+    seen.add(seedChannelId);
+    targetSources.push({
+      id: seedChannelId,
+      topic: seedTopic || starterChannelTopics.get(seedChannelId) || "Liked",
+      channel: true,
+      fromSubscribed: userChannelSet.has(seedChannelId),
+    });
+  }
+
+  // Find other verified Japanese channels sharing the same topic (shuffled for discovery).
+  if (seedTopic) {
+    const topicMatches = [
+      ...nativeJapaneseChannels,
+      ...[...starterChannelTopics.entries()],
+    ].filter(([id, topic]) => topic === seedTopic && !seen.has(id));
+
+    for (let i = topicMatches.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [topicMatches[i], topicMatches[j]] = [topicMatches[j], topicMatches[i]];
+    }
+
+    for (const [id, topic] of topicMatches.slice(0, 4)) {
+      seen.add(id);
+      targetSources.push({
+        id,
+        topic,
+        channel: true,
+        fromSubscribed: userChannelSet.has(id),
+      });
+    }
+  }
+
+  if (!targetSources.length) {
+    return NextResponse.json({ videos: [], avatars: {}, next: null });
+  }
+
+  const settled = await Promise.allSettled(
+    targetSources.map((source) => fetchChannelShortsFromFeed(source)),
+  );
+  const groups = settled
+    .filter((outcome) => outcome.status === "fulfilled" && outcome.value.length)
+    .map((outcome) => outcome.value);
+
+  const rawVideos = interleaveGroups(groups);
+  const auth = await resolveApiAuth(user.id);
+  const avatars = await fetchChannelAvatars(
+    rawVideos.map((video) => video.channelId),
+    auth,
+  );
+  const videos = rawVideos.map((video) => (
+    avatars[video.channelId] ? { ...video, creatorAvatar: avatars[video.channelId] } : video
+  ));
+
+  return NextResponse.json({ videos, avatars, next: null });
 }
 
 function interleaveGroups(groups) {
@@ -315,18 +493,24 @@ async function handleShortsRequest(request, payload) {
   const { user, error } = await getRequestUser(request);
   if (error || !user) return NextResponse.json({ error: "Sign in to load Shorts." }, { status: 401 });
 
+  if (payload.mode === "similar") {
+    return handleSimilarShortsRequest(user, payload);
+  }
+
   const userChannelIds = normalizeChannelIds(payload.channels);
+  const likedChannels = normalizeChannelIds(payload.likedChannels);
+  const likedTopics = normalizeTopics(payload.likedTopics);
   const batchIndex = Number(payload.batch ?? payload.source ?? 0);
   const round = Number(payload.round ?? 0);
   const incomingPageTokens = payload.pageTokens && typeof payload.pageTokens === "object"
     ? payload.pageTokens
     : {};
 
-  const sources = buildSources(userChannelIds);
+  const sources = buildSources(userChannelIds, { likedChannels, likedTopics });
   const totalBatches = Math.ceil(sources.length / BATCH_SIZE);
   if (
     !Number.isInteger(batchIndex) || batchIndex < 0 || batchIndex >= totalBatches ||
-    !Number.isInteger(round) || round < 0 || round > 3
+    !Number.isInteger(round) || round < 0 || round > MAX_ROUNDS
   ) {
     return NextResponse.json({ error: "Invalid Shorts page." }, { status: 400 });
   }
@@ -412,7 +596,7 @@ async function handleShortsRequest(request, payload) {
     if (apiAuth.apiKey || apiAuth.accessToken) {
       next = { batch: 0, round: 1, pageTokens: nextPageTokens };
     }
-  } else if (round < 3 && Object.keys(nextPageTokens).length > 0) {
+  } else if (round < MAX_ROUNDS && Object.keys(nextPageTokens).length > 0) {
     next = { batch: 0, round: round + 1, pageTokens: nextPageTokens };
   }
 

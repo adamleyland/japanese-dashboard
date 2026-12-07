@@ -134,26 +134,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.pauseBadge {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 68px;
-  height: 68px;
-  border-radius: 999px;
-  background: rgba(15, 15, 20, 0.56);
-  color: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  padding-left: 4px;
-}
-
 .heartBurst {
   position: absolute;
   top: 50%;

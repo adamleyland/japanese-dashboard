@@ -1161,6 +1161,9 @@ export default function ListeningTab({
         preferredChannelIds: preferredYoutubeQueueHints.preferredChannelIds,
         preferredVideoIds: preferredYoutubeQueueHints.preferredVideoIds,
       });
+      const nextQueue = Array.isArray(result?.snapshot?.accountVideos)
+        ? result.snapshot.accountVideos.filter((video) => video?.id)
+        : [];
       if (result?.skipped) return;
       if (!result?.ok) {
         setQueueRefreshMessage(result?.error?.code && result.error.message
@@ -1168,11 +1171,18 @@ export default function ListeningTab({
           : "Could not refresh the queue. Try again.");
       } else if (result.quotaExceeded) {
         setQueueRefreshMessage("YouTube’s queue refresh is temporarily unavailable.");
-      } else if (!result.snapshot?.accountVideos?.some((video) => video?.id)) {
+      } else if (!nextQueue.length) {
         setQueueRefreshMessage("No new videos are available. Your current queue is still here.");
       } else {
         queueReplaced = true;
+        selectedVideoIdRef.current = nextQueue[0].id;
+        currentQueueIndexRef.current = 0;
         setQueueRefreshMessage("Queue refreshed.");
+        window.setTimeout(() => {
+          setQueueRefreshMessage((currentMessage) =>
+            currentMessage === "Queue refreshed." ? "" : currentMessage,
+          );
+        }, 3500);
       }
     } catch {
       setQueueRefreshMessage("Could not refresh the queue. Try again.");
