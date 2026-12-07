@@ -298,7 +298,7 @@ export default function KotonohaApp() {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(APP_UI_MODE_KEY, "classic");
     }
-    router.push("/");
+    router.push("/classic");
   }, [haptic, router]);
 
   const savedWordsSet = useMemo(() => {

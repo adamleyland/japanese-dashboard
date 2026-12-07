@@ -277,7 +277,7 @@ export default function MagicLinkAuth({
                     window.localStorage.setItem("jp_app_ui_mode", "v2");
                   }
                   setIsOpen(false);
-                  router.push("/v2");
+                  router.push("/");
                 }}
                 style={{
                   ...styles.primaryButton,
