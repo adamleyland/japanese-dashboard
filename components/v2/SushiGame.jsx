@@ -56,6 +56,7 @@ import {
 } from "@/lib/sushiAudio";
 import KaitenCanvas from "./KaitenCanvas";
 import KaitenExterior, { getCurrentSeason, isNightTime } from "./KaitenExterior";
+import KanaFlickKeyboard from "./KanaFlickKeyboard";
 import styles from "./Kotonoha.module.css";
 
 const BASE_ORDER_TIME_MS = 18000;
@@ -87,11 +88,16 @@ function getTodayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function toHiragana(str = "") {
+  return String(str || "").replace(/[\u30a1-\u30f6]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0x60),
+  );
+}
+
 function normalizeJp(str = "") {
-  return String(str || "")
-    .normalize("NFKC")
+  return toHiragana(String(str || "").normalize("NFKC"))
     .trim()
-    .replace(/[。、！？\s・ー]/g, "");
+    .replace(/[。、！？\s・ー()（）「」『』\[\]]/g, "");
 }
 
 function getUpgradeCost(upg, level) {
@@ -193,6 +199,7 @@ export default function SushiGame({
   const [sfxOff, setSfxOff] = useState(false);
   const [bgmOff, setBgmOff] = useState(false);
   const [autoRead, setAutoRead] = useState(true); // Toggle: play question sentence aloud before answering!
+  const [useSystemKeyboard, setUseSystemKeyboard] = useState(false); // Default to built-in 3x3 Flick Keyboard (zero OS keyboard jump!)
   const [exteriorPreviewMode, setExteriorPreviewMode] = useState(null); // null (auto) | "day" | "night"
   const [doorOpening, setDoorOpening] = useState(false);
 
@@ -936,22 +943,34 @@ export default function SushiGame({
     [stopRecording],
   );
 
-  function handleInputChange(e) {
-    const converted = convertRomajiLive(e.target.value);
+  // Check both Hiragana reading & Kanji word cleanly (works for both built-in Flick Keyboard and system keyboard)
+  function checkAndUpdateInput(nextRaw) {
+    const converted = useSystemKeyboard ? convertRomajiLive(nextRaw) : nextRaw;
     setInputValue(converted);
     if (!currentOrder || status !== "playing") return;
     const norm = normalizeJp(finalizeRomaji(converted));
-    if (norm === normalizeJp(currentOrder.word) || norm === normalizeJp(currentOrder.reading)) {
+    if (!norm) return;
+    const targetWord = normalizeJp(currentOrder.word);
+    const targetReading = normalizeJp(currentOrder.reading);
+    if (norm === targetWord || norm === targetReading) {
+      setInputValue("");
       handleServe(currentOrder);
     }
   }
 
+  function handleInputChange(e) {
+    checkAndUpdateInput(e.target.value);
+  }
+
   function handleSubmit(e) {
-    e.preventDefault();
+    e?.preventDefault?.();
     if (!currentOrder || status !== "playing") return;
     const norm = normalizeJp(finalizeRomaji(inputValue));
     if (!norm) return;
-    if (norm === normalizeJp(currentOrder.word) || norm === normalizeJp(currentOrder.reading)) {
+    const targetWord = normalizeJp(currentOrder.word);
+    const targetReading = normalizeJp(currentOrder.reading);
+    setInputValue("");
+    if (norm === targetWord || norm === targetReading) {
       handleServe(currentOrder);
     } else {
       handleSpoil(currentOrder);
@@ -1049,7 +1068,7 @@ export default function SushiGame({
           </div>
         </div>
 
-        {/* TAP THE SEASONAL TOKYO SUSHI SHOP EXTERIOR -> SLIDING DOORS OPEN & ZOOM INSIDE! */}
+        {/* BULLETPROOF FULL-BLEED 4:3 EXTERIOR CONTAINER (ZERO GAPS ON iOS SAFARI!) */}
         <motion.button
           type="button"
           whileTap={{ scale: 0.985 }}
@@ -1060,19 +1079,21 @@ export default function SushiGame({
           style={{
             position: "relative",
             width: "100%",
-            aspectRatio: "4 / 3",
+            height: 0,
+            paddingTop: "75%",
             borderRadius: "16px",
             border: "none",
             overflow: "hidden",
             cursor: "pointer",
-            padding: 0,
             margin: 0,
             display: "block",
             background: "#120c18",
             transformOrigin: "50% 74%",
           }}
         >
-          <KaitenExterior forceMode={exteriorPreviewMode} opening={doorOpening} />
+          <div style={{ position: "absolute", inset: 0 }}>
+            <KaitenExterior forceMode={exteriorPreviewMode} opening={doorOpening} />
+          </div>
         </motion.button>
 
         {/* Clear Daily Goals */}
@@ -1249,7 +1270,16 @@ export default function SushiGame({
                   </div>
 
                   {currentOrder.orderType === "describe" ? (
-                    <div style={{ fontSize: "16px", fontWeight: 800, lineHeight: 1.4, color: "#0f172a" }}>
+                    <div
+                      style={{
+                        fontSize: "15.5px",
+                        fontWeight: 800,
+                        lineHeight: 1.4,
+                        color: "#0f172a",
+                        overflowWrap: "anywhere",
+                        wordBreak: "normal",
+                      }}
+                    >
                       「{currentOrder.promptLine}」
                     </div>
                   ) : (
@@ -1570,39 +1600,112 @@ export default function SushiGame({
                       ))}
                     </div>
                   ) : inputMode === "type" ? (
-                    <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px" }}>
-                      <input
-                        ref={inputRef}
-                        type="text"
-                        value={inputValue}
-                        onChange={handleInputChange}
-                        placeholder="Type romaji or かな…"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="off"
-                        spellCheck={false}
-                        style={{
-                          flex: 1,
-                          padding: isKeyboardCompact ? "10px 12px" : "13px 14px",
-                          borderRadius: "14px",
-                          border: "2px solid rgba(251,191,36,0.55)",
-                          background: "rgba(255,255,255,0.1)",
-                          color: "#ffffff",
-                          fontSize: "20px",
-                          fontWeight: 800,
-                          textAlign: "center",
-                          outline: "none",
-                        }}
-                      />
-                      <button
-                        type="submit"
-                        className={styles.primaryBtn}
-                        style={{ padding: "0 16px", borderRadius: "14px" }}
-                        aria-label="Serve"
-                      >
-                        <Check size={20} />
-                      </button>
-                    </form>
+                    useSystemKeyboard ? (
+                      <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px" }}>
+                        <input
+                          key={currentOrder?.id || "inp"}
+                          ref={inputRef}
+                          type="text"
+                          value={inputValue}
+                          onChange={handleInputChange}
+                          placeholder="Type romaji or かな…"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          style={{
+                            flex: 1,
+                            padding: "12px 14px",
+                            borderRadius: "14px",
+                            border: "2px solid rgba(251,191,36,0.55)",
+                            background: "rgba(255,255,255,0.1)",
+                            color: "#ffffff",
+                            fontSize: "20px",
+                            fontWeight: 800,
+                            textAlign: "center",
+                            outline: "none",
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setUseSystemKeyboard(false)}
+                          style={{
+                            padding: "0 10px",
+                            borderRadius: "14px",
+                            border: "1px solid rgba(255,255,255,0.2)",
+                            background: "rgba(255,255,255,0.08)",
+                            color: "#fde047",
+                            fontSize: "12px",
+                            fontWeight: 800,
+                            cursor: "pointer",
+                          }}
+                        >
+                          かな
+                        </button>
+                        <button
+                          type="submit"
+                          className={styles.primaryBtn}
+                          style={{ padding: "0 16px", borderRadius: "14px" }}
+                          aria-label="Serve"
+                        >
+                          <Check size={20} />
+                        </button>
+                      </form>
+                    ) : (
+                      <div style={{ display: "grid", gap: "6px" }}>
+                        {/* Live Typed Kana Display Bar (Zero OS keyboard pop-up!) */}
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                            padding: "8px 12px",
+                            borderRadius: "12px",
+                            background: "rgba(255,255,255,0.09)",
+                            border: "1.5px solid rgba(251,191,36,0.45)",
+                            minHeight: "40px",
+                          }}
+                        >
+                          <div
+                            style={{
+                              flex: 1,
+                              textAlign: "center",
+                              fontSize: "20px",
+                              fontWeight: 900,
+                              letterSpacing: "0.06em",
+                              color: inputValue ? "#ffffff" : "rgba(255,255,255,0.38)",
+                            }}
+                          >
+                            {inputValue || "フリックで入力…"}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setUseSystemKeyboard(true)}
+                            title="Switch to system keyboard"
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: "8px",
+                              border: "1px solid rgba(255,255,255,0.18)",
+                              background: "rgba(15,23,42,0.7)",
+                              color: "#cbd5e1",
+                              fontSize: "10.5px",
+                              fontWeight: 800,
+                              cursor: "pointer",
+                            }}
+                          >
+                            ABC
+                          </button>
+                        </div>
+
+                        {/* BUILT-IN 3x3 JAPANESE FLICK KEYBOARD */}
+                        <KanaFlickKeyboard
+                          value={inputValue}
+                          onChange={checkAndUpdateInput}
+                          onSubmit={() => handleSubmit()}
+                        />
+                      </div>
+                    )
                   ) : (
                     <div style={{ display: "grid", gap: "5px" }}>
                       <button

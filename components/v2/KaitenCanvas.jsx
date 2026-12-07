@@ -193,7 +193,7 @@ export default function KaitenCanvas({
 
     const imgs = {
       bg: null,
-      chef: null,
+      chefCook: null,
       chars: {},
       sushi: [],
       sushiVip: null,
@@ -204,7 +204,7 @@ export default function KaitenCanvas({
 
     Promise.all([
       loadImage("/sprites/kaiten/izakaya-bg.png").then((i) => { imgs.bg = i; }),
-      loadImage("/sprites/kaiten/chibi/chef-sheet.png").then((i) => { imgs.chef = i; }),
+      loadImage("/sprites/kaiten/chibi/chef-cook-sheet.png").then((i) => { imgs.chefCook = i; }),
       ...CHAR_IDS.map((id) =>
         loadImage(`/sprites/kaiten/chibi/${id}-sheet.png`).then((i) => { imgs.chars[id] = i; }),
       ),
@@ -389,69 +389,57 @@ export default function KaitenCanvas({
       ctx.fillStyle = "rgba(0,0,0,0.22)";
       for (let y = 156; y < LOGICAL_H; y += 12) ctx.fillRect(0, y, LOGICAL_W, 1);
 
-      // 2. Chef Planted Behind Hinoki Prep Counter (NO bobbing up & down — real sushi-making hand motion!)
-      const chefCol = chefIsWalking ? Math.floor(chef.walkTimer) % 4 : 1;
-      const chefLeanY = chef.state === "serving" ? 2 : 0;
-      const chefShake = chef.state === "shock" ? Math.sin(sim.time * 40) * 2.5 : 0;
-      drawSpriteFrame(imgs.chef, chefCol, chef.dirRow, chef.x + chefShake, chef.y + chefLeanY, 48, 114);
+      // 2. REAL 16-FRAME RETRO DIFFUSION CHEF SUSHI-MAKING ANIMATION (4x4 grid of 64x64 frames!)
+      // Slices tuna -> shapes rice -> presses nigiri -> ta-da presents!
+      if (imgs.chefCook) {
+        const totalFrames = 16;
+        // On serve, jump straight to Frame 13 (ta-da presentation!); otherwise play smooth 6fps sushi-making loop!
+        const frameIdx =
+          chef.state === "serving"
+            ? 13
+            : Math.floor(sim.time * (isFever ? 9 : 5.5)) % totalFrames;
+        const col = frameIdx % 4;
+        const row = Math.floor(frameIdx / 4);
+        const shakeX = chef.state === "shock" ? Math.sin(sim.time * 42) * 3 : 0;
 
-      // Hinoki Prep Counter + Glass Fish Display Case + Active Sushi Shaping Animation!
-      ctx.fillStyle = "#78350f";
-      ctx.fillRect(36, 110, 248, 16);
-      ctx.fillStyle = "#d97706";
-      ctx.fillRect(36, 110, 248, 3);
+        // Seamless framed sushi prep counter window centered behind the conveyor belt
+        const drawW = 104;
+        const drawH = 104;
+        const drawX = Math.round(LOGICAL_W / 2 - drawW / 2 + shakeX);
+        const drawY = 22;
 
-      // Glass Netacase Fish Display (Left)
-      ctx.fillStyle = "rgba(186,230,253,0.28)";
-      ctx.fillRect(46, 102, 50, 11);
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(46, 102, 50, 11);
-      ctx.fillStyle = "#ef4444";
-      ctx.fillRect(50, 107, 11, 4);
-      ctx.fillStyle = "#fb923c";
-      ctx.fillRect(65, 107, 11, 4);
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(80, 107, 12, 4);
-
-      // Chef's Hinoki Cutting Board + Animated Hands Shaping Sushi!
-      const boardX = Math.round(chef.x - 16);
-      ctx.fillStyle = "#fde68a";
-      ctx.fillRect(boardX, 110, 32, 8);
-      ctx.fillStyle = "#ef4444";
-      ctx.fillRect(boardX + 6, 111, 13, 4);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(boardX + 20, 112, 6, 3);
-
-      // Animated Chef Hands pressing rice & slicing right on the cutting board!
-      if (!chefIsWalking && chef.state === "chopping") {
-        const handStep = Math.floor(chef.chopPhase) % 4;
-        const leftHandX = boardX + 6 + (handStep === 1 ? 2 : 0);
-        const rightHandX = boardX + 18 + (handStep === 3 ? -2 : 0);
-        const pressY = handStep % 2 === 0 ? 108 : 110;
-        ctx.fillStyle = "#fed7aa";
-        ctx.fillRect(leftHandX, pressY, 5, 4);
-        ctx.fillRect(rightHandX, pressY, 5, 4);
-        // Subtle steam / shaping sparkle above board
-        if (handStep === 1 || handStep === 3) {
-          ctx.fillStyle = "rgba(255,255,255,0.75)";
-          ctx.fillRect(boardX + 14, 104, 2, 2);
-        }
+        // Warm wood counter frame seamlessly blending Chef's kitchen bay into the izakaya
+        ctx.fillStyle = "#3b2010";
+        ctx.fillRect(drawX - 3, drawY - 3, drawW + 6, drawH + 5);
+        ctx.drawImage(
+          imgs.chefCook,
+          col * 64,
+          row * 64,
+          64,
+          64,
+          drawX,
+          drawY,
+          drawW,
+          drawH,
+        );
+        ctx.strokeStyle = isFever ? "#fbbf24" : "#78350f";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(drawX - 2, drawY - 2, drawW + 4, drawH + 3);
       }
 
-      // Upgraded Waving Maneki-Neko & Steaming Matcha Kettle on Counter!
+      // Upgraded Waving Maneki-Neko & Steaming Matcha Kettle flanking the Chef's counter!
       if (hasKettle) {
         ctx.fillStyle = "#065f46";
-        ctx.fillRect(236, 101, 14, 11);
+        ctx.fillRect(236, 108, 14, 11);
         ctx.fillStyle = "#34d399";
-        ctx.fillRect(238, 103, 10, 3);
+        ctx.fillRect(238, 110, 10, 3);
       }
       if (hasCat) {
-        const pawY = Math.sin(sim.time * 6) > 0 ? 97 : 100;
+        const pawY = Math.sin(sim.time * 6) > 0 ? 104 : 107;
         ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(256, 99, 13, 14);
+        ctx.fillRect(256, 106, 13, 14);
         ctx.fillStyle = "#e11d48";
-        ctx.fillRect(257, 106, 11, 2);
+        ctx.fillRect(257, 113, 11, 2);
         ctx.fillStyle = "#fef08a";
         ctx.fillRect(268, pawY, 4, 5);
       }
