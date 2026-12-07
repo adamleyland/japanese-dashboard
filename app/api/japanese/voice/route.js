@@ -1,18 +1,43 @@
 import { NextResponse } from "next/server";
 
-// In-memory LRU audio cache so repeat customer aisatsu & word audio are instant & zero extra cost
+// In-memory LRU audio cache so repeat customer aisatsu & word audio are instant
 const VOICE_CACHE = new Map();
-const MAX_CACHE_ENTRIES = 160;
+const MAX_CACHE_ENTRIES = 180;
 
-const CHARACTER_VOICES = {
-  chef: "onyx",
-  salaryman: "echo",
-  shiba: "shimmer",
-  gamer: "coral",
-  granny: "sage",
-  sumo: "ash",
-  vip: "ballad",
-  word: "alloy",
+// Distinct expressive voices for OpenRouter openai/gpt-audio-mini
+const CHARACTER_PERSONAS = {
+  chef: {
+    voice: "onyx",
+    style: "energetic charismatic Tokyo sushi master chef, warm confident Japanese voice",
+  },
+  salaryman: {
+    voice: "echo",
+    style: "friendly tired late-night Japanese salaryman, warm natural conversational Japanese",
+  },
+  shiba: {
+    voice: "shimmer",
+    style: "playful cheerful cute anime mascot voice, energetic happy Japanese",
+  },
+  gamer: {
+    voice: "coral",
+    style: "lively young Tokyo female gamer, bright expressive casual Japanese",
+  },
+  granny: {
+    voice: "sage",
+    style: "gentle warm affectionate Japanese grandmother, kind soft Japanese",
+  },
+  sumo: {
+    voice: "ash",
+    style: "hearty booming cheerful Japanese sumo wrestler, upbeat jovial Japanese",
+  },
+  vip: {
+    voice: "ballad",
+    style: "refined dramatic aristocratic food critic, eloquent dignified Japanese",
+  },
+  word: {
+    voice: "alloy",
+    style: "clear natural native Japanese speaker, crisp standard Tokyo pitch accent",
+  },
 };
 
 function cacheSet(key, value) {
@@ -23,24 +48,108 @@ function cacheSet(key, value) {
   VOICE_CACHE.set(key, value);
 }
 
+// Assemble streaming SSE audio chunks from OpenRouter openai/gpt-audio-mini (OpenRouter requires stream:true for audio output)
+async function synthesizeWithOpenRouter({ apiKey, text, voice, style }) {
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://www.jpdashboard.app",
+      "X-Title": "Kaiten Kotoba",
+    },
+    body: JSON.stringify({
+      model: process.env.OPENROUTER_AUDIO_MODEL || "openai/gpt-audio-mini",
+      modalities: ["text", "audio"],
+      audio: { voice, format: "pcm16" },
+      stream: true,
+      messages: [
+        {
+          role: "system",
+          content: `You are a native Japanese voice actor (${style}). Speak ONLY the exact Japanese line the user provides with natural Tokyo pitch accent and emotion. Never translate, never explain, never add extra words.`,
+        },
+        { role: "user", content: text },
+      ],
+    }),
+  });
+
+  if (!res.ok || !res.body) return null;
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const pcmChunks = [];
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload);
+        const audioData = parsed?.choices?.[0]?.delta?.audio?.data;
+        if (audioData) {
+          pcmChunks.push(Buffer.from(audioData, "base64"));
+        }
+      } catch {
+        // Ignore partial chunk JSON
+      }
+    }
+  }
+
+  if (!pcmChunks.length) return null;
+  const pcm = Buffer.concat(pcmChunks);
+  if (pcm.byteLength < 400) return null;
+
+  // Wrap raw 24kHz 16-bit mono PCM in a standard WAV header so Safari iOS / Chrome / Firefox play it natively!
+  const sampleRate = 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.byteLength, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.byteLength, 40);
+
+  return Buffer.concat([header, pcm]);
+}
+
 export async function POST(request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const text = String(body?.text || "").trim().slice(0, 140);
-    const persona = String(body?.persona || "word").toLowerCase();
-    const voice = CHARACTER_VOICES[persona] || "alloy";
+    const text = String(body?.text || "").trim().slice(0, 120);
+    const personaKey = String(body?.persona || "word").toLowerCase();
+    const persona = CHARACTER_PERSONAS[personaKey] || CHARACTER_PERSONAS.word;
 
     if (!text) {
       return NextResponse.json({ error: "Missing text" }, { status: 400 });
     }
 
-    const cacheKey = `${voice}::${text}`;
+    const cacheKey = `${persona.voice}::${text}`;
     const cached = VOICE_CACHE.get(cacheKey);
     if (cached) {
       return new NextResponse(cached, {
         status: 200,
         headers: {
-          "Content-Type": "audio/mpeg",
+          "Content-Type": "audio/wav",
           "Cache-Control": "public, max-age=86400",
         },
       });
@@ -51,90 +160,27 @@ export async function POST(request) {
       return NextResponse.json({ fallback: true }, { status: 200 });
     }
 
-    // 1. Try OpenRouter OpenAI-compatible TTS endpoint first (fast & natural Japanese!)
-    try {
-      const ttsRes = await fetch("https://openrouter.ai/api/v1/audio/speech", {
-        method: "POST",
+    const wavBuffer = await synthesizeWithOpenRouter({
+      apiKey,
+      text,
+      voice: persona.voice,
+      style: persona.style,
+    });
+
+    if (wavBuffer) {
+      cacheSet(cacheKey, wavBuffer);
+      return new NextResponse(wavBuffer, {
+        status: 200,
         headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://www.jpdashboard.app",
-          "X-Title": "Kaiten Kotoba",
+          "Content-Type": "audio/wav",
+          "Cache-Control": "public, max-age=86400",
         },
-        body: JSON.stringify({
-          model: process.env.OPENROUTER_TTS_MODEL || "openai/gpt-4o-mini-tts",
-          input: text,
-          voice,
-          response_format: "mp3",
-        }),
       });
-
-      if (ttsRes.ok) {
-        const contentType = ttsRes.headers.get("content-type") || "";
-        if (contentType.includes("audio")) {
-          const buf = Buffer.from(await ttsRes.arrayBuffer());
-          if (buf.byteLength > 200) {
-            cacheSet(cacheKey, buf);
-            return new NextResponse(buf, {
-              status: 200,
-              headers: {
-                "Content-Type": "audio/mpeg",
-                "Cache-Control": "public, max-age=86400",
-              },
-            });
-          }
-        }
-      }
-    } catch {
-      // Fallback to gpt-4o-audio-preview chat completions below
-    }
-
-    // 2. Fallback: OpenRouter Chat Completions with native audio modality
-    try {
-      const chatRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://www.jpdashboard.app",
-          "X-Title": "Kaiten Kotoba",
-        },
-        body: JSON.stringify({
-          model: "openai/gpt-4o-audio-preview",
-          modalities: ["text", "audio"],
-          audio: { voice, format: "mp3" },
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are a native Japanese voice actor in a cozy Tokyo sushi bar. Read the exact Japanese line aloud with expressive natural emotion. Do not add extra words.",
-            },
-            { role: "user", content: text },
-          ],
-        }),
-      });
-
-      if (chatRes.ok) {
-        const data = await chatRes.json();
-        const b64 = data?.choices?.[0]?.message?.audio?.data;
-        if (b64) {
-          const buf = Buffer.from(b64, "base64");
-          cacheSet(cacheKey, buf);
-          return new NextResponse(buf, {
-            status: 200,
-            headers: {
-              "Content-Type": "audio/mpeg",
-              "Cache-Control": "public, max-age=86400",
-            },
-          });
-        }
-      }
-    } catch {
-      // Client cleanly falls back to Web Speech API
     }
 
     return NextResponse.json({ fallback: true }, { status: 200 });
-  } catch {
+  } catch (err) {
+    console.error("[Voice API] error:", err);
     return NextResponse.json({ fallback: true }, { status: 200 });
   }
 }
