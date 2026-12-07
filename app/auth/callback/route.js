@@ -152,6 +152,9 @@ export async function GET(request) {
   await ensureUserProfile(session.user, supabase);
 
   if (!session.provider_token) {
+    if (session.user?.app_metadata?.provider === "email") {
+      return redirectWithCookies(request, pendingCookies, { auth_status: "email_authenticated" });
+    }
     logAuthError("Callback", "Google auth completed without a provider access token");
     return redirectWithCookies(request, pendingCookies, {
       auth_error: "youtube_token_missing",

@@ -1270,33 +1270,15 @@ export function YoutubeSessionProvider({ children }) {
 
       if (authError) {
         if (isIdentityAlreadyExistsAuthError(authError)) {
-          const recoveryAuthState = await readFreshSupabaseAuthState({ forceRefresh: true });
-          const recoveredLinkedIdentity = hasLinkedGoogleIdentity(recoveryAuthState.user);
-          console.info("[YouTube OAuth] Existing Google identity detected during fresh auth", {
+          console.info("[YouTube OAuth] Existing Google identity detected during link; falling back to Google sign-in", {
             caller,
             reason,
-            recoveredLinkedIdentity,
-            authSession: summarizeSupabaseSession(recoveryAuthState.session),
-            googleIdentitySummary: summarizeGoogleIdentities(recoveryAuthState.user),
           });
-
-          if (recoveredLinkedIdentity) {
-            setState((currentState) => ({
-              ...currentState,
-              connectionStatus: currentState.wasConnected ? "connected" : "restoring",
-              wasConnected: true,
-              lastAuthMessage: "",
-              lastError: "",
-            }));
-            void runYoutubeBootstrap({
-              caller: `${caller}.identityAlreadyLinkedRecovery`,
-              forceRefresh: true,
-              manual: false,
-              preserveSelectedVideo: true,
-              reason: "identity-already-linked-recovery",
-            });
+          const { error: signInFallbackError } = await signInWithGoogle();
+          if (!signInFallbackError) {
             return true;
           }
+          throw signInFallbackError;
         }
 
         throw authError;
