@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Link2, LogOut, Mail, Moon, Sun, UserCircle2, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Link2, LogOut, Mail, Moon, Sparkles, Sun, UserCircle2, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import {
   clearAuthCallbackUrlParams,
@@ -42,6 +43,7 @@ export default function MagicLinkAuth({
   isMobile = false,
   embedded = false,
 }) {
+  const router = useRouter();
   const { isDarkMode, toggleTheme } = useTheme();
   const [email, setEmail] = useState(user?.email || "");
   const [isOpen, setIsOpen] = useState(embedded);
@@ -267,6 +269,26 @@ export default function MagicLinkAuth({
               </div>
 
               {hasGoogleIdentity && <div style={styles.message("success")}>{googleIdentityLabel}</div>}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.localStorage.setItem("jp_app_ui_mode", "v2");
+                  }
+                  setIsOpen(false);
+                  router.push("/v2");
+                }}
+                style={{
+                  ...styles.primaryButton,
+                  background: "linear-gradient(135deg, #e11d48 0%, #4f46e5 100%)",
+                  color: "#ffffff",
+                  border: "none",
+                }}
+              >
+                <Sparkles size={14} strokeWidth={2.2} />
+                Switch to Kotonoha (New App)
+              </button>
 
               <button type="button" onClick={toggleTheme} style={styles.themeRow}>
                 <span style={styles.themeMeta}>
