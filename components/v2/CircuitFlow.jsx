@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -9,11 +9,15 @@ import {
   Check,
   CheckCircle2,
   Ear,
+  Eye,
+  EyeOff,
+  Loader2,
   Mic2,
   Pause,
   PenLine,
   Play,
   RotateCcw,
+  SkipForward,
   Sparkles,
   Volume2,
 } from "lucide-react";
@@ -34,8 +38,10 @@ const STAGES = [
   { key: "recall", label: "Recall", jp: "復習", icon: Sparkles },
   { key: "read", label: "Read", jp: "読む", icon: BookOpen },
   { key: "listen", label: "Listen", jp: "聴く", icon: Ear },
-  { key: "output", label: "Output", jp: "出力", icon: Mic2 },
+  { key: "output", label: "Shadow", jp: "発話", icon: Mic2 },
 ];
+
+const SHADOW_SPRINT_SIZE = 10;
 
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -61,7 +67,6 @@ export default function CircuitFlow({
   onBankWritingWords,
   onNotify,
 }) {
-  // Default to the first uncompleted stage
   const initialStage = useMemo(() => {
     const firstIncomplete = STAGES.find((s) => !completedStages.has(s.key));
     return firstIncomplete ? firstIncomplete.key : "recall";
@@ -72,24 +77,184 @@ export default function CircuitFlow({
   const [primerIndex, setPrimerIndex] = useState(0);
   const [readSlow, setReadSlow] = useState(false);
 
-  // Stage 4: Shadowing + 1-line output
+  // Stage 4: Real Shadowing Decks + Audio Sprint Player
+  const [decks, setDecks] = useState([]);
+  const [selectedDeckId, setSelectedDeckId] = useState("");
+  const [shadowCards, setShadowCards] = useState([]);
+  const [shadowLoading, setShadowLoading] = useState(false);
+  const [shadowIndex, setShadowIndex] = useState(0);
   const [shadowRunning, setShadowRunning] = useState(false);
   const [shadowSec, setShadowSec] = useState(0);
+  const [shadowRate, setShadowRate] = useState(1.0);
+  const [showShadowHints, setShowShadowHints] = useState(false);
   const [journalDraft, setJournalDraft] = useState("");
+  const audioRef = useRef(null);
+  const pauseLoopTimerRef = useRef(null);
 
+  const dayNumber = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+  const todayStory = MICRO_READINGS[dayNumber % MICRO_READINGS.length];
+  const fallbackShadowCards = useMemo(
+    () =>
+      DAILY_SENTENCES.map((s) => ({
+        id: s.id,
+        expression: s.text,
+        sentenceKana: "",
+        sentenceEnglish: s.translation,
+        isAudioAvailable: false,
+      })),
+    [],
+  );
+
+  // Load user's real Shadowing decks once when entering Stage 4
+  useEffect(() => {
+    if (stage !== "output" || decks.length > 0) return undefined;
+    let active = true;
+    setShadowLoading(true);
+    fetch("/api/shadowing/decks", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        const list = Array.isArray(data?.decks) ? data.decks : [];
+        setDecks(list);
+        if (list.length) {
+          setSelectedDeckId(list[0].id);
+        } else {
+          setShadowCards(fallbackShadowCards);
+          setShadowLoading(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setShadowCards(fallbackShadowCards);
+          setShadowLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [decks.length, fallbackShadowCards, stage]);
+
+  // Load cards for the selected Shadowing deck
+  useEffect(() => {
+    if (!selectedDeckId) return undefined;
+    let active = true;
+    setShadowLoading(true);
+    fetch(`/api/shadowing/decks?deckId=${encodeURIComponent(selectedDeckId)}`, {
+      credentials: "same-origin",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        const rawCards = Array.isArray(data?.deck?.cards) ? data.deck.cards : [];
+        const playable = rawCards.filter((c) => c.isAudioAvailable || c.hasSentenceAudio);
+        const pool = playable.length ? playable : rawCards;
+        if (!pool.length) {
+          setShadowCards(fallbackShadowCards);
+        } else {
+          // Pick a daily deterministic slice of SHADOW_SPRINT_SIZE cards so it feels like today's lesson
+          const start = (dayNumber * SHADOW_SPRINT_SIZE) % pool.length;
+          const slice = [];
+          for (let i = 0; i < Math.min(SHADOW_SPRINT_SIZE, pool.length); i += 1) {
+            slice.push(pool[(start + i) % pool.length]);
+          }
+          setShadowCards(slice);
+          setShadowIndex(0);
+        }
+      })
+      .catch(() => {
+        if (active) setShadowCards(fallbackShadowCards);
+      })
+      .finally(() => {
+        if (active) setShadowLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [dayNumber, fallbackShadowCards, selectedDeckId]);
+
+  // Stop audio on unmount or stage change
+  const stopShadowAudio = useCallback(() => {
+    window.clearTimeout(pauseLoopTimerRef.current);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.onended = null;
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+  }, []);
+
+  useEffect(() => () => stopShadowAudio(), [stopShadowAudio]);
+
+  useEffect(() => {
+    if (stage !== "output") {
+      setShadowRunning(false);
+      stopShadowAudio();
+    }
+  }, [stage, stopShadowAudio]);
+
+  // Shadowing timer
   useEffect(() => {
     if (!shadowRunning) return undefined;
     const id = window.setInterval(() => setShadowSec((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, [shadowRunning]);
 
-  const dayNumber = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
-  const todayStory = MICRO_READINGS[dayNumber % MICRO_READINGS.length];
-  const todayShadowLines = useMemo(() => {
-    const s1 = DAILY_SENTENCES[dayNumber % DAILY_SENTENCES.length];
-    const s2 = DAILY_SENTENCES[(dayNumber + 2) % DAILY_SENTENCES.length];
-    return [s1, s2];
-  }, [dayNumber]);
+  const currentShadowCard = shadowCards[shadowIndex] || fallbackShadowCards[0];
+
+  const playShadowCard = useCallback(
+    (card, { autoRepeat = false, rate = shadowRate } = {}) => {
+      if (!card) return;
+      stopShadowAudio();
+
+      const hasNativeAudio = Boolean(card.isAudioAvailable || card.hasSentenceAudio);
+      if (hasNativeAudio) {
+        const audio = new Audio(`/api/shadowing/media/${encodeURIComponent(card.id)}?kind=sentence`);
+        audio.playbackRate = rate;
+        audioRef.current = audio;
+        audio.onended = () => {
+          if (!autoRepeat) return;
+          // Give 1.6s of breathing room to finish shadowing out loud, then replay
+          pauseLoopTimerRef.current = window.setTimeout(() => {
+            if (audioRef.current === audio) {
+              audio.currentTime = 0;
+              audio.play().catch(() => {});
+            }
+          }, 1600);
+        };
+        audio.play().catch(() => {
+          speakJapanese(card.expression, rate);
+        });
+      } else {
+        speakJapanese(card.expression, rate);
+      }
+    },
+    [shadowRate, stopShadowAudio],
+  );
+
+  function handleToggleShadowSprint() {
+    if (shadowRunning) {
+      setShadowRunning(false);
+      stopShadowAudio();
+    } else {
+      setShadowRunning(true);
+      playShadowCard(currentShadowCard, { autoRepeat: true });
+    }
+  }
+
+  function handleNextShadowCard() {
+    const nextIdx = (shadowIndex + 1) % Math.max(1, shadowCards.length);
+    setShadowIndex(nextIdx);
+    setShowShadowHints(false);
+    const nextCard = shadowCards[nextIdx];
+    if (shadowRunning && nextCard) {
+      playShadowCard(nextCard, { autoRepeat: true });
+    }
+  }
 
   const dueCards = useMemo(() => getDueVocabCards(vocabDeck), [vocabDeck]);
   const activeCard = dueCards[0] || null;
@@ -114,8 +279,9 @@ export default function CircuitFlow({
 
   function handleFinishOutput() {
     let didLog = false;
+    setShadowRunning(false);
+    stopShadowAudio();
     if (shadowSec >= 10) {
-      setShadowRunning(false);
       onBankShadowingSeconds(shadowSec);
       setShadowSec(0);
       didLog = true;
@@ -129,7 +295,7 @@ export default function CircuitFlow({
       didLog = true;
     }
     onMarkStageDone("output");
-    onNotify(didLog ? "Circuit complete! Great session." : "Output stage marked complete");
+    onNotify(didLog ? "Circuit complete! Time banked." : "Shadowing stage complete");
   }
 
   return (
@@ -261,11 +427,7 @@ export default function CircuitFlow({
                       ))}
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      className={styles.ghostBtn}
-                      onClick={() => goNext("recall")}
-                    >
+                    <button type="button" className={styles.ghostBtn} onClick={() => goNext("recall")}>
                       Skip warm-up for now <ArrowRight size={14} />
                     </button>
                   )}
@@ -368,7 +530,6 @@ export default function CircuitFlow({
                 className={styles.iconBtn}
                 onClick={() => speakJapanese(todayStory.paragraphs.join(" "), readSlow ? 0.78 : 0.96)}
                 aria-label="Read passage aloud"
-                title="Listen to passage"
               >
                 <Volume2 size={18} />
               </button>
@@ -444,106 +605,150 @@ export default function CircuitFlow({
             transition={{ duration: 0.2 }}
             style={{ display: "grid", gap: "12px" }}
           >
-            {/* Guided Shadowing Drill */}
+            {/* Plug-and-Play Native Audio Shadowing Lesson */}
             <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
               <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
                 <div>
-                  <div className={styles.eyebrow}>Stage 4 · Shadow &amp; Express</div>
+                  <div className={styles.eyebrow}>Stage 4 · Ready-to-Go Shadowing</div>
                   <h2 className={styles.cardTitle} style={{ marginTop: "2px" }}>
-                    <Mic2 size={16} color="var(--k-accent)" /> Quick Shadowing
+                    <Mic2 size={16} color="var(--k-accent)" />
+                    {decks.find((d) => d.id === selectedDeckId)?.name || "Shadowing Sprint"}
                   </h2>
                 </div>
-                <span style={{ fontSize: "18px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+                <span style={{ fontSize: "17px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
                   {formatClock(shadowSec)}
                 </span>
               </div>
 
-              <p className={styles.cardSub}>
-                Tap play on a line, listen once, then shadow out loud right behind the voice:
-              </p>
+              {decks.length > 1 && (
+                <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
+                  {decks.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className={selectedDeckId === d.id ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
+                      onClick={() => {
+                        setShadowRunning(false);
+                        stopShadowAudio();
+                        setSelectedDeckId(d.id);
+                      }}
+                    >
+                      {d.name}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-              <div style={{ display: "grid", gap: "8px" }}>
-                {todayShadowLines.map((line) => (
+              {shadowLoading ? (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "22px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
+                  <Loader2 size={16} className="animate-spin" /> Loading your shadowing deck…
+                </div>
+              ) : (
+                <>
                   <div
-                    key={line.id}
                     style={{
-                      padding: "12px 13px",
-                      borderRadius: "14px",
+                      padding: "16px",
+                      borderRadius: "18px",
                       background: "var(--k-surface-soft)",
                       display: "grid",
-                      gap: "8px",
+                      gap: "10px",
                     }}
                   >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span className={styles.badge}>
+                        Line {shadowIndex + 1} / {Math.max(1, shadowCards.length)}
+                      </span>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button
+                          type="button"
+                          className={styles.iconBtn}
+                          style={{ width: "32px", height: "32px" }}
+                          onClick={() => setShowShadowHints((v) => !v)}
+                          aria-label="Toggle translation"
+                        >
+                          {showShadowHints ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          style={{ padding: "4px 9px", fontSize: "11px" }}
+                          onClick={() => {
+                            const nextRate = shadowRate === 1.0 ? 0.85 : 1.0;
+                            setShadowRate(nextRate);
+                            if (shadowRunning) playShadowCard(currentShadowCard, { autoRepeat: true, rate: nextRate });
+                          }}
+                        >
+                          {shadowRate}x
+                        </button>
+                      </div>
+                    </div>
+
                     <TappableText
-                      text={line.text}
+                      text={currentShadowCard?.expression || ""}
                       savedWordsSet={savedWordsSet}
                       activeWord={activeWord}
                       onTapWord={onTapWord}
                     />
-                    <div style={{ display: "flex", gap: "6px" }}>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        style={{ padding: "6px 10px", fontSize: "12px" }}
-                        onClick={() => {
-                          setShadowRunning(true);
-                          speakJapanese(line.text, 0.8);
-                        }}
-                      >
-                        <Volume2 size={14} /> 0.8x
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        style={{ padding: "6px 10px", fontSize: "12px" }}
-                        onClick={() => {
-                          setShadowRunning(true);
-                          speakJapanese(line.text, 1.0);
-                        }}
-                      >
-                        <Volume2 size={14} /> 1.0x
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
 
-              <div style={{ display: "flex", gap: "8px" }}>
-                <button
-                  type="button"
-                  className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
-                  style={{ flex: 1 }}
-                  onClick={() => setShadowRunning((r) => !r)}
-                >
-                  {shadowRunning ? <Pause size={15} /> : <Play size={15} />}
-                  {shadowRunning ? "Pause Timer" : "Start Timer"}
-                </button>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  onClick={() => {
-                    setShadowRunning(false);
-                    setShadowSec(0);
-                  }}
-                  disabled={!shadowSec}
-                  aria-label="Reset timer"
-                >
-                  <RotateCcw size={15} />
-                </button>
-              </div>
+                    {showShadowHints && (
+                      <div style={{ display: "grid", gap: "4px", paddingTop: "8px", borderTop: "1px solid var(--k-border)" }}>
+                        {currentShadowCard?.sentenceKana ? (
+                          <div style={{ fontSize: "13px", color: "var(--k-accent)", fontWeight: 600 }}>
+                            {currentShadowCard.sentenceKana}
+                          </div>
+                        ) : null}
+                        {currentShadowCard?.sentenceEnglish ? (
+                          <div style={{ fontSize: "13px", color: "var(--k-text-soft)" }}>
+                            {currentShadowCard.sentenceEnglish}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Big GO / Next Controls */}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
+                      style={{ padding: "13px 16px" }}
+                      onClick={handleToggleShadowSprint}
+                    >
+                      {shadowRunning ? <Pause size={17} /> : <Play size={17} />}
+                      {shadowRunning ? "Pause Loop" : "Start Shadowing"}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      style={{ width: "46px", height: "46px" }}
+                      onClick={() => playShadowCard(currentShadowCard, { autoRepeat: shadowRunning })}
+                      aria-label="Replay audio"
+                    >
+                      <RotateCcw size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      style={{ width: "46px", height: "46px" }}
+                      onClick={handleNextShadowCard}
+                      aria-label="Next line"
+                    >
+                      <SkipForward size={18} />
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* 1-Line Output Prompt */}
+            {/* Optional 1-Line Output */}
             <div className={styles.card} style={{ display: "grid", gap: "10px" }}>
               <h3 className={styles.cardTitle}>
-                <PenLine size={16} color="var(--k-emerald)" /> 今日の一言 · 1-Line Output
+                <PenLine size={16} color="var(--k-emerald)" /> 今日の一言 · Quick Output (Optional)
               </h3>
-              <p className={styles.cardSub}>
-                Write 1–2 sentences about what you watched or read today (even a simple line counts!):
-              </p>
               <textarea
                 className={styles.textarea}
-                placeholder="今日観た動画や読んだ話について一文書いてみよう…"
+                placeholder="Write 1 sentence about what you watched or shadowed today…"
                 value={journalDraft}
                 onChange={(e) => setJournalDraft(e.target.value)}
               />
@@ -553,7 +758,7 @@ export default function CircuitFlow({
                 style={{ width: "100%", padding: "13px" }}
                 onClick={handleFinishOutput}
               >
-                <Check size={16} /> Finish Today&apos;s Circuit
+                <Check size={16} /> Finish &amp; Bank Circuit
               </button>
             </div>
           </motion.section>
