@@ -59,7 +59,7 @@ async function callOpenRouterVoiceModel({ apiKey, voice, messages }) {
           model,
           modalities: ["text", "audio"],
           audio: { voice, format: "pcm16" },
-          max_tokens: 220,
+          max_tokens: 550,
           stream: true,
           temperature: 0.55,
           messages,

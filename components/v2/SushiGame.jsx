@@ -67,11 +67,9 @@ import {
 } from "@/data/kaitenVocab";
 import { speakCharacterLine, stopCharacterVoice } from "@/lib/kaitenVoice";
 import {
-  playBakedVoice,
   playBoostSfx,
   playBountyClaimSfx,
   playComboMilestoneSfx,
-  playCustomerReactionVoice,
   playFeverFanfare,
   playHeartUpSfx,
   playImpatientSfx,
@@ -85,7 +83,6 @@ import {
   playSpoilSfx,
   playTaikoDrumSfx,
   playVipBell,
-  preloadBakedVoices,
   setBgmFever,
   setBgmMuted,
   setBgmUrgent,
@@ -275,7 +272,7 @@ export default function SushiGame({
   const [bgmOff, setBgmOff] = useState(false);
   const [useSystemKeyboard, setUseSystemKeyboard] = useState(false);
   const [exteriorPreviewMode, setExteriorPreviewMode] = useState("day"); // Default to bright daytime shop!
-  const [exteriorSeason, setExteriorSeason] = useState(() => getCurrentSeason());
+  const currentSeason = getCurrentSeason();
   const [doorOpening, setDoorOpening] = useState(false);
   const [curtainPhase, setCurtainPhase] = useState("idle"); // "idle" | "closing" | "opening"
 
@@ -342,10 +339,6 @@ export default function SushiGame({
   const cloudPushTimerRef = useRef(null);
   const cloudMissingTableRef = useRef(false);
   const [cloudSyncState, setCloudSyncState] = useState("idle"); // "idle" | "syncing" | "synced" | "local"
-
-  useEffect(() => {
-    preloadBakedVoices();
-  }, []);
 
   useEffect(() => {
     saveRef.current = save;
@@ -509,19 +502,14 @@ export default function SushiGame({
     setSfxOff((prev) => {
       const next = !prev;
       setSfxMuted(next);
+      setBgmMuted(next);
+      setBgmOff(next);
       if (next) {
         stopCharacterVoice();
         stopBakedVoices();
+      } else if (status === "playing" && inputMode !== "voice") {
+        startIzakayaBgm();
       }
-      return next;
-    });
-  }, []);
-
-  const toggleBgm = useCallback(() => {
-    setBgmOff((prev) => {
-      const next = !prev;
-      setBgmMuted(next);
-      if (!next && status === "playing" && inputMode !== "voice") startIzakayaBgm();
       return next;
     });
   }, [inputMode, status]);
@@ -737,14 +725,6 @@ export default function SushiGame({
       playSpoilSfx();
       hapticError();
       setPortraitEating(false);
-      // Single clean non-overlapping reaction voice (alternates Chef dismay & Customer reaction)
-      if (!sfxOff && inputMode !== "voice") {
-        if (Math.random() < 0.55) {
-          void playBakedVoice("chef-mottainai", { volume: 0.8 });
-        } else {
-          playCustomerReactionVoice(order.character?.id || "shiba", "spoil");
-        }
-      }
 
       // Queue this missed word to come back in 2-3 orders during the same shift!
       if (!retryQueueRef.current.some((q) => q.item.word === order.word)) {
@@ -893,28 +873,12 @@ export default function SushiGame({
 
       setPortraitEating(true);
 
-      // Single clean studio voice reaction (playBakedVoice always interrupts previous!)
-      if (!sfxOff && inputMode !== "voice") {
-        if (isOmakaseClear) {
-          void playBakedVoice("cust-saikou", { volume: 0.92 });
-        } else if (isOmakaseStepMid) {
-          void playBakedVoice("chef-omachi", { volume: 0.85 });
-        } else if (nextCombo > 0 && nextCombo % 5 === 0) {
-          void playBakedVoice("chef-yosha", { volume: 0.85 });
-        } else if (nextCombo % 2 === 1) {
-          void playBakedVoice("chef-omachi", { volume: 0.82 });
-        } else {
-          playCustomerReactionVoice(charId, "happy");
-        }
-      }
-
       if (!feverActive) {
         const gain = 20 + catLv * 3 + (order.isVip ? 15 : 0);
         setFeverGauge((prev) => {
           const nextG = prev + gain;
           if (nextG >= 100) {
             playFeverFanfare();
-            if (!sfxOff && inputMode !== "voice") void playBakedVoice("chef-fever", { volume: 0.88, interrupt: true });
             setFeverActive(true);
             setBgmFever(true);
             window.clearTimeout(feverTimerRef.current);
@@ -956,7 +920,6 @@ export default function SushiGame({
       const newLevelObj = getKaitenRankForXp((saveRef.current?.xp || 0) + earnedXp).current;
       if (newLevelObj.level > prevLevel) {
         playLevelUpSfx();
-        if (!sfxOff && inputMode !== "voice") void playBakedVoice("chef-levelup", { volume: 0.9, interrupt: true });
         setLeveledUpTo(newLevelObj);
       }
 
@@ -1388,7 +1351,6 @@ export default function SushiGame({
     if (doorOpening || curtainPhase !== "idle") return;
     unlockAudio();
     playShojiDoorSfx();
-    if (!sfxOff) void playBakedVoice("chef-irasshaimase", { volume: 0.85 });
     setDoorOpening(true);
     // 1. Real shoji doors slide open on crisp exterior -> 2. Noren curtain sweeps down -> 3. Parts open onto live bar!
     window.setTimeout(() => {
@@ -1477,9 +1439,6 @@ export default function SushiGame({
           setLastOrderActive(true);
           setBgmUrgent(true);
           playTaikoDrumSfx(true);
-          if (!sfxOff && inputMode !== "voice") {
-            void playBakedVoice("chef-last-order", { volume: 0.9, interrupt: true });
-          }
         }
         if (t <= 1) {
           finishGame();
@@ -1489,7 +1448,7 @@ export default function SushiGame({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [finishGame, gameMode, inputMode, sfxOff, status, triggerBanner]);
+  }, [finishGame, gameMode, status, triggerBanner]);
 
   useEffect(() => {
     if (status !== "playing" || !currentOrder) return undefined;
@@ -1502,16 +1461,13 @@ export default function SushiGame({
       if (pct < 30 && !impatientNotifiedRef.current) {
         impatientNotifiedRef.current = true;
         playImpatientSfx();
-        if (!sfxOff && inputMode !== "voice") {
-          playCustomerReactionVoice(currentOrder.character?.id || "shiba", "impatient");
-        }
       }
       if (elapsed >= duration) {
         handleSpoil(currentOrder);
       }
     }, 80);
     return () => window.clearInterval(id);
-  }, [currentOrder, getOrderDurationMs, handleSpoil, inputMode, sfxOff, status, voiceState]);
+  }, [currentOrder, getOrderDurationMs, handleSpoil, status, voiceState]);
 
   useEffect(
     () => () => {
@@ -1583,20 +1539,7 @@ export default function SushiGame({
     ? "/sprites/kaiten/sushi-vip.png"
     : `/sprites/kaiten/sushi-${(currentOrder?.sushiIndex || 0) % 6}.png`;
 
-  const seasonOrder = ["spring", "summer", "autumn", "winter"];
-  const seasonLabel = exteriorSeason;
   const isNight = exteriorPreviewMode === "night";
-  const cycleSeason = () => {
-    setExteriorSeason((curr) => seasonOrder[(seasonOrder.indexOf(curr) + 1) % seasonOrder.length]);
-  };
-  const SeasonIcon =
-    exteriorSeason === "spring"
-      ? Flower2
-      : exteriorSeason === "autumn"
-        ? Leaf
-        : exteriorSeason === "winter"
-          ? Snowflake
-          : Sparkles;
 
   const masteredCount = Object.keys(save?.mastered || {}).length;
   const missedWords = useMemo(
@@ -1628,15 +1571,15 @@ export default function SushiGame({
           overflow: "hidden",
         }}
       >
-        {/* Clean, Uncluttered Top Bar */}
+        {/* Calm, Minimalist Single-Row Top Bar */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0, flex: 1 }}>
             <div
               style={{
-                width: "40px",
-                height: "40px",
-                borderRadius: "12px",
-                border: "2px solid rgba(245,158,11,0.5)",
+                width: "36px",
+                height: "36px",
+                borderRadius: "11px",
+                border: "1.5px solid rgba(245,158,11,0.5)",
                 background: "linear-gradient(145deg, #271a24, #140e16)",
                 overflow: "hidden",
                 flexShrink: 0,
@@ -1654,38 +1597,55 @@ export default function SushiGame({
                 style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
               />
             </div>
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: "13.5px", fontWeight: 900, lineHeight: 1.15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                Lv.{rankInfo.current.level} {rankInfo.current.title}
+            <div style={{ minWidth: 0, flex: 1, display: "grid", gap: "4px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0 }}>
+                <span style={{ fontSize: "13px", fontWeight: 900, lineHeight: 1.15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  Lv.{rankInfo.current.level} {rankInfo.current.title}
+                </span>
+                {cloudSyncState === "synced" && (
+                  <span title="Synced to Supabase cloud" style={{ display: "inline-flex", alignItems: "center", color: "var(--k-emerald)", flexShrink: 0 }}>
+                    <Cloud size={10} />
+                  </span>
+                )}
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "3px", fontSize: "11.5px", fontWeight: 800 }}>
-                <span style={{ color: "#d97706", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                  <PixelCoinIcon size={13} /> ¥{(save?.yen || 0).toLocaleString()}
-                </span>
-                <span style={{ color: "#eab308", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                  <PixelStarIcon size={13} /> {(save?.starRating || 1.0).toFixed(1)}
-                </span>
+              <div
+                title={rankInfo.next ? `${xpToNext.toLocaleString()} XP to Lv.${rankInfo.next.level}` : "MAX RANK"}
+                style={{ height: "4px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden", maxWidth: "136px" }}
+              >
+                <div
+                  style={{
+                    height: "100%",
+                    width: `${rankInfo.progress}%`,
+                    background: "linear-gradient(90deg, #e11d48, #f59e0b)",
+                    borderRadius: "999px",
+                    transition: "width 300ms ease",
+                  }}
+                />
               </div>
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              style={{ width: "32px", height: "32px" }}
-              onClick={cycleSeason}
-              title={`Season: ${seasonLabel} (tap to cycle)`}
-              aria-label={`Season ${seasonLabel}`}
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "3px",
+                fontSize: "12px",
+                fontWeight: 900,
+                color: "#d97706",
+                fontVariantNumeric: "tabular-nums",
+                paddingRight: "2px",
+              }}
             >
-              <SeasonIcon size={14} />
-            </button>
+              <PixelCoinIcon size={13} /> ¥{(save?.yen || 0).toLocaleString()}
+            </span>
             <button
               type="button"
               className={styles.iconBtn}
               style={{ width: "32px", height: "32px" }}
               onClick={() => setExteriorPreviewMode((m) => (m === "night" ? "day" : "night"))}
-              title={`Switch to ${isNight ? "Day" : "Night"} (${seasonLabel})`}
+              title={`Switch to ${isNight ? "Day" : "Night"}`}
               aria-label="Toggle day or night"
             >
               {isNight ? <Moon size={14} /> : <Sun size={14} />}
@@ -1693,44 +1653,11 @@ export default function SushiGame({
             <button
               type="button"
               className={styles.secondaryBtn}
-              style={{ padding: "0 10px", height: "32px", fontSize: "12px", gap: "5px" }}
+              style={{ padding: "0 9px", height: "32px", fontSize: "12px", gap: "4px" }}
               onClick={() => setShopOpen(true)}
             >
-              <PixelShopIcon size={15} /> Shop
+              <PixelShopIcon size={14} /> Shop
             </button>
-          </div>
-        </div>
-
-        {/* Slim XP Progress Bar (Lv.1-50) + subtle cloud sync status */}
-        <div style={{ display: "grid", gap: "3px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
-              Lv.{rankInfo.current.level}/50 · {(save?.xp || 0).toLocaleString()} XP
-              {cloudSyncState === "synced" && (
-                <span title="Synced to Supabase cloud" style={{ display: "inline-flex", alignItems: "center", color: "var(--k-emerald)" }}>
-                  <Cloud size={11} />
-                </span>
-              )}
-              {cloudSyncState === "syncing" && (
-                <span title="Syncing to cloud…" style={{ display: "inline-flex", alignItems: "center", opacity: 0.7 }}>
-                  <Loader2 size={10} className="animate-spin" />
-                </span>
-              )}
-            </span>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {rankInfo.next ? `${xpToNext.toLocaleString()} XP to Lv.${rankInfo.next.level}` : "MAX RANK"}
-            </span>
-          </div>
-          <div style={{ height: "5px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
-            <div
-              style={{
-                height: "100%",
-                width: `${rankInfo.progress}%`,
-                background: "linear-gradient(90deg, #e11d48, #f59e0b)",
-                borderRadius: "999px",
-                transition: "width 300ms ease",
-              }}
-            />
           </div>
         </div>
 
@@ -1752,7 +1679,7 @@ export default function SushiGame({
           <div style={{ position: "absolute", inset: 0 }}>
             <KaitenExterior
               forceMode={exteriorPreviewMode}
-              forceSeason={exteriorSeason}
+              forceSeason={currentSeason}
               opening={doorOpening}
               chefLevel={rankInfo.current.level}
               upgrades={save?.upgrades}
@@ -2359,7 +2286,7 @@ export default function SushiGame({
                 lastOrderActive={lastOrderActive}
                 omakaseActive={Boolean(currentOrder?.isOmakase)}
                 timeMode={exteriorPreviewMode}
-                season={exteriorSeason}
+                season={currentSeason}
                 isPlaying={status === "playing"}
                 chefLevel={rankInfo.current.level}
                 upgrades={save?.upgrades}
@@ -2568,19 +2495,19 @@ export default function SushiGame({
                   </span>
                 </div>
 
-                {/* Mid-game Type ↔ Voice switcher + Music + Sound */}
-                <div style={{ display: "flex", gap: "4px" }}>
+                {/* Clean 2-Button Controls: Mid-Game Type ↔ Voice + Unified Sound */}
+                <div style={{ display: "flex", gap: "5px" }}>
                   <button
                     type="button"
                     onClick={() => handleSwitchInputModeMidGame(inputMode === "type" ? "voice" : "type")}
                     title={inputMode === "type" ? "Switch to Speaking Mode" : "Switch to Typing Mode"}
                     aria-label={inputMode === "type" ? "Switch to Voice mode" : "Switch to Keyboard mode"}
                     style={{
-                      width: "32px",
-                      height: "32px",
+                      width: "34px",
+                      height: "34px",
                       borderRadius: "999px",
-                      border: "1px solid rgba(255,255,255,0.22)",
-                      background: inputMode === "voice" ? "rgba(225,29,72,0.82)" : "rgba(15,23,42,0.78)",
+                      border: "1px solid rgba(255,255,255,0.2)",
+                      background: inputMode === "voice" ? "rgba(225,29,72,0.84)" : "rgba(15,23,42,0.74)",
                       color: "#ffffff",
                       display: "inline-flex",
                       alignItems: "center",
@@ -2592,33 +2519,14 @@ export default function SushiGame({
                   </button>
                   <button
                     type="button"
-                    onClick={toggleBgm}
-                    aria-label="Toggle music"
-                    style={{
-                      width: "32px",
-                      height: "32px",
-                      borderRadius: "999px",
-                      border: "1px solid rgba(255,255,255,0.2)",
-                      background: bgmOff ? "rgba(15,23,42,0.6)" : "rgba(245,158,11,0.34)",
-                      color: bgmOff ? "#64748b" : "#fde047",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Music size={14} />
-                  </button>
-                  <button
-                    type="button"
                     onClick={toggleSfx}
                     aria-label="Toggle sound"
                     style={{
-                      width: "32px",
-                      height: "32px",
+                      width: "34px",
+                      height: "34px",
                       borderRadius: "999px",
                       border: "1px solid rgba(255,255,255,0.2)",
-                      background: "rgba(15,23,42,0.78)",
+                      background: "rgba(15,23,42,0.74)",
                       color: sfxOff ? "#64748b" : "#f8fafc",
                       display: "inline-flex",
                       alignItems: "center",

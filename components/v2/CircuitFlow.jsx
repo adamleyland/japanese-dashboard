@@ -234,6 +234,8 @@ export default function CircuitFlow({
   const audioRef = useRef(null);
   const audioBlobUrlRef = useRef("");
   const ttsCacheRef = useRef(new Map());
+  const shadowMediaCacheRef = useRef(new Map());
+  const shadowMediaInflightRef = useRef(new Map());
   const shadowRunIdRef = useRef(0);
   const loadedShadowCardIdRef = useRef("");
   const pauseLoopTimerRef = useRef(null);
@@ -392,6 +394,8 @@ export default function CircuitFlow({
 
   useEffect(() => {
     const cache = ttsCacheRef.current;
+    const mediaCache = shadowMediaCacheRef.current;
+    const inflight = shadowMediaInflightRef.current;
     return () => {
       stopShadowAudio();
       if (audioBlobUrlRef.current) {
@@ -404,6 +408,13 @@ export default function CircuitFlow({
         } catch {}
       }
       cache.clear();
+      for (const url of mediaCache.values()) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {}
+      }
+      mediaCache.clear();
+      inflight.clear();
     };
   }, [stopShadowAudio]);
 
@@ -445,6 +456,59 @@ export default function CircuitFlow({
     }
   }, []);
 
+  // Preload shadowing card audio into RAM Blob URLs ahead of time so Listen -> Repeat -> Listen -> Repeat -> Next Sentence has 0ms lag!
+  const prefetchShadowCardAudio = useCallback(
+    async (card) => {
+      if (!card?.id) return "";
+      const key = String(card.id);
+      if (shadowMediaCacheRef.current.has(key)) {
+        return shadowMediaCacheRef.current.get(key);
+      }
+      if (shadowMediaInflightRef.current.has(key)) {
+        return shadowMediaInflightRef.current.get(key);
+      }
+
+      const task = (async () => {
+        const hasNativeAudio = Boolean(card.isAudioAvailable || card.hasSentenceAudio);
+        if (hasNativeAudio) {
+          try {
+            const mediaUrl = `/api/shadowing/media/${encodeURIComponent(card.id)}?kind=sentence`;
+            const res = await fetch(mediaUrl, { credentials: "same-origin" });
+            if (res.ok) {
+              const blob = await res.blob();
+              if (blob.size > 200) {
+                const objUrl = URL.createObjectURL(blob);
+                shadowMediaCacheRef.current.set(key, objUrl);
+                return objUrl;
+              }
+            }
+          } catch {}
+        }
+        const ttsUrl = await fetchNeuralTtsUrl(card.expression);
+        if (ttsUrl) {
+          shadowMediaCacheRef.current.set(key, ttsUrl);
+          return ttsUrl;
+        }
+        return "";
+      })().finally(() => {
+        shadowMediaInflightRef.current.delete(key);
+      });
+
+      shadowMediaInflightRef.current.set(key, task);
+      return task;
+    },
+    [fetchNeuralTtsUrl],
+  );
+
+  // Immediately pre-warm the first 3 sentences in RAM whenever the deck/batch loads!
+  useEffect(() => {
+    if (stage !== "output" || outputMode !== "shadow" || !shadowCards.length) return;
+    const warmWindow = shadowCards.slice(shadowIndex, shadowIndex + 3);
+    warmWindow.forEach((c) => {
+      void prefetchShadowCardAudio(c);
+    });
+  }, [outputMode, prefetchShadowCardAudio, shadowCards, shadowIndex, stage]);
+
   const runShadowStep = useCallback(
     (cardIdx, repNumber, { autoContinue = true } = {}) => {
       const cards = shadowCardsRef.current;
@@ -462,6 +526,10 @@ export default function CircuitFlow({
       setShadowRep(repNumber);
       setShadowPhase("listening");
       const rate = shadowRateRef.current;
+
+      // Proactively prefetch the NEXT 2 sentences in RAM while this sentence plays + pauses (zero transition lag!)
+      if (cards[cardIdx + 1]) void prefetchShadowCardAudio(cards[cardIdx + 1]);
+      if (cards[cardIdx + 2]) void prefetchShadowCardAudio(cards[cardIdx + 2]);
 
       const scheduleNextAfterSpeaking = (durationSeconds) => {
         if (shadowRunIdRef.current !== runId) return;
@@ -503,47 +571,8 @@ export default function CircuitFlow({
         }, pauseMs);
       };
 
-      const audio = ensureShadowAudioEl();
-      if (!audio) {
-        speakJapanese(card.expression, rate);
-        const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
-        pauseLoopTimerRef.current = window.setTimeout(() => {
-          scheduleNextAfterSpeaking(estListenMs / 1000);
-        }, estListenMs);
-        return;
-      }
-
-      const playViaNeuralOrSpeechFallback = async () => {
+      const speakFallback = () => {
         if (shadowRunIdRef.current !== runId) return;
-        const ttsUrl = await fetchNeuralTtsUrl(card.expression);
-        if (shadowRunIdRef.current !== runId) return;
-        if (ttsUrl) {
-          loadedShadowCardIdRef.current = `tts:${card.id}`;
-          audio.onended = () => {
-            if (shadowRunIdRef.current !== runId) return;
-            scheduleNextAfterSpeaking(audio.duration);
-          };
-          audio.onerror = () => {
-            if (shadowRunIdRef.current !== runId) return;
-            speakJapanese(card.expression, rate);
-            const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
-            pauseLoopTimerRef.current = window.setTimeout(() => {
-              scheduleNextAfterSpeaking(estListenMs / 1000);
-            }, estListenMs);
-          };
-          audio.src = ttsUrl;
-          audio.playbackRate = rate;
-          audio.currentTime = 0;
-          audio.play().catch(() => {
-            if (shadowRunIdRef.current !== runId) return;
-            speakJapanese(card.expression, rate);
-            const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
-            pauseLoopTimerRef.current = window.setTimeout(() => {
-              scheduleNextAfterSpeaking(estListenMs / 1000);
-            }, estListenMs);
-          });
-          return;
-        }
         speakJapanese(card.expression, rate);
         const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
         pauseLoopTimerRef.current = window.setTimeout(() => {
@@ -551,10 +580,19 @@ export default function CircuitFlow({
         }, estListenMs);
       };
 
-      const hasNativeAudio = Boolean(card.isAudioAvailable || card.hasSentenceAudio);
-      if (hasNativeAudio) {
-        const mediaUrl = `/api/shadowing/media/${encodeURIComponent(card.id)}?kind=sentence`;
-        const alreadyLoaded = loadedShadowCardIdRef.current === mediaUrl && audio.readyState >= 2;
+      const audio = ensureShadowAudioEl();
+      if (!audio) {
+        speakFallback();
+        return;
+      }
+
+      const playResolvedUrl = (resolvedUrl, cacheKey) => {
+        if (shadowRunIdRef.current !== runId) return;
+        if (!resolvedUrl) {
+          speakFallback();
+          return;
+        }
+        const alreadyLoaded = loadedShadowCardIdRef.current === cacheKey && audio.readyState >= 2;
         audio.onended = () => {
           if (shadowRunIdRef.current !== runId) return;
           scheduleNextAfterSpeaking(audio.duration);
@@ -562,12 +600,11 @@ export default function CircuitFlow({
         audio.onerror = () => {
           if (shadowRunIdRef.current !== runId) return;
           loadedShadowCardIdRef.current = "";
-          void playViaNeuralOrSpeechFallback();
+          speakFallback();
         };
         if (!alreadyLoaded) {
-          loadedShadowCardIdRef.current = mediaUrl;
-          audio.src = mediaUrl;
-          audio.load();
+          loadedShadowCardIdRef.current = cacheKey;
+          audio.src = resolvedUrl;
         } else {
           try {
             audio.currentTime = 0;
@@ -576,13 +613,21 @@ export default function CircuitFlow({
         audio.playbackRate = rate;
         audio.play().catch(() => {
           if (shadowRunIdRef.current !== runId) return;
-          void playViaNeuralOrSpeechFallback();
+          speakFallback();
         });
+      };
+
+      const cachedBlobUrl = shadowMediaCacheRef.current.get(String(card.id));
+      if (cachedBlobUrl) {
+        // Instant 0ms playback straight from preloaded RAM Blob URL!
+        playResolvedUrl(cachedBlobUrl, `blob:${card.id}`);
       } else {
-        void playViaNeuralOrSpeechFallback();
+        void prefetchShadowCardAudio(card).then((resolvedUrl) => {
+          playResolvedUrl(resolvedUrl, `blob:${card.id}`);
+        });
       }
     },
-    [configuredShadowCount, ensureShadowAudioEl, fallbackShadowCards, fetchNeuralTtsUrl, flushShadowingSeconds, onNotify, stopShadowAudio],
+    [configuredShadowCount, ensureShadowAudioEl, fallbackShadowCards, flushShadowingSeconds, onNotify, prefetchShadowCardAudio, stopShadowAudio],
   );
 
   function handleToggleShadowSprint() {
@@ -806,7 +851,7 @@ export default function CircuitFlow({
 
   return (
     <div
-      style={{ display: "grid", gap: "12px" }}
+      style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "12px", width: "100%", maxWidth: "100%", minWidth: 0 }}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
@@ -1024,7 +1069,7 @@ export default function CircuitFlow({
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: slideDir * -24 }}
             transition={{ duration: 0.2 }}
-            style={{ display: "grid", gap: "12px" }}
+            style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "12px", width: "100%", maxWidth: "100%", minWidth: 0 }}
           >
             <div className={styles.pillTrack}>
               <button
@@ -1070,9 +1115,21 @@ export default function CircuitFlow({
                 onNotify={onNotify}
               />
             ) : outputMode === "shadow" ? (
-              <div className={styles.card} style={{ display: "grid", gap: "14px" }}>
+              <div
+                className={styles.card}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1fr)",
+                  gap: "14px",
+                  width: "100%",
+                  maxWidth: "100%",
+                  minWidth: 0,
+                  boxSizing: "border-box",
+                  overflow: "hidden",
+                }}
+              >
                 {/* Top Studio Row: Deck Title + Sprint/Endless Toggle + Live Clock */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", minWidth: 0 }}>
                   <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
                     <h2 className={styles.cardTitle} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       <Mic2 size={16} color="var(--k-accent)" />
@@ -1116,13 +1173,13 @@ export default function CircuitFlow({
 
                 {/* Deck selector chips */}
                 {decks.length > 1 && (
-                  <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
+                  <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none", maxWidth: "100%", minWidth: 0 }}>
                     {decks.map((d) => (
                       <button
                         key={d.id}
                         type="button"
                         className={selectedDeckId === d.id ? styles.primaryBtn : styles.secondaryBtn}
-                        style={{ padding: "6px 10px", fontSize: "11.5px", whiteSpace: "nowrap" }}
+                        style={{ padding: "6px 10px", fontSize: "11.5px", whiteSpace: "nowrap", flexShrink: 0 }}
                         onClick={() => {
                           hapticTap();
                           setShadowRunning(false);
@@ -1299,22 +1356,22 @@ export default function CircuitFlow({
                     </div>
 
                     {/* Clean Studio Transport Controls (includes 1-tap Echo Compare for pitch & rhythm noticing!) */}
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto auto", gap: "7px", alignItems: "center" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto auto auto", gap: "6px", alignItems: "center", width: "100%", minWidth: 0 }}>
                       <button
                         type="button"
                         className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
-                        style={{ padding: "13px 14px", fontSize: "14px" }}
+                        style={{ padding: "12px 10px", fontSize: "13.5px", minWidth: 0 }}
                         onClick={handleToggleShadowSprint}
                       >
-                        {shadowRunning ? <Pause size={17} /> : <Play size={17} />}
+                        {shadowRunning ? <Pause size={16} /> : <Play size={16} />}
                         {shadowRunning ? "Pause" : shadowSec > 0 ? "Resume" : "Play"}
                       </button>
                       <button
                         type="button"
                         className={echoState !== "idle" ? styles.primaryBtn : styles.iconBtn}
                         style={{
-                          width: "44px",
-                          height: "46px",
+                          width: "40px",
+                          height: "44px",
                           padding: 0,
                           background:
                             echoState === "recording"
@@ -1333,12 +1390,12 @@ export default function CircuitFlow({
                               : "Record & hear your own echo"
                         }
                       >
-                        <Mic2 size={16} />
+                        <Mic2 size={15} />
                       </button>
                       <button
                         type="button"
                         className={styles.iconBtn}
-                        style={{ width: "44px", height: "46px" }}
+                        style={{ width: "40px", height: "44px" }}
                         onClick={() => {
                           hapticTap();
                           runShadowStep(shadowIndex, 1, { autoContinue: shadowRunningRef.current });
@@ -1346,33 +1403,33 @@ export default function CircuitFlow({
                         aria-label="Replay line"
                         title="Replay sentence"
                       >
-                        <RotateCcw size={16} />
+                        <RotateCcw size={15} />
                       </button>
                       <button
                         type="button"
                         className={styles.iconBtn}
-                        style={{ width: "44px", height: "46px" }}
+                        style={{ width: "40px", height: "44px" }}
                         onClick={handleNextShadowCard}
                         aria-label="Next line"
                         title="Next sentence"
                       >
-                        <SkipForward size={17} />
+                        <SkipForward size={16} />
                       </button>
                       <button
                         type="button"
                         className={styles.primaryBtn}
                         style={{
-                          height: "46px",
-                          padding: shadowSec >= 10 ? "0 12px" : "0",
-                          width: shadowSec >= 10 ? "auto" : "44px",
+                          height: "44px",
+                          padding: shadowSec >= 10 ? "0 10px" : "0",
+                          width: shadowSec >= 10 ? "auto" : "40px",
                           background: "var(--k-emerald)",
-                          fontSize: "12px",
+                          fontSize: "11.5px",
                         }}
                         onClick={handleFinishOutput}
                         aria-label="Bank and finish"
                         title="Bank shadowing time & complete"
                       >
-                        <Check size={17} />
+                        <Check size={16} />
                         {shadowSec >= 10 && <span>Bank</span>}
                       </button>
                     </div>

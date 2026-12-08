@@ -140,6 +140,7 @@ export default function KaitenExterior({
         winter: { day: null, night: null },
       },
       neonSign: null,
+      signs: {},
       shopCat: null,
       shopKettle: null,
       shopKnife: null,
@@ -156,6 +157,9 @@ export default function KaitenExterior({
       loadImage("/sprites/kaiten/exterior-autumn-night.png").then((i) => { imgs.seasons.autumn.night = i; }),
       loadImage("/sprites/kaiten/exterior-winter-day.png").then((i) => { imgs.seasons.winter.day = i; }),
       loadImage("/sprites/kaiten/exterior-winter-night.png").then((i) => { imgs.seasons.winter.night = i; }),
+      ...[1, 2, 3, 4, 5, 6].map((t) =>
+        loadImage(`/sprites/kaiten/sign-tier${t}.png`).then((i) => { imgs.signs[t] = i; }),
+      ),
       loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
       loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
       loadImage("/sprites/kaiten/shop-kettle.png").then((i) => { imgs.shopKettle = i; }),
@@ -734,14 +738,6 @@ export default function KaitenExterior({
       }
 
       if (shopTier >= 5) {
-        ctx.fillStyle = "#991b1b";
-        ctx.fillRect(70, 74, 6, 18);
-        ctx.fillRect(126, 74, 6, 18);
-        ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(71, 75, 4, 1);
-        ctx.fillRect(71, 90, 4, 1);
-        ctx.fillRect(127, 75, 4, 1);
-        ctx.fillRect(127, 90, 4, 1);
         for (const lx of [65, 133]) {
           ctx.fillStyle = "#451a03";
           ctx.fillRect(lx, 158, 5, 12);
@@ -757,24 +753,30 @@ export default function KaitenExterior({
         ctx.fillRect(60, 14, 104, 2);
         ctx.fillStyle = "#fef08a";
         ctx.fillRect(68, 13, 88, 1);
-        ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(68, 69, 86, 2);
-        for (const sx of [DOOR_CENTER_X - 14, DOOR_CENTER_X, DOOR_CENTER_X + 14]) {
-          const sy = 64;
-          ctx.fillStyle = "#92400e";
-          ctx.fillRect(sx - 4, sy - 3, 8, 7);
-          ctx.fillStyle = "#fde047";
-          ctx.fillRect(sx - 1, sy - 2, 2, 5);
-          ctx.fillRect(sx - 3, sy, 6, 1);
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(sx - 1, sy, 2, 1);
-        }
         for (let m = 0; m < 6; m += 1) {
           const mx = 42 + ((m * 31 + Math.floor(time * 9)) % 140);
           const my = 48 + Math.round(Math.sin(time * 2.5 + m) * 14);
           ctx.fillStyle = "rgba(254, 240, 138, 0.85)";
           ctx.fillRect(mx, my, 2, 2);
         }
+      }
+
+      // ===== PROGRESSIVE RETRO DIFFUSION PIXEL-ART KANBAN SIGNBOARD (Tier 1 -> Tier 6) =====
+      const signImg = imgs.signs[shopTier] || imgs.signs[1];
+      if (signImg) {
+        // Subtle glowing aura behind illuminated Tier 3+ signboards (brighter at night!)
+        if (shopTier >= 3) {
+          const signGlow = ctx.createRadialGradient(112, 77, 6, 112, 77, 46);
+          const pulse = (night ? 0.28 : 0.12) + Math.sin(time * 2.6) * 0.04;
+          const rgb = shopTier === 3 ? "245, 158, 11" : shopTier === 4 ? "96, 165, 250" : "250, 204, 21";
+          signGlow.addColorStop(0, `rgba(${rgb}, ${pulse})`);
+          signGlow.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = signGlow;
+          ctx.beginPath();
+          ctx.arc(112, 77, 46, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.drawImage(signImg, 73, 64, 78, 26);
       }
 
       // ===== PURCHASED SHOP EQUIPMENT VISIBLE ON DISPLAY =====
@@ -932,82 +934,11 @@ export default function KaitenExterior({
     onEnterRestaurant?.();
   }
 
-  const currentShopTier = getShopTier(chefLevel);
-  const signStylesByTier = {
-    // Tier 1 (Lv.1-5): Tatty crooked hand-painted plywood board with tape
-    1: {
-      background: "linear-gradient(135deg, #8b6a46 0%, #735334 55%, #5c3f24 100%)",
-      border: "1.5px dashed rgba(41, 24, 12, 0.78)",
-      color: "#2b190c",
-      transform: "translateX(-50%) rotate(-2.2deg)",
-      boxShadow: "0 2px 6px rgba(0,0,0,0.45), inset 0 0 6px rgba(0,0,0,0.28)",
-      textShadow: "none",
-      padding: "2px 8px",
-      borderRadius: "2px",
-    },
-    // Tier 2 (Lv.6-11): Straightened warm cedar izakaya plank with bold ink
-    2: {
-      background: "linear-gradient(180deg, #9a6332 0%, #784820 100%)",
-      border: "1.5px solid #451a03",
-      color: "#fef3c7",
-      transform: "translateX(-50%)",
-      boxShadow: "0 3px 8px rgba(0,0,0,0.48), inset 0 1px 0 rgba(254,243,199,0.25)",
-      textShadow: "0 1px 1px rgba(0,0,0,0.55)",
-      padding: "2px 10px",
-      borderRadius: "4px",
-    },
-    // Tier 3 (Lv.12-19): Glowing Tokyo amber-crimson neon lightbox
-    3: {
-      background: "linear-gradient(180deg, #27130c 0%, #1c0c09 100%)",
-      border: "1.5px solid #f59e0b",
-      color: "#fef08a",
-      transform: "translateX(-50%)",
-      boxShadow: "0 0 14px rgba(245,158,11,0.65), inset 0 0 8px rgba(239,68,68,0.35)",
-      textShadow: "0 0 7px rgba(251,191,36,0.9), 0 0 2px #f97316",
-      padding: "2px 11px",
-      borderRadius: "5px",
-    },
-    // Tier 4 (Lv.20-29): Lacquered indigo & carved hinoki gold kanban
-    4: {
-      background: "linear-gradient(180deg, #1e293b 0%, #0f172a 100%)",
-      border: "1.5px solid #fbbf24",
-      color: "#fde68a",
-      transform: "translateX(-50%)",
-      boxShadow: "0 0 14px rgba(56,189,248,0.4), 0 3px 10px rgba(0,0,0,0.55)",
-      textShadow: "0 1px 4px rgba(251,191,36,0.6)",
-      padding: "2px 12px",
-      borderRadius: "6px",
-    },
-    // Tier 5 (Lv.30-41): Polished Ginza obsidian lacquer & gold leaf plaque
-    5: {
-      background: "linear-gradient(180deg, #171316 0%, #09080a 100%)",
-      border: "2px solid #f59e0b",
-      color: "#fef08a",
-      transform: "translateX(-50%)",
-      boxShadow: "0 0 18px rgba(245,158,11,0.55), inset 0 0 0 1px rgba(254,240,138,0.45)",
-      textShadow: "0 0 8px rgba(254,240,138,0.75)",
-      padding: "3px 13px",
-      borderRadius: "6px",
-    },
-    // Tier 6 (Lv.42+): Imperial three-star gold-crested grand kanban
-    6: {
-      background: "linear-gradient(135deg, #451a03 0%, #1c0f06 50%, #451a03 100%)",
-      border: "2px solid #fde047",
-      color: "#fef9c3",
-      transform: "translateX(-50%)",
-      boxShadow: "0 0 22px rgba(250,204,21,0.8), inset 0 0 10px rgba(251,191,36,0.35)",
-      textShadow: "0 0 10px rgba(254,240,138,0.95)",
-      padding: "3px 14px",
-      borderRadius: "7px",
-    },
-  };
-  const signStyle = signStylesByTier[currentShopTier] || signStylesByTier[1];
-
   return (
     <div
       role="button"
       tabIndex={0}
-      aria-label="Tap door to enter Kaiten Kotoba, or tap the cat, vending machine, or regulars"
+      aria-label="Tap anywhere on the storefront to enter Kaiten Kotoba"
       onClick={handleStorefrontClick}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -1039,45 +970,6 @@ export default function KaitenExterior({
           objectPosition: "center center",
         }}
       />
-
-      {/* Progressive Japanese Restaurant Kanban Signboard (`回転ことば`) — evolves from tatty plywood (Tier 1) to imperial gold (Tier 6)! */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          left: "45.5%",
-          top: "38.5%",
-          zIndex: 2,
-          pointerEvents: "none",
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "4px",
-          fontFamily: 'var(--font-kotonoha-jp), "Yuji Boku", "Hiragino Mincho ProN", serif',
-          fontSize: currentShopTier >= 5 ? "12.5px" : "11.5px",
-          letterSpacing: "0.08em",
-          lineHeight: 1.15,
-          whiteSpace: "nowrap",
-          ...signStyle,
-        }}
-      >
-        {currentShopTier >= 6 && <span style={{ fontSize: "8px", color: "#fde047" }}>★</span>}
-        <span>回転ことば</span>
-        {currentShopTier >= 2 && currentShopTier < 6 && (
-          <span
-            style={{
-              fontSize: "7.5px",
-              lineHeight: 1,
-              padding: "1px 2px",
-              borderRadius: "2px",
-              border: "1px solid #ef4444",
-              color: "#fca5a5",
-            }}
-          >
-            寿
-          </span>
-        )}
-        {currentShopTier >= 6 && <span style={{ fontSize: "8px", color: "#fde047" }}>★</span>}
-      </div>
 
       {/* Crisp Retina DOM Dialogue Bubbles (Zero low-res pixel blur!) */}
       {bubbles.map((b) => (

@@ -28,6 +28,9 @@ function formatClock(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+const SILENT_WAV_DATA_URL =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -39,6 +42,84 @@ function blobToBase64(blob) {
     reader.onerror = reject;
     reader.readAsDataURL(blob);
   });
+}
+
+function uint8ToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return window.btoa(binary);
+}
+
+// Convert browser MediaRecorder output (webm/mp4) into clean 16kHz mono PCM16 WAV
+// so openai/gpt-audio-mini accepts it reliably across iOS Safari, Chrome, and desktop.
+async function encodeBlobToWavPayload(blob, fallbackFormat) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) throw new Error("No AudioContext");
+    const arrBuf = await blob.arrayBuffer();
+    const decodeCtx = new AudioCtx();
+    let decoded;
+    try {
+      decoded = await decodeCtx.decodeAudioData(arrBuf.slice(0));
+    } finally {
+      void decodeCtx.close().catch(() => {});
+    }
+
+    const targetRate = 16000;
+    const srcRate = decoded.sampleRate || 48000;
+    const srcChannels = decoded.numberOfChannels || 1;
+    const srcLen = decoded.length;
+    const targetLen = Math.max(1, Math.round((srcLen * targetRate) / srcRate));
+
+    // Mix down to mono + linear resample to 16kHz
+    const mono = new Float32Array(srcLen);
+    for (let c = 0; c < srcChannels; c += 1) {
+      const ch = decoded.getChannelData(c);
+      const gain = 1 / srcChannels;
+      for (let i = 0; i < srcLen; i += 1) mono[i] += ch[i] * gain;
+    }
+
+    const pcmBytes = targetLen * 2;
+    const wavBuf = new ArrayBuffer(44 + pcmBytes);
+    const view = new DataView(wavBuf);
+    const writeStr = (offset, s) => {
+      for (let i = 0; i < s.length; i += 1) view.setUint8(offset + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + pcmBytes, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, pcmBytes, true);
+
+    const ratio = srcLen / targetLen;
+    for (let i = 0; i < targetLen; i += 1) {
+      const pos = i * ratio;
+      const idx = Math.min(srcLen - 1, Math.floor(pos));
+      const next = Math.min(srcLen - 1, idx + 1);
+      const frac = pos - idx;
+      const sample = Math.max(-1, Math.min(1, mono[idx] + (mono[next] - mono[idx]) * frac));
+      view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+
+    return {
+      audioBase64: uint8ToBase64(new Uint8Array(wavBuf)),
+      format: "wav",
+    };
+  } catch {
+    const audioBase64 = await blobToBase64(blob);
+    return { audioBase64, format: fallbackFormat };
+  }
 }
 
 function base64WavToObjectUrl(b64) {
@@ -228,14 +309,23 @@ export default function VoiceQuestPanel({
     questRef.current = quest;
   }, [quest]);
 
+  const getOrCreateAudioEl = useCallback(() => {
+    if (!audioRef.current && typeof Audio !== "undefined") {
+      const el = new Audio();
+      el.playsInline = true;
+      audioRef.current = el;
+    }
+    return audioRef.current;
+  }, []);
+
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       try {
         audioRef.current.onended = null;
+        audioRef.current.onerror = null;
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
       } catch {}
-      audioRef.current = null;
     }
   }, []);
 
@@ -292,10 +382,16 @@ export default function VoiceQuestPanel({
         return;
       }
       setPhase("speaking");
-      const audio = new Audio(url);
-      audioRef.current = audio;
+      const audio = getOrCreateAudioEl();
+      if (!audio) {
+        if (activeRef.current && seq === sessionSeqRef.current) {
+          void startHandsFreeListenRef.current?.(seq);
+        }
+        return;
+      }
+      audio.src = url;
+      audio.currentTime = 0;
       audio.onended = () => {
-        if (audioRef.current === audio) audioRef.current = null;
         if (activeRef.current && seq === sessionSeqRef.current) {
           window.setTimeout(() => {
             if (activeRef.current && seq === sessionSeqRef.current) {
@@ -315,7 +411,7 @@ export default function VoiceQuestPanel({
         }
       });
     },
-    [stopAudio],
+    [getOrCreateAudioEl, stopAudio],
   );
 
   const sendTurn = useCallback(
@@ -326,7 +422,7 @@ export default function VoiceQuestPanel({
       const currentQuest = questRef.current;
 
       try {
-        const audioBase64 = await blobToBase64(blob);
+        const encoded = await encodeBlobToWavPayload(blob, format);
         if (!activeRef.current || seq !== sessionSeqRef.current) return;
 
         const history = messagesRef.current.map((m) => ({
@@ -340,8 +436,8 @@ export default function VoiceQuestPanel({
           body: JSON.stringify({
             action: "turn",
             questId: currentQuest.id,
-            audioBase64,
-            format,
+            audioBase64: encoded.audioBase64,
+            format: encoded.format,
             history,
             completed: completedRef.current,
           }),
@@ -532,6 +628,18 @@ export default function VoiceQuestPanel({
   // 1-TAP INSTANT LIVE CONVERSATION START!
   const handleStartLiveConversation = useCallback(async () => {
     unlockAudio();
+    // Synchronously prime persistent HTMLAudio element inside the user tap gesture so iOS Safari allows async NPC audio playback!
+    try {
+      const el = getOrCreateAudioEl();
+      if (el) {
+        el.src = SILENT_WAV_DATA_URL;
+        el.muted = true;
+        await el.play().catch(() => {});
+        el.pause();
+        el.muted = false;
+      }
+    } catch {}
+
     const seq = ++sessionSeqRef.current;
     activeRef.current = true;
     setActive(true);
@@ -581,7 +689,7 @@ export default function VoiceQuestPanel({
       setMessages([{ id: `npc_open_${Date.now()}`, role: "npc", text: quest.openingLine, audioUrl: "" }]);
       void startHandsFreeListen(seq);
     }
-  }, [playNpcAndResumeListen, quest, startHandsFreeListen]);
+  }, [getOrCreateAudioEl, playNpcAndResumeListen, quest, startHandsFreeListen]);
 
   const [recap, setRecap] = useState(null); // Post-conversation key phrases & coach tips for mining!
 
@@ -597,12 +705,14 @@ export default function VoiceQuestPanel({
     }
     // Capture key phrases & coach notes from this quest so the learner can tap & mine them straight into KaitenKotoba!
     const npcTurns = messages.filter((m) => m.role === "npc" && m.text).slice(-3);
+    const latestCoachTip =
+      [...messages].reverse().find((m) => m.role === "npc" && m.coachTip)?.coachTip || "";
     if (npcTurns.length > 0 && messages.some((m) => m.role === "user")) {
       setRecap({
         questTitle: quest.title,
         cleared: questCleared,
         phrases: npcTurns.map((m) => ({ id: m.id, text: m.text, audioUrl: m.audioUrl || "" })),
-        coachNote: coachTip || "",
+        coachNote: latestCoachTip,
       });
     }
     const wasCleared = questCleared;
@@ -612,7 +722,7 @@ export default function VoiceQuestPanel({
     if (wasCleared) {
       onCompleteStage?.();
     }
-  }, [coachTip, elapsedSec, messages, onBankShadowingSeconds, onCompleteStage, onNotify, quest.title, questCleared, stopAudio, stopListening]);
+  }, [elapsedSec, messages, onBankShadowingSeconds, onCompleteStage, onNotify, quest.title, questCleared, stopAudio, stopListening]);
 
   const handleSendEarly = useCallback(() => {
     if (phase !== "listening") return;
