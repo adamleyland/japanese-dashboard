@@ -16,16 +16,17 @@ const CHIBI_FRAME = 48;
 const CHEF_FRAME = 64;
 
 // Exact x-centers of the 4 painted wooden bar stools in interior-day-bg.png & interior-night-bg.png
+// Stool seat cushions sit at y=124..130; floor walkway at y=152; dining counter top at y=108..116
 const SEATS = [
-  { id: 0, x: 25, y: 145, seatY: 133, beltX: 25 },
-  { id: 1, x: 80, y: 145, seatY: 133, beltX: 80 },
-  { id: 2, x: 132, y: 145, seatY: 133, beltX: 132 },
-  { id: 3, x: 187, y: 145, seatY: 133, beltX: 187 },
+  { id: 0, x: 25, y: 152, seatY: 129, beltX: 25 },
+  { id: 1, x: 80, y: 152, seatY: 129, beltX: 80 },
+  { id: 2, x: 132, y: 152, seatY: 129, beltX: 132 },
+  { id: 3, x: 187, y: 152, seatY: 129, beltX: 187 },
 ];
 
 // Right-hand wooden shoji entrance door bounds in interior-day/night-bg.png
 const DOOR_RECT = { x: 223, y: 28, w: 33, h: 100 };
-const DOOR_ENTRY = { x: 238, y: 148 };
+const DOOR_ENTRY = { x: 238, y: 152 };
 const TRASH_POS = { x: 15, y: 78 };
 const CHEF_HOME = { x: 132, y: 80 };
 const CHAR_IDS = ["salaryman", "shiba", "gamer", "granny", "sumo", "vip"];
@@ -346,11 +347,37 @@ export default function KaitenCanvas({
       ctx.restore();
     }
 
-    function drawChibiFrame(sheet, col, row, x, y, drawSize = 34) {
+    function drawChibiFrame(sheet, col, row, x, y, drawSize = 48, seated = false) {
       if (!sheet) return;
+      const sx = col * CHIBI_FRAME;
+      const sy = row * CHIBI_FRAME;
       const dx = Math.round(x - drawSize / 2);
+
+      if (seated) {
+        // Seated solidly DOWN onto the bar stool cushion (y = stool cushion y=129):
+        // 1. Torso & head (srcY 0..34) rests hips firmly on the stool cushion, head rising nicely above the counter!
+        const scale = drawSize / CHIBI_FRAME;
+        const torsoSrcH = 34;
+        const torsoDstH = Math.round(torsoSrcH * scale);
+        const torsoDstY = Math.round(y - torsoDstH + 2);
+        // Subtle seated hip shadow on the stool cushion
+        ctx.fillStyle = "rgba(10, 6, 4, 0.36)";
+        ctx.beginPath();
+        ctx.ellipse(Math.round(x), Math.round(y - 1), 9, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.drawImage(sheet, sx, sy, CHIBI_FRAME, torsoSrcH, dx, torsoDstY, drawSize, torsoDstH);
+
+        // 2. Bent dangling lower legs/shoes tucked comfortably down in front of the stool edge (y=130..139)
+        const legSrcY = 35;
+        const legSrcH = 9;
+        const legDstH = Math.round(legSrcH * scale * 0.85);
+        ctx.drawImage(sheet, sx, sy + legSrcY, CHIBI_FRAME, legSrcH, dx, Math.round(y + 1), drawSize, legDstH);
+        return;
+      }
+
+      // Standing / walking on the wooden floor (feet anchored cleanly at y)
       const dy = Math.round(y - drawSize + 6);
-      ctx.drawImage(sheet, col * CHIBI_FRAME, row * CHIBI_FRAME, CHIBI_FRAME, CHIBI_FRAME, dx, dy, drawSize, drawSize);
+      ctx.drawImage(sheet, sx, sy, CHIBI_FRAME, CHIBI_FRAME, dx, dy, drawSize, drawSize);
     }
 
     function step(now) {
@@ -869,9 +896,9 @@ export default function KaitenCanvas({
         ctx.fillRect(0, 114, 218, 2);
         for (const s of SEATS) {
           ctx.fillStyle = "#be123c";
-          ctx.fillRect(s.x - 10, 121, 20, 5);
+          ctx.fillRect(s.x - 10, 123, 20, 6);
           ctx.fillStyle = "#fbbf24";
-          ctx.fillRect(s.x - 10, 125, 20, 1);
+          ctx.fillRect(s.x - 10, 128, 20, 1);
         }
       }
 
@@ -880,7 +907,7 @@ export default function KaitenCanvas({
       if (activeSeat && playing) {
         ctx.fillStyle = isFever ? "rgba(250, 204, 21, 0.24)" : "rgba(251, 191, 36, 0.16)";
         ctx.beginPath();
-        ctx.ellipse(activeSeat.x, 148, 18, 6, 0, 0, Math.PI * 2);
+        ctx.ellipse(activeSeat.x, 152, 18, 6, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -890,14 +917,15 @@ export default function KaitenCanvas({
         const sheet = imgs.chars[g.charId];
         if (!sheet) continue;
         const isWalking = g.state === "entering" || g.state === "leaving";
+        const isSeated = !isWalking;
         const isActiveSeated = g.seatIndex === sim.activeSeatIndex && g.state === "seated" && playing;
         const isImpatient = isActiveSeated && progress < 32;
         const col = isWalking ? Math.floor(g.walkTimer) % 4 : 1;
         const hopY =
           g.state === "eating"
-            ? Math.abs(Math.sin(sim.time * 13)) * 3.5
+            ? Math.abs(Math.sin(sim.time * 13)) * 2.5
             : isImpatient
-              ? Math.abs(Math.sin(sim.time * 11)) * 1.4
+              ? Math.abs(Math.sin(sim.time * 11)) * 1.2
               : 0;
         const angryShakeX = g.mood === "angry" ? Math.round(Math.sin(sim.time * 42) * 1.6) : 0;
 
@@ -905,20 +933,20 @@ export default function KaitenCanvas({
         if (isWalking) {
           ctx.fillStyle = "rgba(10, 6, 4, 0.42)";
           ctx.beginPath();
-          ctx.ellipse(Math.round(g.x), Math.round(g.y + 2), 8, 3, 0, 0, Math.PI * 2);
+          ctx.ellipse(Math.round(g.x), Math.round(g.y + 1), 10, 3.5, 0, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        drawChibiFrame(sheet, col, g.dirRow, g.x + angryShakeX, g.y - hopY, 34);
-
-        // Mini sushi plate sitting in front of eating guest!
+        // Mini sushi plate sitting on the dining counter IN FRONT of eating guest (drawn before seated head!)
         if (g.state === "eating") {
           const sp = imgs.sushi[0];
-          if (sp) ctx.drawImage(sp, Math.round(g.x - 8), 99, 16, 16);
+          if (sp) ctx.drawImage(sp, Math.round(g.x - 8), 101, 16, 16);
         }
 
+        drawChibiFrame(sheet, col, g.dirRow, g.x + angryShakeX, g.y - hopY, 48, isSeated);
+
         // Emote Bubbles above Guest Head!
-        const headY = Math.round(g.y - 31 - hopY);
+        const headY = Math.round(g.y - (isSeated ? 33 : 42) - hopY);
         if (g.mood === "angry") {
           // Red pixel anger mark 💢
           ctx.fillStyle = "#ef4444";

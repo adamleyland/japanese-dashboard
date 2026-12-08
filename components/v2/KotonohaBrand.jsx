@@ -1,94 +1,98 @@
 "use client";
 
-// Editorial Japanese Typographic Wordmark for Kotonoha (言の葉)
-// Uses Kaisei Decol display typography paired with a subtle vermilion hanko seal accent.
+// Expressive Japanese Brush-Calligraphy Wordmark for Kotonoha (言の葉)
+// Uses Yuji Boku hand-brushed sumi-e typography paired with a traditional vermilion hanko chop seal.
 export function KotonohaLogo() {
   return (
     <div
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: "9px",
+        gap: "8px",
         userSelect: "none",
         minWidth: 0,
       }}
       aria-label="Kotonoha"
     >
-      <div style={{ display: "flex", alignItems: "baseline", gap: "8px", minWidth: 0 }}>
-        <span
-          style={{
-            fontFamily: 'var(--font-kotonoha-jp), "Hiragino Mincho ProN", "Yu Mincho", serif',
-            fontSize: "24px",
-            fontWeight: 700,
-            lineHeight: 1,
-            letterSpacing: "0.02em",
-            color: "var(--k-text)",
-            display: "inline-flex",
-            alignItems: "baseline",
-          }}
-        >
-          <span>言</span>
-          <span
-            style={{
-              fontSize: "19px",
-              color: "var(--k-accent)",
-              margin: "0 1px",
-              fontWeight: 400,
-            }}
-          >
-            の
-          </span>
-          <span>葉</span>
-        </span>
-        <span
-          style={{
-            fontSize: "9.5px",
-            fontWeight: 800,
-            letterSpacing: "0.22em",
-            textTransform: "uppercase",
-            color: "var(--k-text-muted)",
-            lineHeight: 1,
-          }}
-        >
-          KOTONOHA
-        </span>
-      </div>
+      {/* Hand-brushed calligraphy wordmark */}
+      <span
+        style={{
+          fontFamily: 'var(--font-kotonoha-jp), "Yuji Boku", "Klee One", "Hiragino Mincho ProN", serif',
+          fontSize: "27px",
+          fontWeight: 400,
+          lineHeight: 0.95,
+          letterSpacing: "-0.02em",
+          color: "var(--k-text)",
+          display: "inline-flex",
+          alignItems: "baseline",
+        }}
+      >
+        <span>言</span>
+        <span style={{ fontSize: "21px", margin: "0 -1px", opacity: 0.85 }}>の</span>
+        <span>葉</span>
+      </span>
+
+      {/* Authentic Vermilion Japanese Hanko Chop Seal (印) */}
+      <span
+        aria-hidden="true"
+        style={{
+          width: "19px",
+          height: "19px",
+          borderRadius: "4px",
+          border: "1.6px solid var(--k-accent)",
+          color: "var(--k-accent)",
+          display: "inline-grid",
+          placeItems: "center",
+          fontFamily: 'var(--font-kotonoha-jp), "Hiragino Mincho ProN", serif',
+          fontSize: "10.5px",
+          lineHeight: 1,
+          transform: "rotate(-4deg)",
+          flexShrink: 0,
+          opacity: 0.92,
+        }}
+      >
+        葉
+      </span>
     </div>
   );
 }
 
-// Crisp pixel-art sushi nigiri icon for the bottom nav KaitenKotoba tab
+// Unmistakable Nigiri Sushi Icon for the KaitenKotoba Bottom Nav Tab
+// Clean curved sashimi neta with diagonal knife cuts resting over shari rice on a sushi geta plate.
 export function KaitenNavIcon({ size = 22, active = false }) {
-  const fish = active ? "#e11d48" : "currentColor";
-  const highlight = active ? "#fda4af" : "currentColor";
-  const rice = active ? "#f8fafc" : "currentColor";
-  const nori = active ? "#0f172a" : "currentColor";
-  const plate = active ? "#f59e0b" : "currentColor";
+  const stroke = active ? "#e11d48" : "currentColor";
+  const fillFish = active ? "rgba(225, 29, 72, 0.18)" : "none";
+  const fillRice = active ? "rgba(248, 250, 252, 0.9)" : "none";
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
-      shapeRendering="crispEdges"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={stroke}
+      strokeWidth={active ? 2.1 : 1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
       style={{ display: "block" }}
     >
-      {/* Neta (fish topping) */}
-      <rect x="3" y="4" width="10" height="4" fill={fish} />
-      <rect x="4" y="3" width="8" height="1" fill={fish} />
-      {active && <rect x="5" y="4" width="2" height="1" fill={highlight} />}
-      {active && <rect x="9" y="5" width="2" height="1" fill={highlight} />}
-
-      {/* Shari (rice bed) */}
-      <rect x="4" y="8" width="8" height="3" fill={rice} opacity={active ? 1 : 0.45} />
-
-      {/* Nori belt */}
-      <rect x="7" y="3" width="2" height="8" fill={nori} opacity={active ? 0.92 : 0.7} />
-
-      {/* Conveyor plate */}
-      <rect x="1" y="11" width="14" height="2" fill={plate} />
-      <rect x="3" y="13" width="10" height="1" fill={plate} opacity={0.7} />
+      {/* Curved Salmon/Tuna Neta Slice draped over the rice */}
+      <path
+        d="M3.5 13.5C3.5 9.2 7.2 6.8 12 6.8C16.8 6.8 20.5 9.2 20.5 13.5C20.5 14.4 19.8 15 18.8 15H5.2C4.2 15 3.5 14.4 3.5 13.5Z"
+        fill={fillFish}
+      />
+      {/* 3 Signature Diagonal Sashimi Cut Stripes */}
+      <path d="M8.5 7.4L7.2 12.2" />
+      <path d="M12.5 7L11.2 12.4" />
+      <path d="M16.4 7.7L15.1 12.2" />
+      {/* Rounded Shari Rice Pillow beneath the fish */}
+      <path
+        d="M5.5 15V16.8C5.5 18 6.6 18.8 8 18.8H16C17.4 18.8 18.5 18 18.5 16.8V15"
+        fill={fillRice}
+      />
+      {/* Wooden Sushi Geta Plate Line */}
+      <path d="M2.5 21H21.5" />
     </svg>
   );
 }

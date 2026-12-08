@@ -1,17 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
-  ArrowLeft,
-  Check,
   CheckCircle2,
   Circle,
   Eye,
   EyeOff,
-  Loader2,
-  Mic,
+  PhoneOff,
+  RotateCcw,
+  Send,
+  Shuffle,
   Sparkles,
-  Square,
   Trophy,
   Volume2,
 } from "lucide-react";
@@ -53,6 +53,132 @@ function base64WavToObjectUrl(b64) {
   }
 }
 
+// ChatGPT-Live-Style Organic Animated Voice Orb
+function LiveVoiceOrb({ phase, micLevel = 0 }) {
+  // phase: "idle" | "connecting" | "speaking" | "listening" | "thinking"
+  const palette =
+    phase === "listening"
+      ? {
+          core: "radial-gradient(circle at 35% 30%, #6ee7b7 0%, #10b981 45%, #0f766e 100%)",
+          glow: "rgba(16, 185, 129, 0.45)",
+          ring: "rgba(52, 211, 153, 0.45)",
+          label: "Listening… speak naturally",
+        }
+      : phase === "speaking"
+        ? {
+            core: "radial-gradient(circle at 35% 30%, #fda4af 0%, #e11d48 48%, #9f1239 100%)",
+            glow: "rgba(225, 29, 72, 0.48)",
+            ring: "rgba(251, 113, 133, 0.48)",
+            label: "Speaking…",
+          }
+        : phase === "thinking" || phase === "connecting"
+          ? {
+              core: "radial-gradient(circle at 35% 30%, #c4b5fd 0%, #6366f1 48%, #312e81 100%)",
+              glow: "rgba(99, 102, 241, 0.45)",
+              ring: "rgba(165, 180, 252, 0.45)",
+              label: phase === "connecting" ? "Connecting live voice…" : "Thinking…",
+            }
+          : {
+              core: "radial-gradient(circle at 35% 30%, #fda4af 0%, #e11d48 46%, #4f46e5 100%)",
+              glow: "rgba(225, 29, 72, 0.28)",
+              ring: "rgba(225, 29, 72, 0.22)",
+              label: "Hands-free · GPT-Audio",
+            };
+
+  const liveScale = phase === "listening" ? 1 + Math.min(0.28, micLevel * 2.4) : 1;
+
+  return (
+    <div style={{ display: "grid", justifyItems: "center", gap: "12px", padding: "10px 0 4px" }}>
+      <div style={{ position: "relative", width: "126px", height: "126px", display: "grid", placeItems: "center" }}>
+        {/* Outer Ambient Ripple Ring 1 */}
+        <motion.div
+          animate={
+            phase === "speaking"
+              ? { scale: [1, 1.32, 1], opacity: [0.55, 0.08, 0.55] }
+              : phase === "listening"
+                ? { scale: [1, 1.18 + Math.min(0.25, micLevel * 2.2), 1], opacity: [0.45, 0.14, 0.45] }
+                : phase === "thinking" || phase === "connecting"
+                  ? { rotate: [0, 360], scale: [1.04, 1.16, 1.04], opacity: [0.35, 0.65, 0.35] }
+                  : { scale: [1, 1.08, 1], opacity: [0.25, 0.4, 0.25] }
+          }
+          transition={{ duration: phase === "speaking" ? 1.15 : 2.1, repeat: Infinity, ease: "easeInOut" }}
+          style={{
+            position: "absolute",
+            width: "112px",
+            height: "112px",
+            borderRadius: "999px",
+            border: `2px solid ${palette.ring}`,
+            boxShadow: `0 0 28px ${palette.glow}`,
+            pointerEvents: "none",
+          }}
+        />
+
+        {/* Secondary Wave Ring when Speaking or Listening */}
+        {(phase === "speaking" || phase === "listening") && (
+          <motion.div
+            animate={{ scale: [0.95, 1.42], opacity: [0.45, 0] }}
+            transition={{ duration: 1.4, repeat: Infinity, ease: "easeOut" }}
+            style={{
+              position: "absolute",
+              width: "102px",
+              height: "102px",
+              borderRadius: "999px",
+              border: `1.5px solid ${palette.ring}`,
+              pointerEvents: "none",
+            }}
+          />
+        )}
+
+        {/* Main Glowing Liquid Orb */}
+        <motion.div
+          animate={
+            phase === "speaking"
+              ? { scale: [0.98, 1.09, 0.96, 1.06, 0.98] }
+              : phase === "listening"
+                ? { scale: liveScale }
+                : phase === "thinking" || phase === "connecting"
+                  ? { scale: [0.95, 1.05, 0.95], rotate: [0, 180, 360] }
+                  : { scale: [1, 1.03, 1] }
+          }
+          transition={
+            phase === "listening"
+              ? { type: "spring", stiffness: 280, damping: 18 }
+              : { duration: phase === "speaking" ? 1.3 : 2.6, repeat: Infinity, ease: "easeInOut" }
+          }
+          style={{
+            width: "92px",
+            height: "92px",
+            borderRadius: "999px",
+            background: palette.core,
+            boxShadow: `0 12px 34px ${palette.glow}, inset 0 -10px 22px rgba(0,0,0,0.28), inset 0 6px 14px rgba(255,255,255,0.38)`,
+            position: "relative",
+            overflow: "hidden",
+          }}
+        >
+          {/* Specular liquid highlight */}
+          <div
+            style={{
+              position: "absolute",
+              top: "12px",
+              left: "18px",
+              width: "34px",
+              height: "18px",
+              borderRadius: "999px",
+              background: "rgba(255,255,255,0.34)",
+              filter: "blur(3px)",
+              transform: "rotate(-22deg)",
+            }}
+          />
+        </motion.div>
+      </div>
+
+      <span style={{ fontSize: "12px", fontWeight: 800, color: "var(--k-text-muted)", letterSpacing: "0.02em" }}>
+        {palette.label}
+      </span>
+    </div>
+  );
+}
+
 export default function VoiceQuestPanel({
   savedWordsSet,
   activeWord,
@@ -61,27 +187,50 @@ export default function VoiceQuestPanel({
   onCompleteStage,
   onNotify,
 }) {
-  const [selectedQuest, setSelectedQuest] = useState(null);
-  const [started, setStarted] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [messages, setMessages] = useState([]); // { id, role: "npc"|"user", text, audioUrl?, coachTip? }
+  const [questIdx, setQuestIdx] = useState(() => Math.floor(Date.now() / 86400000) % VOICE_QUESTS.length);
+  const quest = VOICE_QUESTS[questIdx % VOICE_QUESTS.length];
+
+  const [active, setActive] = useState(false);
+  const [phase, setPhase] = useState("idle"); // "idle" | "connecting" | "speaking" | "listening" | "thinking"
+  const [micLevel, setMicLevel] = useState(0);
+  const [messages, setMessages] = useState([]);
   const [completed, setCompleted] = useState([false, false, false]);
   const [questCleared, setQuestCleared] = useState(false);
-  const [showTranscript, setShowTranscript] = useState(true);
+  const [showCaptions, setShowCaptions] = useState(true);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [recState, setRecState] = useState("idle"); // "idle" | "recording" | "thinking"
   const [errorMsg, setErrorMsg] = useState("");
 
+  const activeRef = useRef(false);
+  const sessionSeqRef = useRef(0);
   const audioRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
+  const vadCtxRef = useRef(null);
+  const vadRafRef = useRef(0);
+  const maxRecTimerRef = useRef(null);
   const chunksRef = useRef([]);
+  const heardSpeechRef = useRef(false);
+  const manualSendRef = useRef(false);
+  const messagesRef = useRef(messages);
+  const completedRef = useRef(completed);
+  const questRef = useRef(quest);
   const createdUrlsRef = useRef([]);
-  const feedEndRef = useRef(null);
+  const startHandsFreeListenRef = useRef(null);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  useEffect(() => {
+    completedRef.current = completed;
+  }, [completed]);
+  useEffect(() => {
+    questRef.current = quest;
+  }, [quest]);
 
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       try {
+        audioRef.current.onended = null;
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
       } catch {}
@@ -89,151 +238,120 @@ export default function VoiceQuestPanel({
     }
   }, []);
 
-  const stopMic = useCallback((releaseStream = false) => {
+  const stopListening = useCallback((releaseStream = false) => {
+    window.clearTimeout(maxRecTimerRef.current);
+    window.cancelAnimationFrame(vadRafRef.current);
+    setMicLevel(0);
     try {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
       }
     } catch {}
-    if (releaseStream && mediaStreamRef.current) {
-      try {
-        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-      } catch {}
-      mediaStreamRef.current = null;
+    if (releaseStream) {
+      if (vadCtxRef.current) {
+        try {
+          void vadCtxRef.current.close();
+        } catch {}
+        vadCtxRef.current = null;
+      }
+      if (mediaStreamRef.current) {
+        try {
+          mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        } catch {}
+        mediaStreamRef.current = null;
+      }
     }
   }, []);
 
-  const playUrl = useCallback(
-    (url) => {
-      if (!url) return;
+  // Live Shadowing timer while conversation is active
+  useEffect(() => {
+    if (!active) return undefined;
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+
+  useEffect(
+    () => () => {
+      activeRef.current = false;
+      sessionSeqRef.current += 1;
       stopAudio();
+      stopListening(true);
+      createdUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    },
+    [stopAudio, stopListening],
+  );
+
+  const playNpcAndResumeListen = useCallback(
+    (url, seq) => {
+      stopAudio();
+      if (!url) {
+        if (activeRef.current && seq === sessionSeqRef.current) {
+          void startHandsFreeListenRef.current?.(seq);
+        }
+        return;
+      }
+      setPhase("speaking");
       const audio = new Audio(url);
       audioRef.current = audio;
-      audio.play().catch(() => {});
+      audio.onended = () => {
+        if (audioRef.current === audio) audioRef.current = null;
+        if (activeRef.current && seq === sessionSeqRef.current) {
+          window.setTimeout(() => {
+            if (activeRef.current && seq === sessionSeqRef.current) {
+              void startHandsFreeListenRef.current?.(seq);
+            }
+          }, 260);
+        }
+      };
+      audio.onerror = () => {
+        if (activeRef.current && seq === sessionSeqRef.current) {
+          void startHandsFreeListenRef.current?.(seq);
+        }
+      };
+      audio.play().catch(() => {
+        if (activeRef.current && seq === sessionSeqRef.current) {
+          void startHandsFreeListenRef.current?.(seq);
+        }
+      });
     },
     [stopAudio],
   );
 
-  // Active conversation timer (counts straight toward Shadowing!)
-  useEffect(() => {
-    if (!started) return undefined;
-    const id = window.setInterval(() => {
-      setElapsedSec((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [started]);
-
-  useEffect(() => {
-    feedEndRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-  }, [messages.length, recState]);
-
-  useEffect(
-    () => () => {
-      stopAudio();
-      stopMic(true);
-      createdUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
-    },
-    [stopAudio, stopMic],
-  );
-
-  const bankAndReset = useCallback(
-    (advanceStage = false) => {
-      stopAudio();
-      stopMic(true);
-      if (elapsedSec >= 10) {
-        onBankShadowingSeconds?.(elapsedSec);
-        onNotify?.(`Banked ${Math.max(1, Math.round(elapsedSec / 60))}m to Shadowing`);
-      }
-      setStarted(false);
-      setSelectedQuest(null);
-      setMessages([]);
-      setCompleted([false, false, false]);
-      setQuestCleared(false);
-      setElapsedSec(0);
-      setRecState("idle");
+  const sendTurn = useCallback(
+    async (blob, format, seq) => {
+      if (!activeRef.current || seq !== sessionSeqRef.current) return;
+      setPhase("thinking");
       setErrorMsg("");
-      if (advanceStage) {
-        onCompleteStage?.();
-      }
-    },
-    [elapsedSec, onBankShadowingSeconds, onCompleteStage, onNotify, stopAudio, stopMic],
-  );
+      const currentQuest = questRef.current;
 
-  const handleStartQuest = useCallback(async () => {
-    if (!selectedQuest || starting) return;
-    unlockAudio();
-    setStarting(true);
-    setErrorMsg("");
-    setMessages([]);
-    setCompleted(selectedQuest.objectives.map(() => false));
-    setQuestCleared(false);
-    setElapsedSec(0);
-
-    try {
-      const res = await fetch("/api/japanese/voice-quest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start", questId: selectedQuest.id }),
-      });
-      const data = await res.json().catch(() => ({}));
-      const url = base64WavToObjectUrl(data?.npcAudioBase64 || "");
-      if (url) createdUrlsRef.current.push(url);
-      setMessages([
-        {
-          id: `npc_open_${Date.now()}`,
-          role: "npc",
-          text: data?.npcReply || selectedQuest.openingLine,
-          audioUrl: url,
-        },
-      ]);
-      setStarted(true);
-      if (url) playUrl(url);
-    } catch {
-      setMessages([
-        {
-          id: `npc_open_${Date.now()}`,
-          role: "npc",
-          text: selectedQuest.openingLine,
-          audioUrl: "",
-        },
-      ]);
-      setStarted(true);
-    } finally {
-      setStarting(false);
-    }
-  }, [playUrl, selectedQuest, starting]);
-
-  const sendRecordedTurn = useCallback(
-    async (blob, format) => {
-      if (!selectedQuest) return;
-      setRecState("thinking");
-      setErrorMsg("");
       try {
         const audioBase64 = await blobToBase64(blob);
-        const history = messages.map((m) => ({
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+
+        const history = messagesRef.current.map((m) => ({
           role: m.role === "user" ? "user" : "assistant",
           text: m.text,
         }));
+
         const res = await fetch("/api/japanese/voice-quest", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "turn",
-            questId: selectedQuest.id,
+            questId: currentQuest.id,
             audioBase64,
             format,
             history,
-            completed,
+            completed: completedRef.current,
           }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data?.error || "Could not process voice turn.");
-        }
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+        if (!res.ok) throw new Error(data?.error || "Voice turn failed.");
 
-        const prevDoneCount = completed.filter(Boolean).length;
-        const nextCompleted = Array.isArray(data?.completed) ? data.completed : completed;
-        const nextDoneCount = nextCompleted.filter(Boolean).length;
+        const prevDone = completedRef.current.filter(Boolean).length;
+        const nextCompleted = Array.isArray(data?.completed) ? data.completed : completedRef.current;
+        const nextDone = nextCompleted.filter(Boolean).length;
 
         const audioUrl = base64WavToObjectUrl(data?.npcAudioBase64 || "");
         if (audioUrl) createdUrlsRef.current.push(audioUrl);
@@ -257,200 +375,292 @@ export default function VoiceQuestPanel({
           setQuestCleared(true);
           playBountyClaimSfx();
           onNotify?.("Quest Complete! Time counts toward Shadowing.");
-        } else if (nextDoneCount > prevDoneCount) {
-          playServeChime(nextDoneCount + 2, false);
+        } else if (nextDone > prevDone) {
+          playServeChime(nextDone + 2, false);
         }
 
-        if (audioUrl) {
-          playUrl(audioUrl);
-        }
+        playNpcAndResumeListen(audioUrl, seq);
       } catch (err) {
-        setErrorMsg(err?.message || "Could not reach voice model. Tap mic to try again.");
-      } finally {
-        setRecState("idle");
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+        setErrorMsg(err?.message || "Connection hiccup — listening again…");
+        window.setTimeout(() => {
+          if (activeRef.current && seq === sessionSeqRef.current) {
+            void startHandsFreeListenRef.current?.(seq);
+          }
+        }, 1200);
       }
     },
-    [completed, messages, onNotify, playUrl, questCleared, selectedQuest],
+    [onNotify, playNpcAndResumeListen, questCleared],
   );
 
-  const handleToggleMic = useCallback(async () => {
-    if (!started || recState === "thinking") return;
-    unlockAudio();
-
-    if (recState === "recording") {
-      stopMic(false);
-      return;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setErrorMsg("Microphone recording is not supported on this browser.");
-      return;
-    }
-
-    stopAudio();
-    setErrorMsg("");
-
-    try {
-      let stream = mediaStreamRef.current;
-      const live = Boolean(stream && stream.active && stream.getAudioTracks().some((t) => t.readyState === "live"));
-      if (!live) {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
+  // ALWAYS HANDS-FREE AUTO-VAD LISTENING LOOP
+  const startHandsFreeListen = useCallback(
+    async (seq) => {
+      if (!activeRef.current || seq !== sessionSeqRef.current) return;
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        setErrorMsg("Microphone recording is not supported on this browser.");
+        return;
       }
 
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-          ? "audio/mp4"
-          : "";
-      const format = mimeType.includes("mp4") ? "mp4" : "webm";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-      chunksRef.current = [];
+      stopListening(false);
+      heardSpeechRef.current = false;
+      manualSendRef.current = false;
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const chunks = chunksRef.current;
-        chunksRef.current = [];
-        if (!chunks.length) {
-          setRecState("idle");
-          return;
+      try {
+        let stream = mediaStreamRef.current;
+        const live = Boolean(stream && stream.active && stream.getAudioTracks().some((t) => t.readyState === "live"));
+        if (!live) {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (!activeRef.current || seq !== sessionSeqRef.current) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          mediaStreamRef.current = stream;
         }
-        const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
-        void sendRecordedTurn(blob, format);
-      };
 
-      setRecState("recording");
-      recorder.start(250);
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
+        const format = mimeType.includes("mp4") ? "mp4" : "webm";
+        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+        chunksRef.current = [];
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+        };
+
+        recorder.onstop = () => {
+          window.cancelAnimationFrame(vadRafRef.current);
+          window.clearTimeout(maxRecTimerRef.current);
+          setMicLevel(0);
+          if (!activeRef.current || seq !== sessionSeqRef.current) return;
+
+          const chunks = chunksRef.current;
+          chunksRef.current = [];
+          if (!chunks.length || (!heardSpeechRef.current && !manualSendRef.current)) {
+            // Silence window elapsed without speaking — seamlessly reopen hands-free listening!
+            window.setTimeout(() => {
+              if (activeRef.current && seq === sessionSeqRef.current) {
+                void startHandsFreeListenRef.current?.(seq);
+              }
+            }, 220);
+            return;
+          }
+
+          const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
+          void sendTurn(blob, format, seq);
+        };
+
+        setPhase("listening");
+        recorder.start(250);
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          if (!vadCtxRef.current || vadCtxRef.current.state === "closed") {
+            vadCtxRef.current = new AudioCtx();
+          }
+          const ctx = vadCtxRef.current;
+          if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          src.connect(analyser);
+
+          const buf = new Uint8Array(analyser.fftSize);
+          let speechFrames = 0;
+          let silenceStart = 0;
+          let lastLevelPaint = 0;
+
+          const monitor = (ts) => {
+            if (
+              !activeRef.current ||
+              seq !== sessionSeqRef.current ||
+              mediaRecorderRef.current !== recorder ||
+              recorder.state !== "recording"
+            ) {
+              return;
+            }
+            analyser.getByteTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i += 1) {
+              const v = (buf[i] - 128) / 128;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / buf.length);
+            if (ts - lastLevelPaint > 55) {
+              lastLevelPaint = ts;
+              setMicLevel(rms);
+            }
+
+            if (rms > 0.017) {
+              speechFrames += 1;
+              if (speechFrames >= 3) heardSpeechRef.current = true;
+              silenceStart = 0;
+            } else if (heardSpeechRef.current) {
+              if (!silenceStart) silenceStart = performance.now();
+              else if (performance.now() - silenceStart > 1150) {
+                // User finished their Japanese sentence -> automatically send!
+                stopListening(false);
+                return;
+              }
+            }
+            vadRafRef.current = window.requestAnimationFrame(monitor);
+          };
+          vadRafRef.current = window.requestAnimationFrame(monitor);
+        }
+
+        // Max 14s turn safeguard
+        maxRecTimerRef.current = window.setTimeout(() => {
+          stopListening(false);
+        }, 14000);
+      } catch {
+        setErrorMsg("Allow microphone access for hands-free live conversation.");
+        setPhase("idle");
+      }
+    },
+    [sendTurn, stopListening],
+  );
+
+  useEffect(() => {
+    startHandsFreeListenRef.current = startHandsFreeListen;
+  }, [startHandsFreeListen]);
+
+  // 1-TAP INSTANT LIVE CONVERSATION START!
+  const handleStartLiveConversation = useCallback(async () => {
+    unlockAudio();
+    const seq = ++sessionSeqRef.current;
+    activeRef.current = true;
+    setActive(true);
+    setPhase("connecting");
+    setErrorMsg("");
+    setMessages([]);
+    setCompleted(quest.objectives.map(() => false));
+    setQuestCleared(false);
+    setElapsedSec(0);
+
+    // Pre-request microphone permission right inside the user tap gesture (critical for iOS Safari!)
+    try {
+      if (navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current) {
+        mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
     } catch {
-      setRecState("idle");
-      setErrorMsg("Allow microphone access to speak in Japanese.");
+      setErrorMsg("Please allow microphone access to talk hands-free.");
+      activeRef.current = false;
+      setActive(false);
+      setPhase("idle");
+      return;
     }
-  }, [recState, sendRecordedTurn, started, stopAudio, stopMic]);
 
-  // VIEW 1: QUEST PICKER (Zero API calls until user clicks a quest + Start!)
-  if (!selectedQuest) {
-    return (
-      <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-          <div>
-            <h2 className={styles.cardTitle}>
-              <Sparkles size={16} color="var(--k-accent)" /> Voice Quests
-            </h2>
-            <p className={styles.cardSub} style={{ marginTop: "2px" }}>
-              Pick a Tokyo scenario, complete all 3 objectives in Japanese · Time logs to Shadowing
-            </p>
-          </div>
-          <span className={`${styles.badge} ${styles.badgeIndigo}`}>GPT-Audio</span>
-        </div>
+    try {
+      const res = await fetch("/api/japanese/voice-quest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start", questId: quest.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!activeRef.current || seq !== sessionSeqRef.current) return;
 
-        <div style={{ display: "grid", gap: "8px" }}>
-          {VOICE_QUESTS.map((q) => (
-            <button
-              key={q.id}
-              type="button"
-              className={styles.listRow}
-              style={{ padding: "12px 13px", alignItems: "flex-start" }}
-              onClick={() => setSelectedQuest(q)}
-            >
-              <div style={{ display: "flex", gap: "10px", minWidth: 0, flex: 1 }}>
-                <span
-                  style={{
-                    width: "38px",
-                    height: "38px",
-                    borderRadius: "12px",
-                    background: "var(--k-surface)",
-                    border: "1px solid var(--k-border)",
-                    display: "grid",
-                    placeItems: "center",
-                    fontSize: "19px",
-                    flexShrink: 0,
-                  }}
-                >
-                  {q.emoji}
-                </span>
-                <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                    <span style={{ fontSize: "13.5px", fontWeight: 800 }}>{q.title}</span>
-                    <span className={styles.badge} style={{ padding: "2px 7px", fontSize: "10px" }}>
-                      {q.level}
-                    </span>
-                  </div>
-                  <div className={styles.cardSub} style={{ fontSize: "11.5px" }}>
-                    {q.jpTitle} · {q.objectives.length} objectives
-                  </div>
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
+      const url = base64WavToObjectUrl(data?.npcAudioBase64 || "");
+      if (url) createdUrlsRef.current.push(url);
 
-  // VIEW 2: QUEST BRIEFING (Inspect Objectives before tapping Start!)
-  if (!started) {
+      setMessages([
+        {
+          id: `npc_open_${Date.now()}`,
+          role: "npc",
+          text: data?.npcReply || quest.openingLine,
+          audioUrl: url,
+        },
+      ]);
+      playNpcAndResumeListen(url, seq);
+    } catch {
+      if (!activeRef.current || seq !== sessionSeqRef.current) return;
+      setMessages([{ id: `npc_open_${Date.now()}`, role: "npc", text: quest.openingLine, audioUrl: "" }]);
+      void startHandsFreeListen(seq);
+    }
+  }, [playNpcAndResumeListen, quest, startHandsFreeListen]);
+
+  const handleEndConversation = useCallback(() => {
+    activeRef.current = false;
+    sessionSeqRef.current += 1;
+    stopAudio();
+    stopListening(true);
+    if (elapsedSec >= 10) {
+      onBankShadowingSeconds?.(elapsedSec);
+      onNotify?.(`Banked ${Math.max(1, Math.round(elapsedSec / 60))}m to Shadowing`);
+    }
+    const wasCleared = questCleared;
+    setActive(false);
+    setPhase("idle");
+    setElapsedSec(0);
+    if (wasCleared) {
+      onCompleteStage?.();
+    }
+  }, [elapsedSec, onBankShadowingSeconds, onCompleteStage, onNotify, questCleared, stopAudio, stopListening]);
+
+  const handleSendEarly = useCallback(() => {
+    if (phase !== "listening") return;
+    manualSendRef.current = true;
+    stopListening(false);
+  }, [phase, stopListening]);
+
+  const latestNpc = [...messages].reverse().find((m) => m.role === "npc") || null;
+  const latestUser = [...messages].reverse().find((m) => m.role === "user") || null;
+
+  // STANDBY VIEW: 1-Tap "Start Conversation" + Today's Mission Card + Orb Preview (Zero auto-fetch!)
+  if (!active) {
     return (
       <div className={styles.card} style={{ display: "grid", gap: "14px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-          <button
-            type="button"
-            className={styles.ghostBtn}
-            style={{ padding: "4px 6px" }}
-            onClick={() => setSelectedQuest(null)}
-          >
-            <ArrowLeft size={15} /> All Quests
-          </button>
-          <span className={`${styles.badge} ${styles.badgeIndigo}`}>{selectedQuest.level} · GPT-Audio</span>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <span
-            style={{
-              width: "48px",
-              height: "48px",
-              borderRadius: "15px",
-              background: "var(--k-surface-soft)",
-              border: "1px solid var(--k-border)",
-              display: "grid",
-              placeItems: "center",
-              fontSize: "24px",
-              flexShrink: 0,
-            }}
-          >
-            {selectedQuest.emoji}
-          </span>
-          <div>
-            <div style={{ fontSize: "17px", fontWeight: 900, lineHeight: 1.2 }}>{selectedQuest.title}</div>
-            <div className={styles.cardSub} style={{ marginTop: "2px" }}>
-              {selectedQuest.setting}
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+            <span style={{ fontSize: "20px", lineHeight: 1 }}>{quest.emoji}</span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: "14.5px", fontWeight: 900, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {quest.title}
+              </div>
+              <div className={styles.cardSub} style={{ fontSize: "11px" }}>
+                {quest.jpTitle} · {quest.level} · Logs to Shadowing
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            style={{ width: "34px", height: "34px" }}
+            onClick={() => setQuestIdx((i) => (i + 1) % VOICE_QUESTS.length)}
+            title="Different topic"
+            aria-label="Shuffle conversation mission"
+          >
+            <Shuffle size={14} />
+          </button>
         </div>
 
+        <LiveVoiceOrb phase="idle" />
+
+        {/* Mission Objectives Preview */}
         <div
           style={{
-            padding: "12px 14px",
-            borderRadius: "16px",
+            padding: "11px 13px",
+            borderRadius: "15px",
             background: "var(--k-surface-soft)",
             border: "1px solid var(--k-border)",
             display: "grid",
-            gap: "9px",
+            gap: "7px",
           }}
         >
           <div className={styles.eyebrow}>Mission Objectives</div>
-          {selectedQuest.objectives.map((obj, idx) => (
-            <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "8px", fontSize: "13px", fontWeight: 600, lineHeight: 1.4 }}>
+          {quest.objectives.map((obj, idx) => (
+            <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "7px", fontSize: "12.5px", fontWeight: 600, lineHeight: 1.38 }}>
               <span
                 style={{
-                  width: "20px",
-                  height: "20px",
+                  width: "18px",
+                  height: "18px",
                   borderRadius: "999px",
                   background: "var(--k-accent-soft)",
                   color: "var(--k-accent)",
-                  fontSize: "11px",
+                  fontSize: "10px",
                   fontWeight: 900,
                   display: "grid",
                   placeItems: "center",
@@ -465,88 +675,74 @@ export default function VoiceQuestPanel({
           ))}
         </div>
 
+        {errorMsg && (
+          <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--k-accent)", textAlign: "center" }}>
+            {errorMsg}
+          </div>
+        )}
+
         <button
           type="button"
           className={styles.primaryBtn}
-          style={{ width: "100%", padding: "13px 16px", fontSize: "14px" }}
-          onClick={() => void handleStartQuest()}
-          disabled={starting}
+          style={{ width: "100%", padding: "14px 16px", fontSize: "14.5px" }}
+          onClick={() => void handleStartLiveConversation()}
         >
-          {starting ? (
-            <>
-              <Loader2 size={16} className="animate-spin" /> Calling {selectedQuest.npcName}…
-            </>
-          ) : (
-            <>
-              <Mic size={16} /> Start Voice Quest
-            </>
-          )}
+          <Sparkles size={16} /> Start Conversation
         </button>
       </div>
     );
   }
 
-  // VIEW 3: LIVE MONITORED VOICE QUEST CONVERSATION
-  const doneCount = completed.filter(Boolean).length;
-
+  // LIVE HANDS-FREE CONVERSATION VIEW (ChatGPT Live Style!)
   return (
     <div className={styles.card} style={{ display: "grid", gap: "12px" }} data-no-circuit-swipe="true">
-      {/* Top Active Header */}
+      {/* Live Header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-          <button
-            type="button"
-            className={styles.iconBtn}
-            style={{ width: "32px", height: "32px" }}
-            onClick={() => bankAndReset(false)}
-            aria-label="Leave quest"
-          >
-            <ArrowLeft size={15} />
-          </button>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: "13.5px", fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {selectedQuest.emoji} {selectedQuest.title}
-            </div>
-            <div className={styles.cardSub} style={{ fontSize: "11px" }}>
-              {selectedQuest.npcName} · {doneCount}/{selectedQuest.objectives.length} goals
-            </div>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: "14px", fontWeight: 900, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {quest.emoji} {quest.title}
+          </div>
+          <div className={styles.cardSub} style={{ fontSize: "11px" }}>
+            {quest.npcName} · Hands-free live
           </div>
         </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-          <span style={{ fontSize: "14px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "7px", flexShrink: 0 }}>
+          <span
+            className={`${styles.badge} ${phase === "listening" ? styles.badgeEmerald : styles.badgeAccent}`}
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
             {formatClock(elapsedSec)}
           </span>
           <button
             type="button"
             className={styles.iconBtn}
             style={{ width: "32px", height: "32px" }}
-            onClick={() => setShowTranscript((v) => !v)}
-            title={showTranscript ? "Hide Japanese transcript" : "Show Japanese transcript"}
-            aria-label="Toggle transcript"
+            onClick={() => setShowCaptions((v) => !v)}
+            title={showCaptions ? "Hide captions" : "Show captions"}
+            aria-label="Toggle captions"
           >
-            {showTranscript ? <EyeOff size={14} /> : <Eye size={14} />}
+            {showCaptions ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         </div>
       </div>
 
-      {/* Live Monitored Quest Objectives Checklist */}
+      {/* Live Monitored Objective Checklist */}
       <div
         style={{
-          padding: "10px 12px",
+          padding: "9px 12px",
           borderRadius: "14px",
           background: questCleared ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
           border: `1px solid ${questCleared ? "rgba(5,150,105,0.38)" : "var(--k-border)"}`,
           display: "grid",
-          gap: "6px",
+          gap: "5px",
         }}
       >
         {questCleared && (
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12.5px", fontWeight: 900, color: "var(--k-emerald)", marginBottom: "2px" }}>
-            <Trophy size={14} /> Quest Cleared! Tap Finish to bank {formatClock(elapsedSec)} to Shadowing.
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 900, color: "var(--k-emerald)" }}>
+            <Trophy size={14} /> Mission Complete! Keep chatting or tap End to bank.
           </div>
         )}
-        {selectedQuest.objectives.map((obj, idx) => {
+        {quest.objectives.map((obj, idx) => {
           const isDone = Boolean(completed[idx]);
           return (
             <div
@@ -555,7 +751,7 @@ export default function VoiceQuestPanel({
                 display: "flex",
                 alignItems: "flex-start",
                 gap: "7px",
-                fontSize: "12px",
+                fontSize: "11.5px",
                 fontWeight: isDone ? 800 : 600,
                 color: isDone ? "var(--k-emerald)" : "var(--k-text-soft)",
                 textDecoration: isDone ? "line-through" : "none",
@@ -563,9 +759,9 @@ export default function VoiceQuestPanel({
               }}
             >
               {isDone ? (
-                <CheckCircle2 size={14} style={{ flexShrink: 0, marginTop: "2px" }} />
+                <CheckCircle2 size={13} style={{ flexShrink: 0, marginTop: "2px" }} />
               ) : (
-                <Circle size={14} style={{ flexShrink: 0, marginTop: "2px", opacity: 0.45 }} />
+                <Circle size={13} style={{ flexShrink: 0, marginTop: "2px", opacity: 0.45 }} />
               )}
               <span>{obj}</span>
             </div>
@@ -573,124 +769,106 @@ export default function VoiceQuestPanel({
         })}
       </div>
 
-      {/* Conversation Transcript Feed */}
-      <div
-        style={{
-          display: "grid",
-          gap: "8px",
-          maxHeight: "260px",
-          overflowY: "auto",
-          paddingRight: "2px",
-        }}
-      >
-        {messages.map((msg) => {
-          const isNpc = msg.role === "npc";
-          return (
-            <div key={msg.id} style={{ display: "grid", gap: "4px", justifyItems: isNpc ? "start" : "end" }}>
-              <div
-                style={{
-                  maxWidth: "90%",
-                  padding: "10px 12px",
-                  borderRadius: "16px",
-                  background: isNpc ? "var(--k-surface-soft)" : "var(--k-accent-soft)",
-                  border: `1px solid ${isNpc ? "var(--k-border)" : "rgba(225,29,72,0.22)"}`,
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: "8px",
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  {showTranscript || !isNpc ? (
-                    <TappableText
-                      text={msg.text}
-                      savedWordsSet={savedWordsSet}
-                      activeWord={activeWord}
-                      onTapWord={onTapWord}
-                    />
-                  ) : (
-                    <span style={{ fontSize: "12.5px", color: "var(--k-text-muted)", fontWeight: 700 }}>
-                      Audio hidden — tap 🔊 to replay or 👁️ to reveal
-                    </span>
-                  )}
-                </div>
-                {isNpc && msg.audioUrl && (
-                  <button
-                    type="button"
-                    className={styles.iconBtn}
-                    style={{ width: "30px", height: "30px", flexShrink: 0 }}
-                    onClick={() => playUrl(msg.audioUrl)}
-                    aria-label="Replay audio"
-                  >
-                    <Volume2 size={14} />
-                  </button>
-                )}
-              </div>
-              {isNpc && msg.coachTip && (
-                <div
-                  style={{
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    color: "var(--k-indigo)",
-                    padding: "2px 8px",
-                  }}
-                >
-                  💡 {msg.coachTip}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        <div ref={feedEndRef} />
-      </div>
+      {/* Centerpiece Animated Live Voice Orb */}
+      <LiveVoiceOrb phase={phase} micLevel={micLevel} />
 
-      {errorMsg && (
-        <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--k-accent)" }}>{errorMsg}</div>
+      {/* Live Captions & Subtle Coach Tip */}
+      {showCaptions && latestNpc && (
+        <div
+          style={{
+            padding: "11px 13px",
+            borderRadius: "15px",
+            background: "var(--k-surface-soft)",
+            border: "1px solid var(--k-border)",
+            display: "grid",
+            gap: "6px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <TappableText
+                text={latestNpc.text}
+                savedWordsSet={savedWordsSet}
+                activeWord={activeWord}
+                onTapWord={onTapWord}
+              />
+            </div>
+            {latestNpc.audioUrl && (
+              <button
+                type="button"
+                className={styles.iconBtn}
+                style={{ width: "30px", height: "30px", flexShrink: 0 }}
+                onClick={() => {
+                  stopListening(false);
+                  playNpcAndResumeListen(latestNpc.audioUrl, sessionSeqRef.current);
+                }}
+                aria-label="Replay last reply"
+              >
+                <Volume2 size={14} />
+              </button>
+            )}
+          </div>
+          {latestUser && (
+            <div style={{ fontSize: "11.5px", color: "var(--k-text-muted)", borderTop: "1px solid var(--k-border)", paddingTop: "5px" }}>
+              You: {latestUser.text}
+            </div>
+          )}
+          {latestNpc.coachTip && (
+            <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--k-indigo)" }}>
+              💡 {latestNpc.coachTip}
+            </div>
+          )}
+        </div>
       )}
 
-      {/* Speak + Finish & Bank Controls */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "8px" }}>
+      {errorMsg && (
+        <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--k-accent)", textAlign: "center" }}>
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Minimal Live Call Controls */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", paddingTop: "2px" }}>
+        {latestNpc?.audioUrl && (
+          <button
+            type="button"
+            className={styles.iconBtn}
+            style={{ width: "44px", height: "44px", borderRadius: "999px" }}
+            onClick={() => {
+              stopListening(false);
+              playNpcAndResumeListen(latestNpc.audioUrl, sessionSeqRef.current);
+            }}
+            title="Replay last line"
+            aria-label="Replay"
+          >
+            <RotateCcw size={17} />
+          </button>
+        )}
+
+        {phase === "listening" && (
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            style={{ height: "44px", borderRadius: "999px", padding: "0 16px" }}
+            onClick={handleSendEarly}
+            title="Send now without waiting for pause"
+          >
+            <Send size={15} /> Send
+          </button>
+        )}
+
         <button
           type="button"
           className={styles.primaryBtn}
           style={{
-            padding: "13px 16px",
-            fontSize: "14px",
-            background:
-              recState === "recording"
-                ? "#059669"
-                : recState === "thinking"
-                  ? "#d97706"
-                  : "var(--k-accent)",
+            height: "44px",
+            borderRadius: "999px",
+            padding: "0 20px",
+            background: questCleared ? "var(--k-emerald)" : "#e11d48",
           }}
-          onClick={() => void handleToggleMic()}
-          disabled={recState === "thinking"}
+          onClick={handleEndConversation}
         >
-          {recState === "recording" ? (
-            <>
-              <Square size={15} fill="currentColor" /> Tap to Send
-            </>
-          ) : recState === "thinking" ? (
-            <>
-              <Loader2 size={16} className="animate-spin" /> Listening &amp; Replying…
-            </>
-          ) : (
-            <>
-              <Mic size={16} /> Speak in Japanese
-            </>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className={questCleared ? styles.primaryBtn : styles.secondaryBtn}
-          style={{
-            padding: "0 14px",
-            background: questCleared ? "var(--k-emerald)" : undefined,
-          }}
-          onClick={() => bankAndReset(true)}
-          title="Finish & bank time to Shadowing"
-        >
-          <Check size={16} /> {questCleared ? "Finish" : "Bank"}
+          <PhoneOff size={16} /> End &amp; Bank
         </button>
       </div>
     </div>
