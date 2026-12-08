@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { VOICE_QUESTS } from "@/data/voiceQuests";
 import { playBountyClaimSfx, playServeChime, unlockAudio } from "@/lib/sushiAudio";
+import { hapticBank, hapticTap } from "@/lib/haptics";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
 
@@ -582,14 +583,27 @@ export default function VoiceQuestPanel({
     }
   }, [playNpcAndResumeListen, quest, startHandsFreeListen]);
 
+  const [recap, setRecap] = useState(null); // Post-conversation key phrases & coach tips for mining!
+
   const handleEndConversation = useCallback(() => {
     activeRef.current = false;
     sessionSeqRef.current += 1;
     stopAudio();
     stopListening(true);
     if (elapsedSec >= 10) {
+      hapticBank();
       onBankShadowingSeconds?.(elapsedSec);
       onNotify?.(`Banked ${Math.max(1, Math.round(elapsedSec / 60))}m to Shadowing`);
+    }
+    // Capture key phrases & coach notes from this quest so the learner can tap & mine them straight into KaitenKotoba!
+    const npcTurns = messages.filter((m) => m.role === "npc" && m.text).slice(-3);
+    if (npcTurns.length > 0 && messages.some((m) => m.role === "user")) {
+      setRecap({
+        questTitle: quest.title,
+        cleared: questCleared,
+        phrases: npcTurns.map((m) => ({ id: m.id, text: m.text, audioUrl: m.audioUrl || "" })),
+        coachNote: coachTip || "",
+      });
     }
     const wasCleared = questCleared;
     setActive(false);
@@ -598,7 +612,7 @@ export default function VoiceQuestPanel({
     if (wasCleared) {
       onCompleteStage?.();
     }
-  }, [elapsedSec, onBankShadowingSeconds, onCompleteStage, onNotify, questCleared, stopAudio, stopListening]);
+  }, [coachTip, elapsedSec, messages, onBankShadowingSeconds, onCompleteStage, onNotify, quest.title, questCleared, stopAudio, stopListening]);
 
   const handleSendEarly = useCallback(() => {
     if (phase !== "listening") return;
@@ -681,11 +695,80 @@ export default function VoiceQuestPanel({
           </div>
         )}
 
+        {/* Post-Conversation Replay & Mine Recap (feeds spoken phrases straight into KaitenKotoba!) */}
+        {recap && (
+          <div
+            style={{
+              padding: "11px 13px",
+              borderRadius: "15px",
+              background: "var(--k-emerald-soft)",
+              border: "1px solid rgba(5,150,105,0.3)",
+              display: "grid",
+              gap: "8px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+              <span style={{ fontSize: "11px", fontWeight: 900, color: "var(--k-emerald)", letterSpacing: "0.05em", textTransform: "uppercase" }}>
+                {recap.cleared ? "✓ Quest Complete · Tap words to mine" : "Key Phrases · Tap words to mine"}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  setRecap(null);
+                }}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--k-text-muted)",
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  padding: "2px 4px",
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+            <div style={{ display: "grid", gap: "6px" }}>
+              {recap.phrases.map((p) => (
+                <div
+                  key={p.id}
+                  style={{
+                    padding: "7px 10px",
+                    borderRadius: "11px",
+                    background: "var(--k-surface)",
+                    border: "1px solid var(--k-border)",
+                    fontSize: "13px",
+                    lineHeight: 1.5,
+                  }}
+                >
+                  <TappableText
+                    text={p.text}
+                    savedWordsSet={savedWordsSet}
+                    activeWord={activeWord}
+                    onTapWord={onTapWord}
+                  />
+                </div>
+              ))}
+            </div>
+            {recap.coachNote && (
+              <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--k-text-soft)", lineHeight: 1.4 }}>
+                Coach note: {recap.coachNote}
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           className={styles.primaryBtn}
           style={{ width: "100%", padding: "14px 16px", fontSize: "14.5px" }}
-          onClick={() => void handleStartLiveConversation()}
+          onClick={() => {
+            hapticTap();
+            setRecap(null);
+            void handleStartLiveConversation();
+          }}
         >
           <Sparkles size={16} /> Start Conversation
         </button>

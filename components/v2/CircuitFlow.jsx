@@ -25,6 +25,7 @@ import {
 import { DAILY_SENTENCES, MICRO_READINGS } from "@/data/kotonohaContent";
 import { JOURNAL_PROMPTS } from "@/data/voiceQuests";
 import { DEFAULT_CIRCUIT_SETTINGS } from "@/lib/circuitSettings";
+import { getFocusWordsForReading } from "@/lib/kaitenFsrs";
 import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
 import { addJournalEntry, readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText, speakJapanese } from "./TappableText";
@@ -139,9 +140,12 @@ export default function CircuitFlow({
     }
   }
 
-  // ---------------- STAGE 2: Automatic Daily Japanese Read (respects adjustable length) ----------------
+  // ---------------- STAGE 2: Automatic Adaptive i+1 Daily Japanese Read ----------------
   const readLength = circuitSettings?.readLength || "medium";
   const todayDayKey = new Date().toISOString().slice(0, 10);
+  const readerLevelKey = `kotonoha_reader_level_v1:${userId || "local"}`;
+  const [readerLevel, setReaderLevel] = useState(() => readLocalJson(readerLevelKey, "N2") || "N2");
+  const [readTapCount, setReadTapCount] = useState(0);
   const storyCacheKey = `kotonoha_daily_read_v3:${userId || "local"}:${todayDayKey}:${readLength}`;
   const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
   const [storyLoading, setStoryLoading] = useState(false);
@@ -149,17 +153,30 @@ export default function CircuitFlow({
   const [storyImgFailed, setStoryImgFailed] = useState(false);
 
   useEffect(() => {
+    setReaderLevel(readLocalJson(readerLevelKey, "N2") || "N2");
+  }, [readerLevelKey]);
+
+  useEffect(() => {
     setAiStory(readLocalJson(storyCacheKey, null));
+    setReadTapCount(0);
   }, [storyCacheKey]);
 
   const generateStory = useCallback(async () => {
     setStoryLoading(true);
     setStoryImgFailed(false);
+    setReadTapCount(0);
     try {
+      // Closed-loop 4 Strands: weave up to 5 active mined/weak Kaiten words naturally into today's read!
+      const kaitenSave = readLocalJson(`kotonoha_sushi_rpg_v2:${userId || "local"}`, {});
+      const focusWords = getFocusWordsForReading(kaitenSave, vocabDeck, 5);
       const res = await fetch("/api/japanese/story", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ length: readLength }),
+        body: JSON.stringify({
+          length: readLength,
+          level: readerLevel,
+          focusWords,
+        }),
       });
       const data = await res.json();
       if (data?.story?.paragraphs?.length) {
@@ -180,7 +197,7 @@ export default function CircuitFlow({
     } finally {
       setStoryLoading(false);
     }
-  }, [readLength, storyCacheKey]);
+  }, [readLength, readerLevel, storyCacheKey, userId, vocabDeck]);
 
   useEffect(() => {
     if (stage === "read" && !aiStory && !storyLoading) {
@@ -210,6 +227,14 @@ export default function CircuitFlow({
   const [journalDraft, setJournalDraft] = useState("");
   const [journalPromptIdx, setJournalPromptIdx] = useState(() => Math.floor(Date.now() / 86400000) % JOURNAL_PROMPTS.length);
   const [showJournalPromptEn, setShowJournalPromptEn] = useState(false);
+  const [journalPolish, setJournalPolish] = useState(null);
+  const [journalPolishing, setJournalPolishing] = useState(false);
+  // Shadowing Echo Compare (1-tap record + instant self-echo playback for pitch & rhythm noticing!)
+  const [echoState, setEchoState] = useState("idle"); // "idle" | "recording" | "playing"
+  const echoRecorderRef = useRef(null);
+  const echoStreamRef = useRef(null);
+  const echoAudioRef = useRef(null);
+  const echoTimerRef = useRef(null);
   const audioRef = useRef(null);
   const audioBlobUrlRef = useRef("");
   const ttsCacheRef = useRef(new Map());
@@ -633,9 +658,138 @@ export default function CircuitFlow({
       const charCount = aiStory.paragraphs.join("").replace(/\s+/g, "").length;
       const words = Math.max(40, Math.round(charCount / 2.2));
       onLogReadingWords(words, aiStory.title);
-      onNotify(`Logged +${words} words read`);
+
+      // Adaptive i+1 Comprehensible Input Tuning (Nation's optimal 95-98% comprehension sweet spot!)
+      const density = readTapCount / Math.max(1, words);
+      const levels = ["N3", "N2", "N1"];
+      const idx = levels.indexOf(readerLevel);
+      if (density < 0.018 && idx >= 0 && idx < levels.length - 1) {
+        const nextLv = levels[idx + 1];
+        setReaderLevel(nextLv);
+        writeLocalJson(readerLevelKey, nextLv);
+        onNotify(`Logged +${words}w · Reading tuned up to ${nextLv}`);
+      } else if (density > 0.08 && idx > 0) {
+        const nextLv = levels[idx - 1];
+        setReaderLevel(nextLv);
+        writeLocalJson(readerLevelKey, nextLv);
+        onNotify(`Logged +${words}w · Reading eased to ${nextLv} (i+1)`);
+      } else {
+        onNotify(`Logged +${words} words read`);
+      }
     }
     goNext("read");
+  }
+
+  async function handleCheckJournalPolish() {
+    const trimmed = journalDraft.trim();
+    if (!trimmed || journalPolishing) return;
+    hapticTap();
+    setJournalPolishing(true);
+    try {
+      const promptObj = JOURNAL_PROMPTS[journalPromptIdx % JOURNAL_PROMPTS.length];
+      const res = await fetch("/api/japanese/polish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: trimmed, prompt: promptObj?.prompt || "" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.natural) {
+        onNotify?.(data?.error || "Could not check right now");
+      } else {
+        hapticSuccess();
+        setJournalPolish(data);
+      }
+    } catch {
+      onNotify?.("Could not check right now");
+    } finally {
+      setJournalPolishing(false);
+    }
+  }
+
+  const stopEchoCompare = useCallback(() => {
+    window.clearTimeout(echoTimerRef.current);
+    try {
+      if (echoRecorderRef.current && echoRecorderRef.current.state !== "inactive") {
+        echoRecorderRef.current.stop();
+      }
+    } catch {}
+    if (echoStreamRef.current) {
+      echoStreamRef.current.getTracks().forEach((t) => t.stop());
+      echoStreamRef.current = null;
+    }
+    if (echoAudioRef.current) {
+      try {
+        echoAudioRef.current.pause();
+      } catch {}
+      echoAudioRef.current = null;
+    }
+    setEchoState("idle");
+  }, []);
+
+  async function handleToggleEchoCompare() {
+    hapticTap();
+    if (echoState === "recording") {
+      try {
+        echoRecorderRef.current?.stop?.();
+      } catch {}
+      return;
+    }
+    if (echoState === "playing") {
+      stopEchoCompare();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      onNotify?.("Mic recording not supported on this browser");
+      return;
+    }
+    setShadowRunning(false);
+    shadowRunningRef.current = false;
+    stopShadowAudio();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      echoStreamRef.current = stream;
+      const chunks = [];
+      const rec = new MediaRecorder(stream);
+      echoRecorderRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = () => {
+        window.clearTimeout(echoTimerRef.current);
+        stream.getTracks().forEach((t) => t.stop());
+        echoStreamRef.current = null;
+        if (!chunks.length) {
+          setEchoState("idle");
+          return;
+        }
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const url = URL.createObjectURL(blob);
+        const el = new Audio(url);
+        echoAudioRef.current = el;
+        setEchoState("playing");
+        el.onended = () => {
+          URL.revokeObjectURL(url);
+          echoAudioRef.current = null;
+          setEchoState("idle");
+        };
+        el.onerror = () => {
+          URL.revokeObjectURL(url);
+          echoAudioRef.current = null;
+          setEchoState("idle");
+        };
+        void el.play().catch(() => setEchoState("idle"));
+      };
+      setEchoState("recording");
+      rec.start(200);
+      echoTimerRef.current = window.setTimeout(() => {
+        try {
+          if (rec.state !== "inactive") rec.stop();
+        } catch {}
+      }, 4500);
+    } catch {
+      setEchoState("idle");
+      onNotify?.("Allow microphone access to use Echo Compare");
+    }
   }
 
   function handleFinishOutput() {
@@ -825,7 +979,10 @@ export default function CircuitFlow({
                       text={para}
                       savedWordsSet={savedWordsSet}
                       activeWord={activeWord}
-                      onTapWord={onTapWord}
+                      onTapWord={(w, ctx) => {
+                        setReadTapCount((c) => c + 1);
+                        onTapWord?.(w, ctx);
+                      }}
                     />
                   ))}
                 </div>
@@ -1147,12 +1304,12 @@ export default function CircuitFlow({
                       )}
                     </div>
 
-                    {/* Clean Studio Transport Controls */}
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: "8px", alignItems: "center" }}>
+                    {/* Clean Studio Transport Controls (includes 1-tap Echo Compare for pitch & rhythm noticing!) */}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto auto", gap: "7px", alignItems: "center" }}>
                       <button
                         type="button"
                         className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
-                        style={{ padding: "13px 16px", fontSize: "14px" }}
+                        style={{ padding: "13px 14px", fontSize: "14px" }}
                         onClick={handleToggleShadowSprint}
                       >
                         {shadowRunning ? <Pause size={17} /> : <Play size={17} />}
@@ -1160,8 +1317,34 @@ export default function CircuitFlow({
                       </button>
                       <button
                         type="button"
+                        className={echoState !== "idle" ? styles.primaryBtn : styles.iconBtn}
+                        style={{
+                          width: "44px",
+                          height: "46px",
+                          padding: 0,
+                          background:
+                            echoState === "recording"
+                              ? "#e11d48"
+                              : echoState === "playing"
+                                ? "#4f46e5"
+                                : undefined,
+                        }}
+                        onClick={() => void handleToggleEchoCompare()}
+                        aria-label="Echo compare"
+                        title={
+                          echoState === "recording"
+                            ? "Recording… tap to play back your echo"
+                            : echoState === "playing"
+                              ? "Playing your echo…"
+                              : "Record & hear your own echo"
+                        }
+                      >
+                        <Mic2 size={16} />
+                      </button>
+                      <button
+                        type="button"
                         className={styles.iconBtn}
-                        style={{ width: "46px", height: "46px" }}
+                        style={{ width: "44px", height: "46px" }}
                         onClick={() => {
                           hapticTap();
                           runShadowStep(shadowIndex, 1, { autoContinue: shadowRunningRef.current });
@@ -1169,33 +1352,33 @@ export default function CircuitFlow({
                         aria-label="Replay line"
                         title="Replay sentence"
                       >
-                        <RotateCcw size={17} />
+                        <RotateCcw size={16} />
                       </button>
                       <button
                         type="button"
                         className={styles.iconBtn}
-                        style={{ width: "46px", height: "46px" }}
+                        style={{ width: "44px", height: "46px" }}
                         onClick={handleNextShadowCard}
                         aria-label="Next line"
                         title="Next sentence"
                       >
-                        <SkipForward size={18} />
+                        <SkipForward size={17} />
                       </button>
                       <button
                         type="button"
                         className={styles.primaryBtn}
                         style={{
                           height: "46px",
-                          padding: shadowSec >= 10 ? "0 14px" : "0",
-                          width: shadowSec >= 10 ? "auto" : "46px",
+                          padding: shadowSec >= 10 ? "0 12px" : "0",
+                          width: shadowSec >= 10 ? "auto" : "44px",
                           background: "var(--k-emerald)",
-                          fontSize: "12.5px",
+                          fontSize: "12px",
                         }}
                         onClick={handleFinishOutput}
                         aria-label="Bank and finish"
                         title="Bank shadowing time & complete"
                       >
-                        <Check size={18} />
+                        <Check size={17} />
                         {shadowSec >= 10 && <span>Bank</span>}
                       </button>
                     </div>
@@ -1306,17 +1489,80 @@ export default function CircuitFlow({
                       style={{ minHeight: "112px" }}
                       placeholder="日本語で書いてみよう… (Tap any starter chip above to kick off!)"
                       value={journalDraft}
-                      onChange={(e) => setJournalDraft(e.target.value)}
+                      onChange={(e) => {
+                        setJournalDraft(e.target.value);
+                        if (journalPolish) setJournalPolish(null);
+                      }}
                     />
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      style={{ width: "100%", padding: "13px" }}
-                      onClick={handleFinishOutput}
-                      disabled={!journalDraft.trim()}
-                    >
-                      <Check size={16} /> Save &amp; Finish
-                    </button>
+
+                    {/* Optional Noticing-the-Gap Native Polish Feedback */}
+                    {journalPolish && (
+                      <div
+                        style={{
+                          padding: "12px 13px",
+                          borderRadius: "15px",
+                          background: "var(--k-emerald-soft)",
+                          border: "1px solid rgba(5,150,105,0.3)",
+                          display: "grid",
+                          gap: "8px",
+                        }}
+                      >
+                        <div style={{ fontSize: "11px", fontWeight: 900, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--k-emerald)" }}>
+                          Natural Native Japanese
+                        </div>
+                        <div style={{ fontSize: "14.5px", lineHeight: 1.65 }}>
+                          <TappableText
+                            text={journalPolish.natural}
+                            savedWordsSet={savedWordsSet}
+                            activeWord={activeWord}
+                            onTapWord={onTapWord}
+                          />
+                        </div>
+                        {journalPolish.praise && (
+                          <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--k-text-soft)" }}>
+                            {journalPolish.praise}
+                          </div>
+                        )}
+                        {journalPolish.takeaways?.length > 0 && (
+                          <div style={{ display: "grid", gap: "5px", paddingTop: "4px", borderTop: "1px solid rgba(5,150,105,0.2)" }}>
+                            {journalPolish.takeaways.map((t, idx) => (
+                              <div key={idx} style={{ fontSize: "12px", lineHeight: 1.45, color: "var(--k-text)" }}>
+                                <strong style={{ color: "var(--k-accent)" }}>{t.original}</strong>
+                                {" → "}
+                                <strong style={{ color: "var(--k-emerald)" }}>{t.better}</strong>
+                                {t.why ? <span style={{ color: "var(--k-text-muted)" }}> · {t.why}</span> : null}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "8px" }}>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        style={{ padding: "12px 13px", fontSize: "12.5px" }}
+                        onClick={() => void handleCheckJournalPolish()}
+                        disabled={!journalDraft.trim() || journalPolishing}
+                        title="Check naturalness & notice the gap"
+                      >
+                        {journalPolishing ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                        <span>Polish</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        style={{ width: "100%", padding: "12px" }}
+                        onClick={() => {
+                          setJournalPolish(null);
+                          handleFinishOutput();
+                        }}
+                        disabled={!journalDraft.trim()}
+                      >
+                        <Check size={16} /> Save &amp; Finish
+                      </button>
+                    </div>
                   </div>
                 );
               })()

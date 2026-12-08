@@ -184,9 +184,16 @@ export async function POST(request) {
   } catch {}
   const lengthKey = ["short", "medium", "long"].includes(reqBody?.length) ? reqBody.length : "medium";
   const lengthProfile = LENGTH_PROFILES[lengthKey];
+  const requestedLevel = ["N3", "N2", "N1"].includes(reqBody?.level) ? reqBody.level : null;
+  const focusWords = Array.isArray(reqBody?.focusWords)
+    ? reqBody.focusWords
+        .map((w) => String(w || "").trim())
+        .filter((w) => w.length >= 1 && w.length <= 12)
+        .slice(0, 5)
+    : [];
 
   const topic = TOPIC_PROMPTS[Math.floor(Math.random() * TOPIC_PROMPTS.length)];
-  const level = LEVELS[Math.floor(Math.random() * LEVELS.length)];
+  const level = requestedLevel || LEVELS[Math.floor(Math.random() * LEVELS.length)];
   const nhkItem = topic.isNews ? await fetchFreshNhkNewsItem() : null;
 
   const apiKey = getOptionalServerEnv("OPENROUTER_API_KEY");
@@ -222,6 +229,10 @@ export async function POST(request) {
       ].join("\n")
     : "";
 
+  const focusContext = focusWords.length
+    ? `・復習語彙（i+1強化）: 次の単語のうち2〜3語を、文章の流れを壊さない範囲で自然に織り込むこと → ${focusWords.join("、")}`
+    : "";
+
   const systemPrompt = [
     "あなたは日本の高品質なWebマガジン（BRUTUSやNumber、文藝春秋のような知的好奇心を刺激する媒体）の編集者兼ライターです。",
     `日本語中上級者（JLPT N3〜N1+）が夢中になって読める、${lengthProfile.label}の日本語読み物を1本作成し、JSONのみで返答してください。`,
@@ -230,6 +241,7 @@ export async function POST(request) {
     `・テーマ方針: ${topic.angle}`,
     `・難易度目安: JLPT ${level}（自然で洗練された生きた日本語。子供っぽい表現や教科書的な単調さは避けること）`,
     `・分量: ${lengthProfile.spec}`,
+    focusContext,
     "・小説や体験記の場合は自然な会話文（「…」）を織り交ぜること。ニュース解説やコラムの場合は背景・影響・視点を分かりやすく整理すること。",
     "・ふりがな括弧や英語訳は本文に一切入れないこと。",
     "・imageQueryには、この文章の雰囲気に合う写真を見つけるための短い英語検索キーワード（3〜4語、例: 'Kyoto evening lantern street'）を入れること。",

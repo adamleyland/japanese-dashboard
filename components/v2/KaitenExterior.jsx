@@ -1,14 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  playBikeBellSfx,
-  playCatMeowSfx,
-  playCustomerReactionVoice,
-  playKeyTapSfx,
-  playVendingClunkSfx,
-  unlockAudio,
-} from "@/lib/sushiAudio";
 import { hapticTap } from "@/lib/haptics";
 
 // Pixel-Locked 4-Season Day/Night Animated Tokyo Sushi Shop Diorama (224x192 native pixel art)
@@ -441,16 +433,43 @@ export default function KaitenExterior({
             w.bubbleTimer = 2.5;
           } else if (w.state === "toVending") {
             w.state = "useVending";
-            w.pauseTimer = 2.5;
-            w.bubble = pick(VENDING_LINES);
-            w.bubbleTimer = 2.3;
-            fx.vendingFlashTimer = 1.6;
+            w.pauseTimer = 2.6;
+            const drink = pick(VENDING_TAP_DRINKS);
+            w.bubble = drink.label;
+            w.bubbleTimer = 2.4;
+            fx.vendingFlashTimer = 2.0;
+            // Automatically drop a pixel drink can when a regular uses the vending machine!
+            fx.vendingCans.push({
+              x: 168,
+              y: 162,
+              vx: (Math.random() - 0.5) * 16,
+              vy: -22,
+              color: drink.color,
+              life: 2.3,
+            });
           } else {
             w.state = "petCat";
-            w.pauseTimer = 2.2;
+            w.pauseTimer = 2.4;
             w.bubble = pick(CAT_LINES);
-            w.bubbleTimer = 2.0;
-            fx.catHeartTimer = 1.8;
+            w.bubbleTimer = 2.2;
+            fx.catHeartTimer = 1.9;
+            // Automatically burst cute hearts + tabby cat meow bubble when regulars pet the cat!
+            for (let k = 0; k < 3; k += 1) {
+              fx.floatingHearts.push({
+                x: 202 + (k - 1) * 5,
+                y: 162 - k * 3,
+                vy: -14 - k * 3,
+                phase: k * 1.4,
+                life: 1.5 + k * 0.25,
+              });
+            }
+            fx.extraBubbles.push({
+              id: fx.bubbleSeq++,
+              text: pick(CAT_TAP_LINES),
+              x: 194,
+              y: 148,
+              life: 2.0,
+            });
           }
         } else if (w.state === "readMenu") {
           w.pauseTimer -= dt;
@@ -906,162 +925,11 @@ export default function KaitenExterior({
     };
   }, []);
 
-  function handleStorefrontClick(e) {
-    const canvas = canvasRef.current;
-    const sim = simRef.current;
-    if (!canvas || !sim) {
-      onEnterRestaurant?.();
-      return;
-    }
-
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) {
-      onEnterRestaurant?.();
-      return;
-    }
-
-    // Account for objectFit: "contain" letterboxing so coordinates match 224x192 pixel-for-pixel!
-    const canvasAspect = LOGICAL_W / LOGICAL_H;
-    const rectAspect = rect.width / rect.height;
-    let drawW = rect.width;
-    let drawH = rect.height;
-    let offsetX = 0;
-    let offsetY = 0;
-    if (rectAspect > canvasAspect) {
-      drawW = rect.height * canvasAspect;
-      offsetX = (rect.width - drawW) / 2;
-    } else {
-      drawH = rect.width / canvasAspect;
-      offsetY = (rect.height - drawH) / 2;
-    }
-
-    const lx = ((e.clientX - rect.left - offsetX) / drawW) * LOGICAL_W;
-    const ly = ((e.clientY - rect.top - offsetY) / drawH) * LOGICAL_H;
-    const { sfxOff: muted } = metaRef.current;
-    const { walkers, cyclist, fx } = sim;
-
-    // 1. Passing Tokyo Cyclist -> bicycle bell chirin-chirin!
-    if (cyclist.active && Math.hypot(lx - cyclist.x, ly - (cyclist.y - 16)) < 24) {
-      e.stopPropagation();
-      hapticTap();
-      unlockAudio();
-      if (!muted) playBikeBellSfx();
-      fx.tapRipples.push({ x: cyclist.x, y: cyclist.y - 14, r: 3, life: 0.7, color: "#38bdf8" });
-      fx.extraBubbles.push({
-        id: fx.bubbleSeq++,
-        text: pick(CYCLIST_TAP_LINES),
-        x: cyclist.x,
-        y: cyclist.y - 34,
-        life: 2.1,
-        trackCyclist: true,
-      });
-      return;
-    }
-
-    // 2. Walking Regular -> pauses, faces you, hops, greets with baked Japanese voice!
-    let tappedWalker = null;
-    let bestDist = 22;
-    for (const w of walkers) {
-      if (w.alpha < 0.5) continue;
-      const d = Math.hypot(lx - w.x, ly - (w.y - 15));
-      if (d < bestDist) {
-        bestDist = d;
-        tappedWalker = w;
-      }
-    }
-    if (tappedWalker) {
-      e.stopPropagation();
-      hapticTap();
-      unlockAudio();
-      tappedWalker.greetTimer = 1.95;
-      tappedWalker.hopTimer = 0.45;
-      tappedWalker.bubble = pick(CHAR_GREET_LINES[tappedWalker.charId] || ENTER_LINES);
-      tappedWalker.bubbleTimer = 2.3;
-      fx.tapRipples.push({ x: tappedWalker.x, y: tappedWalker.y - 14, r: 3, life: 0.7, color: "#fde047" });
-      if (!muted) playCustomerReactionVoice(tappedWalker.charId, "happy");
-      return;
-    }
-
-    // 3. Tabby Cat (bottom-right alley) -> meow + burst of 3 pixel hearts!
-    if (lx >= 184 && lx <= 224 && ly >= 148 && ly <= 192) {
-      e.stopPropagation();
-      hapticTap();
-      unlockAudio();
-      if (!muted) playCatMeowSfx();
-      fx.catHeartTimer = 1.8;
-      fx.tapRipples.push({ x: 205, y: 170, r: 3, life: 0.7, color: "#fb7185" });
-      for (let k = 0; k < 3; k += 1) {
-        fx.floatingHearts.push({
-          x: 202 + (k - 1) * 5,
-          y: 162 - k * 3,
-          vy: -15 - k * 4,
-          phase: k * 1.4,
-          life: 1.5 + k * 0.25,
-        });
-      }
-      fx.extraBubbles.push({
-        id: fx.bubbleSeq++,
-        text: pick(CAT_TAP_LINES),
-        x: 194,
-        y: 148,
-        life: 2.2,
-      });
-      return;
-    }
-
-    // 4. Tokyo Vending Machine (right side of storefront) -> clunk + dispense pixel drink can!
-    if (lx >= 148 && lx <= 192 && ly >= 118 && ly <= 182) {
-      e.stopPropagation();
-      hapticTap();
-      unlockAudio();
-      if (!muted) playVendingClunkSfx();
-      fx.vendingFlashTimer = 2.1;
-      const drink = pick(VENDING_TAP_DRINKS);
-      fx.tapRipples.push({ x: 171, y: 154, r: 3, life: 0.7, color: "#34d399" });
-      fx.vendingCans.push({
-        x: 168,
-        y: 162,
-        vx: (Math.random() - 0.5) * 18,
-        vy: -24,
-        color: drink.color,
-        life: 2.3,
-      });
-      fx.extraBubbles.push({
-        id: fx.bubbleSeq++,
-        text: drink.label,
-        x: 170,
-        y: 120,
-        life: 2.3,
-      });
-      return;
-    }
-
-    // 5. Wooden A-Frame Menu Board (left of door) -> reveals today's sushi special!
-    if (lx >= 38 && lx <= 68 && ly >= 144 && ly <= 182) {
-      e.stopPropagation();
-      hapticTap();
-      unlockAudio();
-      if (!muted) playKeyTapSfx();
-      fx.tapRipples.push({ x: 56, y: 164, r: 3, life: 0.7, color: "#fbbf24" });
-      fx.extraBubbles.push({
-        id: fx.bubbleSeq++,
-        text: pick(MENU_BOARD_LINES),
-        x: 62,
-        y: 140,
-        life: 2.2,
-      });
-      return;
-    }
-
-    // 6. ONLY the Sliding Shoji Door / Noren opens the shop (never accidental launches when interacting!)
-    if (lx >= 68 && lx <= 134 && ly >= 110 && ly <= 176) {
-      hapticTap();
-      onEnterRestaurant?.();
-      return;
-    }
-
-    // Gentle hint ripple when tapping background sky/roof outside interactive zones
-    fx.tapRipples.push({ x: lx, y: ly, r: 2, life: 0.45, color: "rgba(255,255,255,0.45)" });
+  // Tap ANYWHERE on the storefront to immediately slide open the doors & play!
+  // Street interactions (vending machine drinks, tabby cat hearts, menu browsing, cyclist) happen naturally on their own.
+  function handleStorefrontClick() {
+    hapticTap();
+    onEnterRestaurant?.();
   }
 
   const currentShopTier = getShopTier(chefLevel);

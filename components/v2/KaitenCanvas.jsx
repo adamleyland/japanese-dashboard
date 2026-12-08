@@ -442,6 +442,7 @@ export default function KaitenCanvas({
       chefCookVariants: new Map(),
       chefFailVariants: new Map(),
       chars: {},
+      seatedChars: {},
       sushi: [],
       sushiVip: null,
       sushiSpoiled: null,
@@ -460,6 +461,9 @@ export default function KaitenCanvas({
       loadImage("/sprites/kaiten/chibi/chef-fail-alpha.png").then((i) => { imgs.chefFail = i; }),
       ...CHAR_IDS.map((id) =>
         loadImage(`/sprites/kaiten/chibi/${id}-sheet.png`).then((i) => { imgs.chars[id] = i; }),
+      ),
+      ...CHAR_IDS.map((id) =>
+        loadImage(`/sprites/kaiten/chibi/seated-${id}.png`).then((i) => { imgs.seatedChars[id] = i; }),
       ),
       ...[0, 1, 2, 3, 4, 5].map((idx) =>
         loadImage(`/sprites/kaiten/sushi-${idx}.png`).then((i) => { imgs.sushi[idx] = i; }),
@@ -1302,7 +1306,8 @@ export default function KaitenCanvas({
       const sortedGuests = [...sim.guests].sort((a, b) => a.y - b.y);
       for (const g of sortedGuests) {
         const sheet = imgs.chars[g.charId];
-        if (!sheet) continue;
+        const seatedSprite = imgs.seatedChars[g.charId];
+        if (!sheet && !seatedSprite) continue;
         const isWalking = g.state === "entering" || g.state === "leaving";
         const isSeated = !isWalking;
         const isActiveSeated = g.seatIndex === sim.activeSeatIndex && g.state === "seated" && playing;
@@ -1310,9 +1315,9 @@ export default function KaitenCanvas({
         const col = isWalking ? Math.floor(g.walkTimer) % 4 : 1;
         const hopY =
           g.state === "eating"
-            ? Math.abs(Math.sin(sim.time * 13)) * 2.5
+            ? Math.abs(Math.sin(sim.time * 13)) * 2.2
             : isImpatient
-              ? Math.abs(Math.sin(sim.time * 11)) * 1.2
+              ? Math.abs(Math.sin(sim.time * 11)) * 1.1
               : 0;
         const angryShakeX = g.mood === "angry" ? Math.round(Math.sin(sim.time * 42) * 1.6) : 0;
 
@@ -1330,10 +1335,38 @@ export default function KaitenCanvas({
           if (sp) ctx.drawImage(sp, Math.round(g.x - 8), 101, 16, 16);
         }
 
-        drawChibiFrame(sheet, col, g.dirRow, g.x + angryShakeX, g.y - hopY, 48, isSeated);
+        if (isSeated && seatedSprite) {
+          // Cleanly mask the empty background stool using adjacent real wood counter-wall + floor texture
+          // so our real Retro Diffusion seated-on-stool sprite sits cleanly on the floor with zero double-stool legs!
+          if (bg) {
+            const sx = bg.width / LOGICAL_W;
+            const sy = bg.height / LOGICAL_H;
+            const patchX = Math.round(g.x - 14);
+            // Copy clean vertical wood paneling from between stools (x=46..64, y=117..143)
+            ctx.drawImage(bg, 46 * sx, 117 * sy, 18 * sx, 27 * sy, patchX, 117, 28, 27);
+            // Copy clean wooden floor plank from between stools (x=46..64, y=144..158)
+            ctx.drawImage(bg, 46 * sx, 144 * sy, 18 * sx, 15 * sy, patchX, 144, 28, 15);
+          }
+          // Floor shadow under the real bar stool legs
+          ctx.fillStyle = "rgba(10, 6, 4, 0.38)";
+          ctx.beginPath();
+          ctx.ellipse(Math.round(g.x), 154, 11, 3, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Draw the custom Retro Diffusion seated-on-stool sprite anchored cleanly to floor y=155!
+          const seatedSize = 58;
+          ctx.drawImage(
+            seatedSprite,
+            Math.round(g.x - seatedSize / 2 + angryShakeX),
+            Math.round(156 - seatedSize - hopY),
+            seatedSize,
+            seatedSize,
+          );
+        } else if (sheet) {
+          drawChibiFrame(sheet, col, g.dirRow, g.x + angryShakeX, g.y - hopY, 46, isSeated);
+        }
 
         // Emote Bubbles above Guest Head!
-        const headY = Math.round(g.y - (isSeated ? 33 : 42) - hopY);
+        const headY = Math.round((isSeated ? 98 : g.y - 42) - hopY);
         if (g.mood === "angry") {
           // Red pixel anger mark 💢
           ctx.fillStyle = "#ef4444";
