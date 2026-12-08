@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useYoutubeSession } from "@/hooks/useYoutubeSession";
 import { DEFAULT_VIDEO_ID, SEEDED_VIDEOS } from "@/lib/youtubeDefaults";
+import { hapticBank, hapticTap } from "@/lib/haptics";
 import styles from "./Kotonoha.module.css";
 
 const YT_API_SRC = "https://www.youtube.com/iframe_api";
@@ -104,6 +105,7 @@ function ChannelAvatar({ src, name, size = 36 }) {
 
 export default function WatchTab({
   circuitMode = false,
+  defaultTargetMinutes = 20,
   onOpenShorts,
   onBankListeningSeconds,
   onCompleteStage,
@@ -158,16 +160,27 @@ export default function WatchTab({
   }, [queue, currentIndex, setSelectedVideoId]);
 
   const [playerReady, setPlayerReady] = useState(false);
+  const [playerActivated, setPlayerActivated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [thumbFallback, setThumbFallback] = useState(false);
   const [stopwatchSec, setStopwatchSec] = useState(0);
-  const [targetMinutes, setTargetMinutes] = useState(20); // 10 | 20 | 30 | 0 (Open)
+  const [targetMinutes, setTargetMinutes] = useState(defaultTargetMinutes); // synced from circuit settings
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState("");
   const [sheet, setSheet] = useState(null); // "queue" | "channels" | null
   const [channelQuery, setChannelQuery] = useState("");
 
-  // Mount YouTube IFrame Player reliably on mobile iOS/Android
   useEffect(() => {
+    setTargetMinutes(defaultTargetMinutes);
+  }, [defaultTargetMinutes]);
+
+  useEffect(() => {
+    setThumbFallback(false);
+  }, [currentVideo?.id]);
+
+  // Mount YouTube IFrame Player ONLY after user taps thumbnail / Play — keeps idle view 100% clean pure thumbnail!
+  useEffect(() => {
+    if (!playerActivated) return undefined;
     let cancelled = false;
 
     ensureYouTubeApiLoaded()
@@ -184,6 +197,7 @@ export default function WatchTab({
           height: "100%",
           videoId: initialId,
           playerVars: {
+            autoplay: 1,
             playsinline: 1,
             controls: 1,
             rel: 0,
@@ -192,10 +206,13 @@ export default function WatchTab({
             origin: window.location.origin,
           },
           events: {
-            onReady: () => {
+            onReady: (event) => {
               if (cancelled) return;
               readyRef.current = true;
               setPlayerReady(true);
+              try {
+                event.target?.playVideo?.();
+              } catch {}
             },
             onStateChange: (event) => {
               if (cancelled) return;
@@ -242,11 +259,11 @@ export default function WatchTab({
       playerRef.current?.destroy?.();
       playerRef.current = null;
     };
-  }, []);
+  }, [playerActivated]);
 
   // Sync external video selection changes (e.g. after Refresh Queue or Up Next tap)
   useEffect(() => {
-    if (!playerReady || !readyRef.current || !playerRef.current || !currentVideo?.id) return;
+    if (!playerActivated || !playerReady || !readyRef.current || !playerRef.current || !currentVideo?.id) return;
     if (loadedIdRef.current === currentVideo.id) return;
     loadedIdRef.current = currentVideo.id;
     try {
@@ -256,7 +273,7 @@ export default function WatchTab({
         playerRef.current.cueVideoById?.(currentVideo.id);
       }
     } catch {}
-  }, [currentVideo?.id, isPlaying, playerReady]);
+  }, [currentVideo?.id, isPlaying, playerActivated, playerReady]);
 
   // Auto-increment immersion stopwatch while playing
   useEffect(() => {
@@ -268,25 +285,31 @@ export default function WatchTab({
   }, [isPlaying]);
 
   const handleTogglePlay = useCallback(() => {
+    hapticTap();
+    if (!playerActivated) {
+      setPlayerActivated(true);
+      return;
+    }
     const player = playerRef.current;
     if (!readyRef.current || !player) return;
     try {
       if (isPlaying) player.pauseVideo?.();
       else player.playVideo?.();
     } catch {}
-  }, [isPlaying]);
+  }, [isPlaying, playerActivated]);
 
   const handleSkip = useCallback(() => {
+    hapticTap();
     if (!queue.length) return;
     const next = queue[(currentIndex + 1) % queue.length];
     if (next?.id) {
       loadedIdRef.current = next.id;
       setSelectedVideoId(next.id);
-      if (readyRef.current && playerRef.current) {
+      if (playerActivated && readyRef.current && playerRef.current) {
         playerRef.current.loadVideoById?.(next.id);
       }
     }
-  }, [currentIndex, queue, setSelectedVideoId]);
+  }, [currentIndex, playerActivated, queue, setSelectedVideoId]);
 
   const handleRefreshQueue = useCallback(async () => {
     if (refreshing) return;
@@ -321,6 +344,7 @@ export default function WatchTab({
   const handleBank = useCallback(
     (advanceAfter = false) => {
       if (stopwatchSec >= 10) {
+        hapticBank();
         onBankListeningSeconds?.(stopwatchSec);
         onNotify?.(`Banked ${Math.max(1, Math.round(stopwatchSec / 60))}m listening`);
         setStopwatchSec(0);
@@ -407,10 +431,48 @@ export default function WatchTab({
         </div>
       )}
 
-      {/* Main YouTube Player Card */}
+      {/* Main YouTube Player Card — Pure Thumbnail when idle (zero YouTube overlay clutter!) */}
       <section className={styles.card}>
         <div className={styles.videoFrame}>
-          <div ref={hostRef} className={styles.videoHost} />
+          {playerActivated ? (
+            <div ref={hostRef} className={styles.videoHost} />
+          ) : (
+            <button
+              type="button"
+              onClick={handleTogglePlay}
+              aria-label={`Play ${currentVideo.title}`}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                padding: 0,
+                border: "none",
+                background: "#0f172a",
+                cursor: "pointer",
+                display: "block",
+              }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={
+                  thumbFallback
+                    ? `https://i.ytimg.com/vi/${currentVideo.id}/hqdefault.jpg`
+                    : currentVideo.thumbnail || `https://i.ytimg.com/vi/${currentVideo.id}/maxresdefault.jpg`
+                }
+                alt={currentVideo.title}
+                onError={() => {
+                  if (!thumbFallback) setThumbFallback(true);
+                }}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  display: "block",
+                }}
+              />
+            </button>
+          )}
         </div>
 
         <div style={{ marginTop: "12px", display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>

@@ -397,34 +397,12 @@ export default function KotonohaGaming({
               style={{ width: "34px", height: "34px" }}
               onClick={() => {
                 haptic?.();
-                onOpenLogs?.();
-              }}
-              aria-label="Gaming logs"
-              title="View gaming logs"
-            >
-              <History size={15} />
-            </button>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              style={{ width: "34px", height: "34px" }}
-              onClick={() => {
-                haptic?.();
                 setLibraryOpen(true);
               }}
               aria-label="All games"
               title="Browse full library"
             >
               <Library size={15} />
-            </button>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              style={{ width: "34px", height: "34px" }}
-              onClick={() => onQuickLog?.()}
-              aria-label="Log gaming time"
-            >
-              <Plus size={15} />
             </button>
           </div>
         </div>
@@ -447,7 +425,7 @@ export default function KotonohaGaming({
             ))}
           </div>
         ) : (
-          <p className={styles.cardSub}>No synced games yet. Tap + to log gaming hours.</p>
+          <p className={styles.cardSub}>No synced games yet.</p>
         )}
 
         {allGames.length > 6 && (

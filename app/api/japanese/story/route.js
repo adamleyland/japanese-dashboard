@@ -153,7 +153,38 @@ async function fetchEditorialImage(query) {
   return "";
 }
 
-export async function POST() {
+const LENGTH_PROFILES = {
+  short: {
+    label: "1〜2分で読める短編",
+    spec: "2〜3段落、合計320〜480文字程度のテンポ良く読める短い記事。",
+    maxTokens: 950,
+    minParas: 2,
+    fallbackMins: 1,
+  },
+  medium: {
+    label: "2〜4分で読める標準記事",
+    spec: "4〜5段落、合計650〜950文字程度の読み応えある記事。",
+    maxTokens: 1650,
+    minParas: 3,
+    fallbackMins: 3,
+  },
+  long: {
+    label: "5〜6分でじっくり読める長編特集",
+    spec: "6〜8段落、合計1150〜1550文字程度の充実した長文特集記事。",
+    maxTokens: 2400,
+    minParas: 4,
+    fallbackMins: 5,
+  },
+};
+
+export async function POST(request) {
+  let reqBody = {};
+  try {
+    reqBody = await request.json();
+  } catch {}
+  const lengthKey = ["short", "medium", "long"].includes(reqBody?.length) ? reqBody.length : "medium";
+  const lengthProfile = LENGTH_PROFILES[lengthKey];
+
   const topic = TOPIC_PROMPTS[Math.floor(Math.random() * TOPIC_PROMPTS.length)];
   const level = LEVELS[Math.floor(Math.random() * LEVELS.length)];
   const nhkItem = topic.isNews ? await fetchFreshNhkNewsItem() : null;
@@ -193,16 +224,16 @@ export async function POST() {
 
   const systemPrompt = [
     "あなたは日本の高品質なWebマガジン（BRUTUSやNumber、文藝春秋のような知的好奇心を刺激する媒体）の編集者兼ライターです。",
-    "日本語中上級者（JLPT N3〜N1+）が夢中になって読める、2〜5分で読める日本語の読み物を1本作成し、JSONのみで返答してください。",
+    `日本語中上級者（JLPT N3〜N1+）が夢中になって読める、${lengthProfile.label}の日本語読み物を1本作成し、JSONのみで返答してください。`,
     "【厳守ルール】",
     `・今回のジャンル: ${topic.category}`,
     `・テーマ方針: ${topic.angle}`,
     `・難易度目安: JLPT ${level}（自然で洗練された生きた日本語。子供っぽい表現や教科書的な単調さは避けること）`,
-    "・分量: 5〜6段落、合計700〜1050文字程度のしっかりした読み応え。",
+    `・分量: ${lengthProfile.spec}`,
     "・小説や体験記の場合は自然な会話文（「…」）を織り交ぜること。ニュース解説やコラムの場合は背景・影響・視点を分かりやすく整理すること。",
     "・ふりがな括弧や英語訳は本文に一切入れないこと。",
     "・imageQueryには、この文章の雰囲気に合う写真を見つけるための短い英語検索キーワード（3〜4語、例: 'Kyoto evening lantern street'）を入れること。",
-    '・出力JSON形式: {"title":"魅力的な日本語タイトル","imageQuery":"3-4 English keywords","paragraphs":["段落1","段落2","段落3","段落4","段落5"]}',
+    '・出力JSON形式: {"title":"魅力的な日本語タイトル","imageQuery":"3-4 English keywords","paragraphs":["段落1","段落2","段落3"]}',
     newsContext,
   ]
     .filter(Boolean)
@@ -225,7 +256,7 @@ export async function POST() {
         body: JSON.stringify({
           model,
           temperature: 0.92,
-          max_tokens: 1800,
+          max_tokens: lengthProfile.maxTokens,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
@@ -242,9 +273,9 @@ export async function POST() {
         ? parsed.paragraphs.map((p) => String(p || "").trim()).filter((p) => p.length > 15)
         : [];
 
-      if (parsed?.title && paragraphs.length >= 3) {
+      if (parsed?.title && paragraphs.length >= lengthProfile.minParas) {
         const totalChars = paragraphs.join("").length;
-        const readMinutes = Math.max(2, Math.min(5, Math.round(totalChars / 260)));
+        const readMinutes = Math.max(1, Math.min(8, Math.round(totalChars / 250)));
         const imageUrl =
           (await fetchEditorialImage(parsed.imageQuery)) ||
           (await fetchEditorialImage(topic.imageFallbackQuery));

@@ -5,9 +5,11 @@ import {
   playBikeBellSfx,
   playCatMeowSfx,
   playCustomerReactionVoice,
+  playKeyTapSfx,
   playVendingClunkSfx,
   unlockAudio,
 } from "@/lib/sushiAudio";
+import { hapticTap } from "@/lib/haptics";
 
 // Pixel-Locked 4-Season Day/Night Animated Tokyo Sushi Shop Diorama (224x192 native pixel art)
 // Crisp Retina HTML/CSS Japanese speech-bubble overlay (never blurry low-res canvas text!),
@@ -43,6 +45,7 @@ const VENDING_TAP_DRINKS = [
   { color: "#fb7185", label: "キンキン！桃ソーダ" },
 ];
 const CYCLIST_TAP_LINES = ["チリンチリン！", "おつかれ〜！", "いい匂いだね！"];
+const MENU_BOARD_LINES = ["本日のおすすめ：大トロ！", "特上サーモン入荷！", "旬のウニあります！", "握り一貫 ¥160〜"];
 const CHAR_GREET_LINES = {
   salaryman: ["お疲れさま、大将！", "今日も一杯いこう！"],
   shiba: ["わん！大将〜！", "お寿司まだかなわん♪"],
@@ -694,14 +697,6 @@ export default function KaitenExterior({
       }
 
       if (shopTier >= 3) {
-        if (imgs.neonSign) {
-          ctx.fillStyle = "#2b160c";
-          ctx.fillRect(Math.round(DOOR_CENTER_X - 24), 74, 48, 20);
-          ctx.strokeStyle = "#f59e0b";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(Math.round(DOOR_CENTER_X - 23.5), 74.5, 47, 19);
-          ctx.drawImage(imgs.neonSign, Math.round(DOOR_CENTER_X - 20), 74, 40, 20);
-        }
         for (let tx = 74; tx <= 126; tx += 13) {
           ctx.fillStyle = "#fbbf24";
           ctx.fillRect(tx, 111, 2, 3);
@@ -946,8 +941,9 @@ export default function KaitenExterior({
     const { walkers, cyclist, fx } = sim;
 
     // 1. Passing Tokyo Cyclist -> bicycle bell chirin-chirin!
-    if (cyclist.active && Math.hypot(lx - cyclist.x, ly - (cyclist.y - 16)) < 22) {
+    if (cyclist.active && Math.hypot(lx - cyclist.x, ly - (cyclist.y - 16)) < 24) {
       e.stopPropagation();
+      hapticTap();
       unlockAudio();
       if (!muted) playBikeBellSfx();
       fx.tapRipples.push({ x: cyclist.x, y: cyclist.y - 14, r: 3, life: 0.7, color: "#38bdf8" });
@@ -964,7 +960,7 @@ export default function KaitenExterior({
 
     // 2. Walking Regular -> pauses, faces you, hops, greets with baked Japanese voice!
     let tappedWalker = null;
-    let bestDist = 20;
+    let bestDist = 22;
     for (const w of walkers) {
       if (w.alpha < 0.5) continue;
       const d = Math.hypot(lx - w.x, ly - (w.y - 15));
@@ -975,6 +971,7 @@ export default function KaitenExterior({
     }
     if (tappedWalker) {
       e.stopPropagation();
+      hapticTap();
       unlockAudio();
       tappedWalker.greetTimer = 1.95;
       tappedWalker.hopTimer = 0.45;
@@ -985,17 +982,18 @@ export default function KaitenExterior({
       return;
     }
 
-    // 3. Tabby Cat (bottom-right corner) -> meow + burst of 3 pixel hearts!
-    if (lx >= 188 && lx <= 224 && ly >= 152 && ly <= 192) {
+    // 3. Tabby Cat (bottom-right alley) -> meow + burst of 3 pixel hearts!
+    if (lx >= 184 && lx <= 224 && ly >= 148 && ly <= 192) {
       e.stopPropagation();
+      hapticTap();
       unlockAudio();
       if (!muted) playCatMeowSfx();
       fx.catHeartTimer = 1.8;
-      fx.tapRipples.push({ x: 205, y: 174, r: 3, life: 0.7, color: "#fb7185" });
+      fx.tapRipples.push({ x: 205, y: 170, r: 3, life: 0.7, color: "#fb7185" });
       for (let k = 0; k < 3; k += 1) {
         fx.floatingHearts.push({
           x: 202 + (k - 1) * 5,
-          y: 166 - k * 3,
+          y: 162 - k * 3,
           vy: -15 - k * 4,
           phase: k * 1.4,
           life: 1.5 + k * 0.25,
@@ -1004,16 +1002,17 @@ export default function KaitenExterior({
       fx.extraBubbles.push({
         id: fx.bubbleSeq++,
         text: pick(CAT_TAP_LINES),
-        x: 196,
-        y: 152,
+        x: 194,
+        y: 148,
         life: 2.2,
       });
       return;
     }
 
     // 4. Tokyo Vending Machine (right side of storefront) -> clunk + dispense pixel drink can!
-    if (lx >= 152 && lx <= 189 && ly >= 118 && ly <= 178) {
+    if (lx >= 148 && lx <= 192 && ly >= 118 && ly <= 182) {
       e.stopPropagation();
+      hapticTap();
       unlockAudio();
       if (!muted) playVendingClunkSfx();
       fx.vendingFlashTimer = 2.1;
@@ -1031,15 +1030,110 @@ export default function KaitenExterior({
         id: fx.bubbleSeq++,
         text: drink.label,
         x: 170,
-        y: 122,
+        y: 120,
         life: 2.3,
       });
       return;
     }
 
-    // 5. Sliding Door / Storefront -> enter the restaurant and start your shift!
-    onEnterRestaurant?.();
+    // 5. Wooden A-Frame Menu Board (left of door) -> reveals today's sushi special!
+    if (lx >= 38 && lx <= 68 && ly >= 144 && ly <= 182) {
+      e.stopPropagation();
+      hapticTap();
+      unlockAudio();
+      if (!muted) playKeyTapSfx();
+      fx.tapRipples.push({ x: 56, y: 164, r: 3, life: 0.7, color: "#fbbf24" });
+      fx.extraBubbles.push({
+        id: fx.bubbleSeq++,
+        text: pick(MENU_BOARD_LINES),
+        x: 62,
+        y: 140,
+        life: 2.2,
+      });
+      return;
+    }
+
+    // 6. ONLY the Sliding Shoji Door / Noren opens the shop (never accidental launches when interacting!)
+    if (lx >= 68 && lx <= 134 && ly >= 110 && ly <= 176) {
+      hapticTap();
+      onEnterRestaurant?.();
+      return;
+    }
+
+    // Gentle hint ripple when tapping background sky/roof outside interactive zones
+    fx.tapRipples.push({ x: lx, y: ly, r: 2, life: 0.45, color: "rgba(255,255,255,0.45)" });
   }
+
+  const currentShopTier = getShopTier(chefLevel);
+  const signStylesByTier = {
+    // Tier 1 (Lv.1-5): Tatty crooked hand-painted plywood board with tape
+    1: {
+      background: "linear-gradient(135deg, #8b6a46 0%, #735334 55%, #5c3f24 100%)",
+      border: "1.5px dashed rgba(41, 24, 12, 0.78)",
+      color: "#2b190c",
+      transform: "translateX(-50%) rotate(-2.2deg)",
+      boxShadow: "0 2px 6px rgba(0,0,0,0.45), inset 0 0 6px rgba(0,0,0,0.28)",
+      textShadow: "none",
+      padding: "2px 8px",
+      borderRadius: "2px",
+    },
+    // Tier 2 (Lv.6-11): Straightened warm cedar izakaya plank with bold ink
+    2: {
+      background: "linear-gradient(180deg, #9a6332 0%, #784820 100%)",
+      border: "1.5px solid #451a03",
+      color: "#fef3c7",
+      transform: "translateX(-50%)",
+      boxShadow: "0 3px 8px rgba(0,0,0,0.48), inset 0 1px 0 rgba(254,243,199,0.25)",
+      textShadow: "0 1px 1px rgba(0,0,0,0.55)",
+      padding: "2px 10px",
+      borderRadius: "4px",
+    },
+    // Tier 3 (Lv.12-19): Glowing Tokyo amber-crimson neon lightbox
+    3: {
+      background: "linear-gradient(180deg, #27130c 0%, #1c0c09 100%)",
+      border: "1.5px solid #f59e0b",
+      color: "#fef08a",
+      transform: "translateX(-50%)",
+      boxShadow: "0 0 14px rgba(245,158,11,0.65), inset 0 0 8px rgba(239,68,68,0.35)",
+      textShadow: "0 0 7px rgba(251,191,36,0.9), 0 0 2px #f97316",
+      padding: "2px 11px",
+      borderRadius: "5px",
+    },
+    // Tier 4 (Lv.20-29): Lacquered indigo & carved hinoki gold kanban
+    4: {
+      background: "linear-gradient(180deg, #1e293b 0%, #0f172a 100%)",
+      border: "1.5px solid #fbbf24",
+      color: "#fde68a",
+      transform: "translateX(-50%)",
+      boxShadow: "0 0 14px rgba(56,189,248,0.4), 0 3px 10px rgba(0,0,0,0.55)",
+      textShadow: "0 1px 4px rgba(251,191,36,0.6)",
+      padding: "2px 12px",
+      borderRadius: "6px",
+    },
+    // Tier 5 (Lv.30-41): Polished Ginza obsidian lacquer & gold leaf plaque
+    5: {
+      background: "linear-gradient(180deg, #171316 0%, #09080a 100%)",
+      border: "2px solid #f59e0b",
+      color: "#fef08a",
+      transform: "translateX(-50%)",
+      boxShadow: "0 0 18px rgba(245,158,11,0.55), inset 0 0 0 1px rgba(254,240,138,0.45)",
+      textShadow: "0 0 8px rgba(254,240,138,0.75)",
+      padding: "3px 13px",
+      borderRadius: "6px",
+    },
+    // Tier 6 (Lv.42+): Imperial three-star gold-crested grand kanban
+    6: {
+      background: "linear-gradient(135deg, #451a03 0%, #1c0f06 50%, #451a03 100%)",
+      border: "2px solid #fde047",
+      color: "#fef9c3",
+      transform: "translateX(-50%)",
+      boxShadow: "0 0 22px rgba(250,204,21,0.8), inset 0 0 10px rgba(251,191,36,0.35)",
+      textShadow: "0 0 10px rgba(254,240,138,0.95)",
+      padding: "3px 14px",
+      borderRadius: "7px",
+    },
+  };
+  const signStyle = signStylesByTier[currentShopTier] || signStylesByTier[1];
 
   return (
     <div
@@ -1077,6 +1171,45 @@ export default function KaitenExterior({
           objectPosition: "center center",
         }}
       />
+
+      {/* Progressive Japanese Restaurant Kanban Signboard (`回転ことば`) — evolves from tatty plywood (Tier 1) to imperial gold (Tier 6)! */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: "45.5%",
+          top: "38.5%",
+          zIndex: 2,
+          pointerEvents: "none",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "4px",
+          fontFamily: 'var(--font-kotonoha-jp), "Yuji Boku", "Hiragino Mincho ProN", serif',
+          fontSize: currentShopTier >= 5 ? "12.5px" : "11.5px",
+          letterSpacing: "0.08em",
+          lineHeight: 1.15,
+          whiteSpace: "nowrap",
+          ...signStyle,
+        }}
+      >
+        {currentShopTier >= 6 && <span style={{ fontSize: "8px", color: "#fde047" }}>★</span>}
+        <span>回転ことば</span>
+        {currentShopTier >= 2 && currentShopTier < 6 && (
+          <span
+            style={{
+              fontSize: "7.5px",
+              lineHeight: 1,
+              padding: "1px 2px",
+              borderRadius: "2px",
+              border: "1px solid #ef4444",
+              color: "#fca5a5",
+            }}
+          >
+            寿
+          </span>
+        )}
+        {currentShopTier >= 6 && <span style={{ fontSize: "8px", color: "#fde047" }}>★</span>}
+      </div>
 
       {/* Crisp Retina DOM Dialogue Bubbles (Zero low-res pixel blur!) */}
       {bubbles.map((b) => (

@@ -6,10 +6,10 @@ import {
   ArrowRight,
   BookOpen,
   Check,
-  CheckCircle2,
   Ear,
   Eye,
   EyeOff,
+  Infinity as InfinityIcon,
   Loader2,
   MessageCircle,
   Mic2,
@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { DAILY_SENTENCES, MICRO_READINGS } from "@/data/kotonohaContent";
 import { JOURNAL_PROMPTS } from "@/data/voiceQuests";
+import { DEFAULT_CIRCUIT_SETTINGS } from "@/lib/circuitSettings";
+import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
 import { addJournalEntry, readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText, speakJapanese } from "./TappableText";
 import SushiGame from "./SushiGame";
@@ -69,6 +71,7 @@ function formatClock(totalSeconds) {
 export default function CircuitFlow({
   userId,
   completedStages,
+  circuitSettings = DEFAULT_CIRCUIT_SETTINGS,
   onMarkStageDone,
   vocabDeck,
   savedWordsSet,
@@ -136,13 +139,18 @@ export default function CircuitFlow({
     }
   }
 
-  // ---------------- STAGE 2: Automatic Daily 2–5 Min Japanese Read ----------------
+  // ---------------- STAGE 2: Automatic Daily Japanese Read (respects adjustable length) ----------------
+  const readLength = circuitSettings?.readLength || "medium";
   const todayDayKey = new Date().toISOString().slice(0, 10);
-  const storyCacheKey = `kotonoha_daily_read_v2:${userId || "local"}:${todayDayKey}`;
+  const storyCacheKey = `kotonoha_daily_read_v3:${userId || "local"}:${todayDayKey}:${readLength}`;
   const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
   const [storyLoading, setStoryLoading] = useState(false);
   const [readSlow, setReadSlow] = useState(false);
   const [storyImgFailed, setStoryImgFailed] = useState(false);
+
+  useEffect(() => {
+    setAiStory(readLocalJson(storyCacheKey, null));
+  }, [storyCacheKey]);
 
   const generateStory = useCallback(async () => {
     setStoryLoading(true);
@@ -151,7 +159,7 @@ export default function CircuitFlow({
       const res = await fetch("/api/japanese/story", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ length: readLength }),
       });
       const data = await res.json();
       if (data?.story?.paragraphs?.length) {
@@ -172,7 +180,7 @@ export default function CircuitFlow({
     } finally {
       setStoryLoading(false);
     }
-  }, [storyCacheKey]);
+  }, [readLength, storyCacheKey]);
 
   useEffect(() => {
     if (stage === "read" && !aiStory && !storyLoading) {
@@ -181,7 +189,10 @@ export default function CircuitFlow({
   }, [aiStory, generateStory, stage, storyLoading]);
 
   // ---------------- STAGE 4: Output Toggle (Shadowing default | Voice Quest | Journal) ----------------
+  const configuredShadowCount = Number(circuitSettings?.shadowSentences ?? SHADOW_SPRINT_SIZE);
   const [outputMode, setOutputMode] = useState("shadow"); // "shadow" | "quest" | "write"
+  const [shadowEndless, setShadowEndless] = useState(() => configuredShadowCount === 0);
+  const [shadowCompletedLines, setShadowCompletedLines] = useState(0);
   const [decks, setDecks] = useState([]);
   const [selectedDeckId, setSelectedDeckId] = useState("");
   const [allDeckCards, setAllDeckCards] = useState([]);
@@ -206,18 +217,46 @@ export default function CircuitFlow({
   const loadedShadowCardIdRef = useRef("");
   const pauseLoopTimerRef = useRef(null);
   const shadowCardsRef = useRef(shadowCards);
+  const allDeckCardsRef = useRef(allDeckCards);
   const shadowRunningRef = useRef(shadowRunning);
   const shadowRateRef = useRef(shadowRate);
+  const shadowEndlessRef = useRef(shadowEndless);
+  const shadowSecRef = useRef(0);
+
+  useEffect(() => {
+    setShadowEndless(configuredShadowCount === 0);
+  }, [configuredShadowCount]);
 
   useEffect(() => {
     shadowCardsRef.current = shadowCards;
   }, [shadowCards]);
+  useEffect(() => {
+    allDeckCardsRef.current = allDeckCards;
+  }, [allDeckCards]);
   useEffect(() => {
     shadowRunningRef.current = shadowRunning;
   }, [shadowRunning]);
   useEffect(() => {
     shadowRateRef.current = shadowRate;
   }, [shadowRate]);
+  useEffect(() => {
+    shadowEndlessRef.current = shadowEndless;
+  }, [shadowEndless]);
+  useEffect(() => {
+    shadowSecRef.current = shadowSec;
+  }, [shadowSec]);
+
+  const flushShadowingSeconds = useCallback(() => {
+    const secs = shadowSecRef.current;
+    if (secs >= 10) {
+      shadowSecRef.current = 0;
+      setShadowSec(0);
+      hapticBank();
+      onBankShadowingSeconds?.(secs);
+      return secs;
+    }
+    return 0;
+  }, [onBankShadowingSeconds]);
 
   const fallbackShadowCards = useMemo(
     () =>
@@ -276,10 +315,12 @@ export default function CircuitFlow({
         const pool = playable.length ? playable : rawCards;
         if (!pool.length) {
           setAllDeckCards(fallbackShadowCards);
-          setShadowCards(shuffleArray(fallbackShadowCards));
+          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
+          setShadowCards(shuffleArray(fallbackShadowCards).slice(0, Math.min(batchSize, fallbackShadowCards.length)));
         } else {
           setAllDeckCards(pool);
-          setShadowCards(shuffleArray(pool).slice(0, Math.min(SHADOW_SPRINT_SIZE, pool.length)));
+          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
+          setShadowCards(shuffleArray(pool).slice(0, Math.min(batchSize, pool.length)));
           setShadowIndex(0);
           setShadowRep(1);
         }
@@ -350,8 +391,9 @@ export default function CircuitFlow({
       setShadowRunning(false);
       shadowRunningRef.current = false;
       stopShadowAudio();
+      flushShadowingSeconds();
     }
-  }, [outputMode, stage, stopShadowAudio]);
+  }, [flushShadowingSeconds, outputMode, stage, stopShadowAudio]);
 
   useEffect(() => {
     if (!shadowRunning) return undefined;
@@ -415,14 +457,27 @@ export default function CircuitFlow({
           if (shadowRunIdRef.current !== runId || !shadowRunningRef.current) return;
           if (repNumber < SHADOW_REPEATS_PER_CARD) {
             runShadowStep(cardIdx, repNumber + 1, { autoContinue: true });
-          } else if (cardIdx + 1 < cards.length) {
-            setShowShadowHints(false);
-            runShadowStep(cardIdx + 1, 1, { autoContinue: true });
           } else {
-            setShadowRunning(false);
-            shadowRunningRef.current = false;
-            setShadowPhase("done");
-            onNotify?.("Shadowing sprint complete!");
+            setShadowCompletedLines((n) => n + 1);
+            if (cardIdx + 1 < cards.length) {
+              setShowShadowHints(false);
+              runShadowStep(cardIdx + 1, 1, { autoContinue: true });
+            } else if (shadowEndlessRef.current) {
+              // Endless Study Mode: seamlessly reshuffle fresh sentences and keep going!
+              const pool = allDeckCardsRef.current.length ? allDeckCardsRef.current : fallbackShadowCards;
+              const nextBatch = shuffleArray(pool).slice(0, Math.min(Math.max(10, configuredShadowCount || 10), pool.length));
+              shadowCardsRef.current = nextBatch;
+              setShadowCards(nextBatch);
+              setShowShadowHints(false);
+              runShadowStep(0, 1, { autoContinue: true });
+            } else {
+              setShadowRunning(false);
+              shadowRunningRef.current = false;
+              setShadowPhase("done");
+              hapticSuccess();
+              flushShadowingSeconds();
+              onNotify?.("Shadowing sprint complete!");
+            }
           }
         }, pauseMs);
       };
@@ -506,10 +561,11 @@ export default function CircuitFlow({
         void playViaNeuralOrSpeechFallback();
       }
     },
-    [ensureShadowAudioEl, fetchNeuralTtsUrl, onNotify, stopShadowAudio],
+    [configuredShadowCount, ensureShadowAudioEl, fallbackShadowCards, fetchNeuralTtsUrl, flushShadowingSeconds, onNotify, stopShadowAudio],
   );
 
   function handleToggleShadowSprint() {
+    hapticTap();
     if (shadowRunning) {
       setShadowRunning(false);
       shadowRunningRef.current = false;
@@ -532,6 +588,7 @@ export default function CircuitFlow({
   }
 
   function handleNextShadowCard() {
+    hapticTap();
     const nextIdx = (shadowIndex + 1) % Math.max(1, shadowCards.length);
     setShowShadowHints(false);
     if (shadowRunning) {
@@ -543,8 +600,10 @@ export default function CircuitFlow({
   }
 
   function handleShuffleShadowCards() {
+    hapticTap();
     const sourcePool = allDeckCards.length ? allDeckCards : fallbackShadowCards;
-    const nextBatch = shuffleArray(sourcePool).slice(0, Math.min(SHADOW_SPRINT_SIZE, sourcePool.length));
+    const count = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
+    const nextBatch = shuffleArray(sourcePool).slice(0, Math.min(count, sourcePool.length));
     shadowCardsRef.current = nextBatch;
     setShadowCards(nextBatch);
     setShadowIndex(0);
@@ -556,11 +615,10 @@ export default function CircuitFlow({
     } else {
       stopShadowAudio();
     }
-    onNotify?.("Shuffled 10 random sentences");
+    onNotify?.(`Shuffled ${nextBatch.length} fresh sentences`);
   }
 
   const currentShadowCard = shadowCards[shadowIndex] || fallbackShadowCards[0];
-  const allComplete = STAGES.every((s) => completedStages.has(s.key));
 
   function goNext(currentKey) {
     onMarkStageDone(currentKey);
@@ -584,19 +642,18 @@ export default function CircuitFlow({
     setShadowRunning(false);
     shadowRunningRef.current = false;
     stopShadowAudio();
-    if (shadowSec >= 10) {
-      onBankShadowingSeconds(shadowSec);
-      setShadowSec(0);
-    }
+    const bankedSec = flushShadowingSeconds();
     const trimmed = journalDraft.trim();
     if (trimmed) {
       addJournalEntry(userId, trimmed);
       const words = Math.max(5, Math.round(trimmed.replace(/\s+/g, "").length / 2));
       onBankWritingWords(words);
       setJournalDraft("");
+      onNotify(`Saved journal (+${words} words)`);
+    } else if (bankedSec >= 10) {
+      onNotify(`Banked ${Math.max(1, Math.round(bankedSec / 60))}m shadowing`);
     }
     onMarkStageDone("output");
-    onNotify("Today's circuit complete!");
   }
 
   return (
@@ -630,25 +687,6 @@ export default function CircuitFlow({
         })}
       </div>
 
-      {allComplete && (
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={styles.card}
-          style={{
-            padding: "13px 16px",
-            background: "var(--k-emerald-soft)",
-            borderColor: "rgba(5, 150, 105, 0.25)",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-          }}
-        >
-          <CheckCircle2 size={20} color="var(--k-emerald)" />
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>Today&apos;s Circuit Complete!</div>
-        </motion.div>
-      )}
-
       <AnimatePresence mode="wait" initial={false}>
         {/* STAGE 1: PIXEL-ART CONVEYOR BELT SUSHI RECALL */}
         {stage === "recall" && (
@@ -664,6 +702,7 @@ export default function CircuitFlow({
               userId={userId}
               vocabDeck={vocabDeck}
               circuitMode
+              circuitGoalPlates={circuitSettings?.kaitenWords || 10}
               onCompleteStage={() => goNext("recall")}
               onBankReadingWords={onBankRecallWords}
               onNotify={onNotify}
@@ -817,6 +856,7 @@ export default function CircuitFlow({
           >
             <WatchTab
               circuitMode
+              defaultTargetMinutes={circuitSettings?.listenMinutes ?? 20}
               onOpenShorts={onOpenShorts}
               onBankListeningSeconds={onBankListeningSeconds}
               onCompleteStage={() => goNext("listen")}
@@ -879,17 +919,51 @@ export default function CircuitFlow({
                 onNotify={onNotify}
               />
             ) : outputMode === "shadow" ? (
-              <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
-                <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
-                  <h2 className={styles.cardTitle}>
-                    <Mic2 size={16} color="var(--k-accent)" />
-                    {decks.find((d) => d.id === selectedDeckId)?.name || "Shadowing"}
-                  </h2>
-                  <span style={{ fontSize: "17px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
-                    {formatClock(shadowSec)}
-                  </span>
+              <div className={styles.card} style={{ display: "grid", gap: "14px" }}>
+                {/* Top Studio Row: Deck Title + Sprint/Endless Toggle + Live Clock */}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
+                    <h2 className={styles.cardTitle} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <Mic2 size={16} color="var(--k-accent)" />
+                      {decks.find((d) => d.id === selectedDeckId)?.name || "Shadowing"}
+                    </h2>
+                    <div className={styles.cardSub} style={{ fontSize: "11.5px", fontVariantNumeric: "tabular-nums" }}>
+                      {shadowEndless
+                        ? `Endless · ${shadowCompletedLines} lines done`
+                        : `Line ${shadowIndex + 1} of ${Math.max(1, shadowCards.length)} · Rep ${shadowRep}/2`}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className={shadowEndless ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "5px 10px", fontSize: "11.5px", gap: "4px" }}
+                      onClick={() => {
+                        hapticTap();
+                        setShadowEndless((v) => !v);
+                      }}
+                      title={shadowEndless ? "Endless Study ON" : "Switch to Endless Study"}
+                    >
+                      <InfinityIcon size={13} />
+                      <span>{shadowEndless ? "Endless" : `${Math.max(1, shadowCards.length)}`}</span>
+                    </button>
+                    <span
+                      style={{
+                        padding: "5px 9px",
+                        borderRadius: "999px",
+                        background: shadowRunning ? "var(--k-accent-soft)" : "var(--k-surface-soft)",
+                        color: shadowRunning ? "var(--k-accent)" : "var(--k-text)",
+                        fontSize: "12.5px",
+                        fontWeight: 800,
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {formatClock(shadowSec)}
+                    </span>
+                  </div>
                 </div>
 
+                {/* Deck selector chips */}
                 {decks.length > 1 && (
                   <div style={{ display: "flex", gap: "6px", overflowX: "auto", scrollbarWidth: "none" }}>
                     {decks.map((d) => (
@@ -897,8 +971,9 @@ export default function CircuitFlow({
                         key={d.id}
                         type="button"
                         className={selectedDeckId === d.id ? styles.primaryBtn : styles.secondaryBtn}
-                        style={{ padding: "6px 10px", fontSize: "11px", whiteSpace: "nowrap" }}
+                        style={{ padding: "6px 10px", fontSize: "11.5px", whiteSpace: "nowrap" }}
                         onClick={() => {
+                          hapticTap();
                           setShadowRunning(false);
                           shadowRunningRef.current = false;
                           stopShadowAudio();
@@ -912,82 +987,113 @@ export default function CircuitFlow({
                 )}
 
                 {shadowLoading ? (
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "22px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
-                    <Loader2 size={16} className="animate-spin" /> Loading deck…
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "32px 0", color: "var(--k-text-muted)", fontSize: "13.5px" }}>
+                    <Loader2 size={16} className="animate-spin" /> Loading shadowing deck…
                   </div>
-                ) : shadowPhase === "done" ? (
-                  <div style={{ textAlign: "center", padding: "20px 8px", display: "grid", gap: "10px" }}>
-                    <div style={{ fontSize: "18px", fontWeight: 800 }}>10 Sentences Complete!</div>
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <button type="button" className={styles.secondaryBtn} style={{ flex: 1 }} onClick={handleShuffleShadowCards}>
-                        <Shuffle size={15} /> 10 More
+                ) : shadowPhase === "done" && !shadowEndless ? (
+                  <div style={{ textAlign: "center", padding: "22px 10px", display: "grid", gap: "12px" }}>
+                    <div style={{ fontSize: "18px", fontWeight: 800 }}>
+                      {shadowCards.length} Sentences Complete!
+                    </div>
+                    <div className={styles.cardSub}>Time automatically banked to Shadowing.</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        onClick={() => {
+                          setShadowEndless(true);
+                          handleShuffleShadowCards();
+                        }}
+                      >
+                        <InfinityIcon size={15} /> Go Endless
                       </button>
-                      <button type="button" className={styles.primaryBtn} style={{ flex: 1 }} onClick={handleFinishOutput}>
-                        <Check size={16} /> Finish
+                      <button type="button" className={styles.primaryBtn} onClick={handleFinishOutput}>
+                        <Check size={16} /> Complete
                       </button>
                     </div>
                   </div>
                 ) : (
                   <>
+                    {/* Clean Studio Sentence Stage */}
                     <div
                       style={{
-                        padding: "16px",
-                        borderRadius: "18px",
+                        padding: "18px 16px",
+                        borderRadius: "20px",
                         background: "var(--k-surface-soft)",
+                        border:
+                          shadowPhase === "speaking"
+                            ? "1.5px solid rgba(16,185,129,0.45)"
+                            : shadowPhase === "listening"
+                              ? "1.5px solid rgba(79,70,229,0.35)"
+                              : "1px solid var(--k-border)",
                         display: "grid",
-                        gap: "10px",
+                        gap: "12px",
+                        transition: "border-color 200ms ease",
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                          <span className={styles.badge}>
-                            {shadowIndex + 1}/{Math.max(1, shadowCards.length)} · Rep {shadowRep}/2
-                          </span>
-                          {shadowPhase === "listening" && (
-                            <span className={`${styles.badge} ${styles.badgeIndigo}`}>Listen</span>
-                          )}
-                          {shadowPhase === "speaking" && (
-                            <span className={`${styles.badge} ${styles.badgeEmerald}`}>
-                              Speak ({(speakingPauseMs / 1000).toFixed(1)}s)
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ display: "flex", gap: "6px" }}>
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            style={{ width: "32px", height: "32px" }}
-                            onClick={handleShuffleShadowCards}
-                            aria-label="Shuffle"
-                          >
-                            <Shuffle size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            style={{ width: "32px", height: "32px" }}
-                            onClick={() => setShowShadowHints((v) => !v)}
-                            aria-label="Toggle hint"
-                          >
-                            {showShadowHints ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
+                      {/* Live Phase Banner + Quick Controls */}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                        <span
+                          className={`${styles.badge} ${
+                            shadowPhase === "speaking"
+                              ? styles.badgeEmerald
+                              : shadowPhase === "listening"
+                                ? styles.badgeIndigo
+                                : ""
+                          }`}
+                        >
+                          {shadowPhase === "listening"
+                            ? `Listening · Rep ${shadowRep}/2`
+                            : shadowPhase === "speaking"
+                              ? `Repeat out loud · ${(speakingPauseMs / 1000).toFixed(1)}s`
+                              : "Ready — tap Play"}
+                        </span>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
                           <button
                             type="button"
                             className={styles.secondaryBtn}
-                            style={{ padding: "4px 9px", fontSize: "11px" }}
+                            style={{ padding: "4px 8px", fontSize: "11px", fontVariantNumeric: "tabular-nums" }}
                             onClick={() => {
-                              const nextRate = shadowRate === 1.0 ? 0.85 : 1.0;
+                              hapticTap();
+                              const rates = [0.85, 1.0, 1.15];
+                              const nextRate = rates[(rates.indexOf(shadowRate) + 1) % rates.length];
                               setShadowRate(nextRate);
                               shadowRateRef.current = nextRate;
                             }}
+                            title="Playback speed"
                           >
-                            {shadowRate}x
+                            {shadowRate}×
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.iconBtn}
+                            style={{ width: "30px", height: "30px" }}
+                            onClick={() => {
+                              hapticTap();
+                              setShowShadowHints((v) => !v);
+                            }}
+                            aria-label="Toggle reading and translation"
+                            title="Show / hide reading & English"
+                          >
+                            {showShadowHints ? <EyeOff size={14} /> : <Eye size={14} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.iconBtn}
+                            style={{ width: "30px", height: "30px" }}
+                            onClick={handleShuffleShadowCards}
+                            aria-label="Shuffle sentences"
+                            title="Shuffle deck"
+                          >
+                            <Shuffle size={13} />
                           </button>
                         </div>
                       </div>
 
-                      {shadowPhase === "speaking" && (
-                        <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                      {/* Smooth Speaking Countdown / Listening Progress Bar */}
+                      <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                        {shadowPhase === "speaking" ? (
                           <motion.div
                             key={`${currentShadowCard?.id}-${speakingCycle}`}
                             initial={{ width: "0%" }}
@@ -995,25 +1101,45 @@ export default function CircuitFlow({
                             transition={{ duration: speakingPauseMs / 1000, ease: "linear" }}
                             style={{ height: "100%", background: "var(--k-emerald)" }}
                           />
-                        </div>
-                      )}
+                        ) : shadowPhase === "listening" ? (
+                          <motion.div
+                            key={`listen-${currentShadowCard?.id}-${shadowRep}`}
+                            initial={{ width: "0%" }}
+                            animate={{ width: "100%" }}
+                            transition={{ duration: 2.2, ease: "easeOut" }}
+                            style={{ height: "100%", background: "var(--k-indigo)" }}
+                          />
+                        ) : !shadowEndless ? (
+                          <div
+                            style={{
+                              height: "100%",
+                              width: `${((shadowIndex + 1) / Math.max(1, shadowCards.length)) * 100}%`,
+                              background: "var(--k-accent)",
+                              transition: "width 240ms ease",
+                            }}
+                          />
+                        ) : null}
+                      </div>
 
-                      <TappableText
-                        text={currentShadowCard?.expression || ""}
-                        savedWordsSet={savedWordsSet}
-                        activeWord={activeWord}
-                        onTapWord={onTapWord}
-                      />
+                      {/* Large Centered Tappable Japanese Sentence */}
+                      <div style={{ padding: "4px 2px", fontSize: "18px", lineHeight: 1.65 }}>
+                        <TappableText
+                          text={currentShadowCard?.expression || ""}
+                          savedWordsSet={savedWordsSet}
+                          activeWord={activeWord}
+                          onTapWord={onTapWord}
+                        />
+                      </div>
 
                       {showShadowHints && (
-                        <div style={{ display: "grid", gap: "4px", paddingTop: "8px", borderTop: "1px solid var(--k-border)" }}>
+                        <div style={{ display: "grid", gap: "4px", paddingTop: "10px", borderTop: "1px solid var(--k-border)" }}>
                           {currentShadowCard?.sentenceKana ? (
-                            <div style={{ fontSize: "13px", color: "var(--k-accent)", fontWeight: 600 }}>
+                            <div style={{ fontSize: "13px", color: "var(--k-accent)", fontWeight: 700 }}>
                               {currentShadowCard.sentenceKana}
                             </div>
                           ) : null}
                           {currentShadowCard?.sentenceEnglish ? (
-                            <div style={{ fontSize: "13px", color: "var(--k-text-soft)" }}>
+                            <div style={{ fontSize: "13px", color: "var(--k-text-soft)", lineHeight: 1.45 }}>
                               {currentShadowCard.sentenceEnglish}
                             </div>
                           ) : null}
@@ -1021,22 +1147,27 @@ export default function CircuitFlow({
                       )}
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: "8px" }}>
+                    {/* Clean Studio Transport Controls */}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto auto", gap: "8px", alignItems: "center" }}>
                       <button
                         type="button"
                         className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
-                        style={{ padding: "13px 14px" }}
+                        style={{ padding: "13px 16px", fontSize: "14px" }}
                         onClick={handleToggleShadowSprint}
                       >
                         {shadowRunning ? <Pause size={17} /> : <Play size={17} />}
-                        {shadowRunning ? "Pause" : "Start"}
+                        {shadowRunning ? "Pause" : shadowSec > 0 ? "Resume" : "Play"}
                       </button>
                       <button
                         type="button"
                         className={styles.iconBtn}
                         style={{ width: "46px", height: "46px" }}
-                        onClick={() => runShadowStep(shadowIndex, 1, { autoContinue: shadowRunningRef.current })}
-                        aria-label="Replay"
+                        onClick={() => {
+                          hapticTap();
+                          runShadowStep(shadowIndex, 1, { autoContinue: shadowRunningRef.current });
+                        }}
+                        aria-label="Replay line"
+                        title="Replay sentence"
                       >
                         <RotateCcw size={17} />
                       </button>
@@ -1045,18 +1176,27 @@ export default function CircuitFlow({
                         className={styles.iconBtn}
                         style={{ width: "46px", height: "46px" }}
                         onClick={handleNextShadowCard}
-                        aria-label="Next"
+                        aria-label="Next line"
+                        title="Next sentence"
                       >
                         <SkipForward size={18} />
                       </button>
                       <button
                         type="button"
                         className={styles.primaryBtn}
-                        style={{ width: "46px", height: "46px", padding: 0, background: "var(--k-emerald)" }}
+                        style={{
+                          height: "46px",
+                          padding: shadowSec >= 10 ? "0 14px" : "0",
+                          width: shadowSec >= 10 ? "auto" : "46px",
+                          background: "var(--k-emerald)",
+                          fontSize: "12.5px",
+                        }}
                         onClick={handleFinishOutput}
-                        aria-label="Finish"
+                        aria-label="Bank and finish"
+                        title="Bank shadowing time & complete"
                       >
-                        <Check size={19} />
+                        <Check size={18} />
+                        {shadowSec >= 10 && <span>Bank</span>}
                       </button>
                     </div>
                   </>
@@ -1066,14 +1206,15 @@ export default function CircuitFlow({
               (() => {
                 const promptObj = JOURNAL_PROMPTS[journalPromptIdx % JOURNAL_PROMPTS.length];
                 const charCount = journalDraft.replace(/\s+/g, "").length;
+                const targetChars = Number(circuitSettings?.journalTargetChars || 80);
                 return (
                   <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
                       <h2 className={styles.cardTitle}>
                         <PenLine size={16} color="var(--k-emerald)" /> Daily Journal
                       </h2>
-                      <span className={`${styles.badge} ${charCount >= 30 ? styles.badgeEmerald : ""}`} style={{ fontVariantNumeric: "tabular-nums" }}>
-                        {charCount}文字
+                      <span className={`${styles.badge} ${charCount >= targetChars ? styles.badgeEmerald : ""}`} style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {charCount}/{targetChars}文字
                       </span>
                     </div>
 

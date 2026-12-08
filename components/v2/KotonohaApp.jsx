@@ -20,6 +20,7 @@ import {
   Moon,
   PenLine,
   Plus,
+  SlidersHorizontal,
   Sun,
   Target,
   TrendingUp,
@@ -27,6 +28,12 @@ import {
   X,
 } from "lucide-react";
 import { useWebHaptics } from "web-haptics/react";
+import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
+import {
+  DEFAULT_CIRCUIT_SETTINGS,
+  readCircuitSettings,
+  saveCircuitSettings,
+} from "@/lib/circuitSettings";
 import { supabase } from "@/lib/supabase";
 import { getSafeAuthUser } from "@/lib/auth";
 import {
@@ -80,6 +87,8 @@ export default function KotonohaApp() {
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMetric, setQuickLogMetric] = useState("listening");
   const [quickLogAmount, setQuickLogAmount] = useState("30");
+  const [circuitSettingsOpen, setCircuitSettingsOpen] = useState(false);
+  const [circuitSettings, setCircuitSettings] = useState(DEFAULT_CIRCUIT_SETTINGS);
   const [shortsOpen, setShortsOpen] = useState(false);
   const shortsFeedRef = useRef(null);
 
@@ -103,6 +112,7 @@ export default function KotonohaApp() {
   const gamingTotals = useGamingTotals(gamingData.games);
 
   const haptic = useCallback(() => {
+    hapticTap();
     if (hapticsSupported) {
       try {
         void triggerHaptic("selection");
@@ -142,21 +152,33 @@ export default function KotonohaApp() {
   useEffect(() => {
     setVocabDeck(readVocabDeck(userId));
     setDailyGoalMinutes(readDailyGoalMinutes(userId));
+    setCircuitSettings(readCircuitSettings(userId));
     const savedStages = readLocalJson(circuitStorageKey, []);
     setCompletedStages(new Set(Array.isArray(savedStages) ? savedStages : []));
   }, [circuitStorageKey, userId]);
 
+  const updateCircuitSetting = useCallback(
+    (patch) => {
+      hapticTap();
+      setCircuitSettings((prev) => saveCircuitSettings(userId, { ...prev, ...patch }));
+    },
+    [userId],
+  );
+
   const markStageDone = useCallback(
     (stageKey) => {
-      haptic();
+      hapticSuccess();
       setCompletedStages((prev) => {
         const next = new Set(prev);
         next.add(stageKey);
         writeLocalJson(circuitStorageKey, [...next]);
+        if (next.size === 4 && prev.size < 4) {
+          notify("Today's circuit complete!");
+        }
         return next;
       });
     },
-    [circuitStorageKey, haptic],
+    [circuitStorageKey, notify],
   );
 
   const refreshMetrics = useCallback(async () => {
@@ -215,6 +237,7 @@ export default function KotonohaApp() {
   const logMetric = useCallback(
     async ({ metric, amount, source = "manual", note = "" }) => {
       if (!amount || !Number.isFinite(amount)) return;
+      if (amount > 0) hapticBank();
       setTotals((prev) => ({
         ...prev,
         [metric]: Math.max(0, Number(prev[metric] || 0) + amount),
@@ -385,6 +408,21 @@ export default function KotonohaApp() {
           <KotonohaLogo />
 
           <div className={styles.headerRight}>
+            {activeTab === "circuit" && (
+              <button
+                type="button"
+                className={styles.iconBtn}
+                style={{ width: "34px", height: "34px" }}
+                onClick={() => {
+                  haptic();
+                  setCircuitSettingsOpen(true);
+                }}
+                aria-label="Circuit settings"
+                title="Adjust circuit session lengths"
+              >
+                <SlidersHorizontal size={16} />
+              </button>
+            )}
             <div className={styles.streakPill} title="Active streak">
               <Flame size={13} />
               <span>{streakDays}d</span>
@@ -464,6 +502,7 @@ export default function KotonohaApp() {
               <CircuitFlow
                 userId={userId}
                 completedStages={completedStages}
+                circuitSettings={circuitSettings}
                 onMarkStageDone={markStageDone}
                 vocabDeck={vocabDeck}
                 savedWordsSet={savedWordsSet}
@@ -547,13 +586,6 @@ export default function KotonohaApp() {
                       {totalImmersionHours.toFixed(0)}h total
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className={styles.primaryBtn}
-                    onClick={() => openQuickLogFor("listening")}
-                  >
-                    <Plus size={15} /> Log
-                  </button>
                 </div>
                 <div className={styles.heatmapGrid}>
                   {heatmapDays.map((day) => {
@@ -576,7 +608,7 @@ export default function KotonohaApp() {
                 </div>
               </section>
 
-              {/* Tap-to-View Logs Metric Bento */}
+              {/* Clean Metric Bento (tap any stat card to view its session history) */}
               <section className={styles.bentoGrid}>
                 <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("listening")}>
                   <div className={styles.bentoTop}>
@@ -588,7 +620,6 @@ export default function KotonohaApp() {
                     </span>
                   </div>
                   <div className={styles.bentoValue}>{listeningHrs.toFixed(1)}h</div>
-                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
 
                 <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("reading")}>
@@ -601,7 +632,6 @@ export default function KotonohaApp() {
                     </span>
                   </div>
                   <div className={styles.bentoValue}>{(Number(totals.reading || 0) / 1000000).toFixed(2)}M</div>
-                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
 
                 <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("shadowing")}>
@@ -614,7 +644,6 @@ export default function KotonohaApp() {
                     </span>
                   </div>
                   <div className={styles.bentoValue}>{shadowingHrs.toFixed(1)}h</div>
-                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
 
                 <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("writing")}>
@@ -627,7 +656,6 @@ export default function KotonohaApp() {
                     </span>
                   </div>
                   <div className={styles.bentoValue}>{Math.round(Number(totals.writing || 0)).toLocaleString()}w</div>
-                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
               </section>
 
@@ -636,53 +664,64 @@ export default function KotonohaApp() {
                 gamingHrs={gamingHrs}
                 gamingData={gamingData}
                 gamingTotals={gamingTotals}
-                onOpenLogs={() => openHistoryFor("gaming")}
-                onQuickLog={() => openQuickLogFor("gaming")}
                 haptic={haptic}
               />
 
-              {/* Immersion Balance (tap any bar row to view history logs!) */}
+              {/* Immersion Balance */}
               <section className={styles.card} style={{ display: "grid", gap: "12px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <h3 className={styles.cardTitle}>
                     <TrendingUp size={16} color="var(--k-indigo)" /> Immersion Balance
                   </h3>
-                  <span className={styles.cardSub} style={{ fontSize: "11px" }}>Tap row for logs</span>
                 </div>
 
                 <div style={{ display: "grid", gap: "10px" }}>
-                  {breakdown.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => openHistoryFor(item.key)}
-                      style={{
-                        border: "none",
-                        background: "transparent",
-                        padding: 0,
-                        textAlign: "left",
-                        cursor: "pointer",
-                        display: "grid",
-                        gap: "5px",
-                        color: "var(--k-text)",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", fontWeight: 700 }}>
-                        <span>{item.label}</span>
-                        <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--k-text-muted)" }}>{item.value}</span>
-                      </div>
-                      <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
-                        <div
-                          style={{
-                            height: "100%",
-                            width: `${Math.max(3, Math.min(100, item.pct))}%`,
-                            background: item.color,
-                            borderRadius: "999px",
-                          }}
-                        />
-                      </div>
-                    </button>
-                  ))}
+                  {breakdown.map((item) => {
+                    const rowInner = (
+                      <>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", fontWeight: 700 }}>
+                          <span>{item.label}</span>
+                          <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--k-text-muted)" }}>{item.value}</span>
+                        </div>
+                        <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
+                          <div
+                            style={{
+                              height: "100%",
+                              width: `${Math.max(3, Math.min(100, item.pct))}%`,
+                              background: item.color,
+                              borderRadius: "999px",
+                            }}
+                          />
+                        </div>
+                      </>
+                    );
+                    if (item.key === "gaming") {
+                      return (
+                        <div key={item.key} style={{ display: "grid", gap: "5px", color: "var(--k-text)" }}>
+                          {rowInner}
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => openHistoryFor(item.key)}
+                        style={{
+                          border: "none",
+                          background: "transparent",
+                          padding: 0,
+                          textAlign: "left",
+                          cursor: "pointer",
+                          display: "grid",
+                          gap: "5px",
+                          color: "var(--k-text)",
+                        }}
+                      >
+                        {rowInner}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             </motion.div>
@@ -716,7 +755,7 @@ export default function KotonohaApp() {
         onClose={() => setHistoryMetric("")}
       />
 
-      {/* Spring-Animated Quick-Log Sheet */}
+      {/* Sleek Spring-Animated Quick-Log Sheet */}
       <AnimatePresence>
         {quickLogOpen ? (
           <motion.div
@@ -737,74 +776,292 @@ export default function KotonohaApp() {
               transition={{ type: "spring", stiffness: 420, damping: 36 }}
               onClick={(e) => e.stopPropagation()}
               onSubmit={handleQuickLogSubmit}
+              style={{ gap: "14px" }}
             >
               <div className={styles.sheetHandle} />
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={styles.cardTitle}>Quick Log</h3>
+                <h3 className={styles.cardTitle}>Log Session</h3>
                 <button type="button" className={styles.iconBtn} onClick={() => setQuickLogOpen(false)}>
                   <X size={18} />
                 </button>
               </div>
 
-              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              {/* Clean 4-Metric Selector (NO clunky m/w badges next to icons!) */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
                 {[
-                  { key: "listening", icon: Ear, unit: "m" },
-                  { key: "reading", icon: BookOpen, unit: "w" },
-                  { key: "shadowing", icon: Mic2, unit: "m" },
-                  { key: "gaming", icon: Gamepad2, unit: "m" },
-                  { key: "writing", icon: PenLine, unit: "w" },
+                  { key: "listening", label: "Listen", icon: Ear, defaultAmt: "30" },
+                  { key: "reading", label: "Read", icon: BookOpen, defaultAmt: "1000" },
+                  { key: "shadowing", label: "Shadow", icon: Mic2, defaultAmt: "15" },
+                  { key: "writing", label: "Write", icon: PenLine, defaultAmt: "100" },
                 ].map((m) => {
                   const Icon = m.icon;
+                  const active = quickLogMetric === m.key;
                   return (
                     <button
                       key={m.key}
                       type="button"
-                      className={quickLogMetric === m.key ? styles.primaryBtn : styles.secondaryBtn}
-                      style={{ padding: "8px 11px", fontSize: "12px" }}
-                      onClick={() => {
-                        setQuickLogMetric(m.key);
-                        setQuickLogAmount(m.key === "reading" ? "1000" : m.key === "writing" ? "100" : "30");
+                      className={active ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{
+                        padding: "10px 6px",
+                        fontSize: "11.5px",
+                        display: "grid",
+                        justifyItems: "center",
+                        gap: "4px",
                       }}
-                      aria-label={m.key}
+                      onClick={() => {
+                        haptic();
+                        setQuickLogMetric(m.key);
+                        setQuickLogAmount(m.defaultAmt);
+                      }}
                     >
-                      <Icon size={15} /> {m.unit}
+                      <Icon size={16} />
+                      <span>{m.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              <div style={{ display: "flex", gap: "8px" }}>
-                {(quickLogMetric === "reading"
-                  ? ["500", "1000", "2500", "5000"]
-                  : quickLogMetric === "writing"
-                    ? ["50", "100", "250", "500"]
-                    : ["15", "30", "45", "60"]
-                ).map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={quickLogAmount === preset ? styles.primaryBtn : styles.secondaryBtn}
-                    style={{ flex: 1, padding: "9px 6px", fontSize: "13px" }}
-                    onClick={() => setQuickLogAmount(preset)}
-                  >
-                    +{preset}
-                  </button>
-                ))}
-              </div>
+              {/* Numeric input with subtle inline unit ("minutes" / "words") */}
+              {(() => {
+                const isWordMetric = quickLogMetric === "reading" || quickLogMetric === "writing";
+                const presets =
+                  quickLogMetric === "reading"
+                    ? ["500", "1000", "2500", "5000"]
+                    : quickLogMetric === "writing"
+                      ? ["50", "100", "250", "500"]
+                      : ["10", "15", "30", "60"];
+                return (
+                  <>
+                    <div style={{ position: "relative" }}>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        className={styles.input}
+                        style={{
+                          fontSize: "20px",
+                          fontWeight: 800,
+                          paddingRight: "74px",
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                        value={quickLogAmount}
+                        onChange={(e) => setQuickLogAmount(e.target.value)}
+                        placeholder="0"
+                      />
+                      <span
+                        style={{
+                          position: "absolute",
+                          right: "14px",
+                          top: "50%",
+                          transform: "translateY(-50%)",
+                          fontSize: "12.5px",
+                          fontWeight: 700,
+                          color: "var(--k-text-muted)",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        {isWordMetric ? "words" : "minutes"}
+                      </span>
+                    </div>
 
-              <input
-                type="number"
-                inputMode="decimal"
-                className={styles.input}
-                value={quickLogAmount}
-                onChange={(e) => setQuickLogAmount(e.target.value)}
-                placeholder="Custom amount"
-              />
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
+                      {presets.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={quickLogAmount === preset ? styles.primaryBtn : styles.secondaryBtn}
+                          style={{ padding: "8px 4px", fontSize: "12.5px", fontVariantNumeric: "tabular-nums" }}
+                          onClick={() => {
+                            haptic();
+                            setQuickLogAmount(preset);
+                          }}
+                        >
+                          +{preset}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                );
+              })()}
 
               <button type="submit" className={styles.primaryBtn} style={{ width: "100%", padding: "13px" }}>
                 Save
               </button>
             </motion.form>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      {/* Adjustable Circuit Session Settings Sheet */}
+      <AnimatePresence>
+        {circuitSettingsOpen ? (
+          <motion.div
+            key="circuit-settings-backdrop"
+            className={styles.sheetBackdrop}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setCircuitSettingsOpen(false)}
+          >
+            <motion.div
+              key="circuit-settings-sheet"
+              className={styles.sheet}
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", stiffness: 420, damping: 36 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{ gap: "15px" }}
+            >
+              <div className={styles.sheetHandle} />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <div className={styles.eyebrow}>Daily Circuit</div>
+                  <h3 className={styles.cardTitle} style={{ marginTop: "2px" }}>Session Targets</h3>
+                </div>
+                <button type="button" className={styles.iconBtn} onClick={() => setCircuitSettingsOpen(false)}>
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* 1. KaitenKotoba Recall Words */}
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12.5px", fontWeight: 700 }}>
+                  <span>KaitenKotoba Words</span>
+                  <span style={{ color: "var(--k-text-muted)" }}>{circuitSettings.kaitenWords} words</span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "6px" }}>
+                  {[5, 10, 15, 20, 30].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={circuitSettings.kaitenWords === n ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "8px 4px", fontSize: "12.5px" }}
+                      onClick={() => updateCircuitSetting({ kaitenWords: n })}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 2. Daily Read Article Length */}
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12.5px", fontWeight: 700 }}>
+                  <span>Reading Article Length</span>
+                  <span style={{ color: "var(--k-text-muted)", textTransform: "capitalize" }}>{circuitSettings.readLength}</span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
+                  {[
+                    { key: "short", label: "Short (1–2m)" },
+                    { key: "medium", label: "Medium (3m)" },
+                    { key: "long", label: "Long (5m+)" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={circuitSettings.readLength === opt.key ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "8px 6px", fontSize: "12px" }}
+                      onClick={() => updateCircuitSetting({ readLength: opt.key })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Listening Goal */}
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12.5px", fontWeight: 700 }}>
+                  <span>Listening Target</span>
+                  <span style={{ color: "var(--k-text-muted)" }}>
+                    {circuitSettings.listenMinutes > 0 ? `${circuitSettings.listenMinutes} min` : "Open"}
+                  </span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "6px" }}>
+                  {[
+                    { mins: 10, label: "10m" },
+                    { mins: 15, label: "15m" },
+                    { mins: 20, label: "20m" },
+                    { mins: 30, label: "30m" },
+                    { mins: 0, label: "∞" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.mins}
+                      type="button"
+                      className={circuitSettings.listenMinutes === opt.mins ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "8px 4px", fontSize: "12.5px" }}
+                      onClick={() => updateCircuitSetting({ listenMinutes: opt.mins })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 4. Output: Shadowing Sentences */}
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12.5px", fontWeight: 700 }}>
+                  <span>Shadowing Sprint</span>
+                  <span style={{ color: "var(--k-text-muted)" }}>
+                    {circuitSettings.shadowSentences > 0 ? `${circuitSettings.shadowSentences} lines` : "Endless"}
+                  </span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "6px" }}>
+                  {[
+                    { n: 5, label: "5" },
+                    { n: 10, label: "10" },
+                    { n: 15, label: "15" },
+                    { n: 20, label: "20" },
+                    { n: 0, label: "∞" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.n}
+                      type="button"
+                      className={circuitSettings.shadowSentences === opt.n ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "8px 4px", fontSize: "12.5px" }}
+                      onClick={() => updateCircuitSetting({ shadowSentences: opt.n })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 5. Output: Journal Target */}
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12.5px", fontWeight: 700 }}>
+                  <span>Journal Target</span>
+                  <span style={{ color: "var(--k-text-muted)" }}>{circuitSettings.journalTargetChars} 文字</span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
+                  {[50, 80, 150, 250].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className={circuitSettings.journalTargetChars === c ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "8px 4px", fontSize: "12.5px" }}
+                      onClick={() => updateCircuitSetting({ journalTargetChars: c })}
+                    >
+                      {c}文字
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                style={{ width: "100%", padding: "12px" }}
+                onClick={() => {
+                  hapticSuccess();
+                  setCircuitSettingsOpen(false);
+                  notify("Circuit targets saved");
+                }}
+              >
+                Done
+              </button>
+            </motion.div>
           </motion.div>
         ) : null}
       </AnimatePresence>

@@ -18,11 +18,15 @@ const CHEF_FRAME = 64;
 // Exact x-centers of the 4 painted wooden bar stools in interior-day-bg.png & interior-night-bg.png
 // Stool seat cushions sit at y=124..130; floor walkway at y=152; dining counter top at y=108..116
 const SEATS = [
-  { id: 0, x: 25, y: 152, seatY: 129, beltX: 25 },
-  { id: 1, x: 80, y: 152, seatY: 129, beltX: 80 },
-  { id: 2, x: 132, y: 152, seatY: 129, beltX: 132 },
-  { id: 3, x: 187, y: 152, seatY: 129, beltX: 187 },
+  { id: 0, x: 24, y: 152, seatY: 128, beltX: 24 },
+  { id: 1, x: 80, y: 152, seatY: 128, beltX: 80 },
+  { id: 2, x: 132, y: 152, seatY: 128, beltX: 132 },
+  { id: 3, x: 188, y: 152, seatY: 128, beltX: 188 },
 ];
+
+// Exact pixel bounds of the back-wall shoji window panes in interior-day/night-bg.png
+const WINDOW_LEFT = { x: 104, y: 29, w: 35, h: 42 };
+const WINDOW_OPEN = { x: 141, y: 29, w: 38, h: 42 };
 
 // Right-hand wooden shoji entrance door bounds in interior-day/night-bg.png
 const DOOR_RECT = { x: 223, y: 28, w: 33, h: 100 };
@@ -136,6 +140,7 @@ export default function KaitenCanvas({
   lastOrderActive = false,
   omakaseActive = false,
   timeMode = "day",
+  season = "summer",
   isPlaying = false,
   chefLevel = 1,
   upgrades = {},
@@ -151,6 +156,7 @@ export default function KaitenCanvas({
     lastOrderActive,
     omakaseActive,
     timeMode,
+    season,
     isPlaying,
     chefLevel,
     upgrades,
@@ -169,6 +175,7 @@ export default function KaitenCanvas({
       lastOrderActive,
       omakaseActive,
       timeMode,
+      season,
       isPlaying,
       chefLevel,
       upgrades,
@@ -188,6 +195,7 @@ export default function KaitenCanvas({
     lastOrderActive,
     omakaseActive,
     timeMode,
+    season,
     isPlaying,
     chefLevel,
     upgrades,
@@ -500,35 +508,47 @@ export default function KaitenCanvas({
       ctx.restore();
     }
 
-    function drawChibiFrame(sheet, col, row, x, y, drawSize = 48, seated = false) {
+    function drawChibiFrame(sheet, col, row, x, y, drawSize = 44, seated = false) {
       if (!sheet) return;
       const sx = col * CHIBI_FRAME;
       const sy = row * CHIBI_FRAME;
-      const dx = Math.round(x - drawSize / 2);
 
       if (seated) {
-        // Seated solidly DOWN onto the bar stool cushion (y = stool cushion y=129):
-        // 1. Torso & head (srcY 0..34) rests hips firmly on the stool cushion, head rising nicely above the counter!
-        const scale = drawSize / CHIBI_FRAME;
-        const torsoSrcH = 34;
-        const torsoDstH = Math.round(torsoSrcH * scale);
-        const torsoDstY = Math.round(y - torsoDstH + 2);
-        // Subtle seated hip shadow on the stool cushion
-        ctx.fillStyle = "rgba(10, 6, 4, 0.36)";
+        // TRUE SEATED INTEGRATION ON BAR STOOL (seat oval at y=124..131, legs & footrest rung at y=132..145):
+        // 1. Contact shadow pressed directly onto the wooden stool top (leaving left/right wooden rim visible!)
+        const rx = Math.round(x);
+        const ry = Math.round(y);
+        ctx.fillStyle = "rgba(18, 9, 4, 0.45)";
         ctx.beginPath();
-        ctx.ellipse(Math.round(x), Math.round(y - 1), 9, 3, 0, 0, Math.PI * 2);
+        ctx.ellipse(rx, ry, 7.5, 2.5, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.drawImage(sheet, sx, sy, CHIBI_FRAME, torsoSrcH, dx, torsoDstY, drawSize, torsoDstH);
 
-        // 2. Bent dangling lower legs/shoes tucked comfortably down in front of the stool edge (y=130..139)
-        const legSrcY = 35;
-        const legSrcH = 9;
-        const legDstH = Math.round(legSrcH * scale * 0.85);
-        ctx.drawImage(sheet, sx, sy + legSrcY, CHIBI_FRAME, legSrcH, dx, Math.round(y + 1), drawSize, legDstH);
+        // 2. Bent tucked legs & boots resting cleanly on the stool's side footrests (leaving the center wooden stool post 100% visible!)
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(rx - 7, ry + 2, 3, 7);
+        ctx.fillRect(rx + 4, ry + 2, 3, 7);
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(rx - 8, ry + 8, 4, 3);
+        ctx.fillRect(rx + 4, ry + 8, 4, 3);
+
+        // 3. Upper torso & head clipped cleanly to a rounded seated hip curve flush with the stool cushion (y=128)
+        const seatSize = 44;
+        const dx = Math.round(x - seatSize / 2);
+        const scale = seatSize / CHIBI_FRAME;
+        const torsoSrcH = 33;
+        const torsoDstH = Math.round(torsoSrcH * scale);
+        const torsoDstY = Math.round(ry - torsoDstH + 1);
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(dx, torsoDstY - 2, seatSize, torsoDstH + 2, [0, 0, 9, 9]);
+        ctx.clip();
+        ctx.drawImage(sheet, sx, sy, CHIBI_FRAME, torsoSrcH, dx, torsoDstY, seatSize, torsoDstH);
+        ctx.restore();
         return;
       }
 
       // Standing / walking on the wooden floor (feet anchored cleanly at y)
+      const dx = Math.round(x - drawSize / 2);
       const dy = Math.round(y - drawSize + 6);
       ctx.drawImage(sheet, sx, sy, CHIBI_FRAME, CHIBI_FRAME, dx, dy, drawSize, drawSize);
     }
@@ -556,11 +576,13 @@ export default function KaitenCanvas({
         omakaseActive: isOmakase,
         orderProgress: progress,
         timeMode: mode,
+        season: activeSeason,
         isPlaying: playing,
         chefLevel: lv,
         upgrades: upg,
       } = propsRef.current;
       const isNight = mode === "night";
+      const season = activeSeason || "summer";
       const hasCat = Number(upg?.cat || 0) > 0;
       const hasKettle = Number(upg?.kettle || 0) > 0;
       const hasKnife = Number(upg?.knife || 0) > 0;
@@ -776,6 +798,155 @@ export default function KaitenCanvas({
       } else {
         ctx.fillStyle = isNight ? "#1a1210" : "#3a2518";
         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      }
+
+      // LIVE SEASON & WEATHER MATCHING THE OUTSIDE STOREFRONT THROUGH THE SHOJI WINDOW!
+      {
+        const wx = WINDOW_OPEN.x;
+        const wy = WINDOW_OPEN.y;
+        const ww = WINDOW_OPEN.w;
+        const wh = WINDOW_OPEN.h;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(wx, wy, ww, wh);
+        ctx.clip();
+
+        // Seasonal Day/Night Sky Gradient
+        const sky = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+        if (isNight) {
+          if (season === "winter") {
+            sky.addColorStop(0, "#0f172a");
+            sky.addColorStop(1, "#334155");
+          } else if (season === "spring") {
+            sky.addColorStop(0, "#1e1b4b");
+            sky.addColorStop(1, "#4c1d95");
+          } else if (season === "autumn") {
+            sky.addColorStop(0, "#1c1917");
+            sky.addColorStop(1, "#7c2d12");
+          } else {
+            sky.addColorStop(0, "#0b1120");
+            sky.addColorStop(1, "#1e3a5f");
+          }
+        } else if (season === "winter") {
+          sky.addColorStop(0, "#94a3b8");
+          sky.addColorStop(1, "#e2e8f0");
+        } else if (season === "spring") {
+          sky.addColorStop(0, "#7dd3fc");
+          sky.addColorStop(1, "#fce7f3");
+        } else if (season === "autumn") {
+          sky.addColorStop(0, "#ea580c");
+          sky.addColorStop(1, "#fde68a");
+        } else {
+          sky.addColorStop(0, "#38bdf8");
+          sky.addColorStop(1, "#bae6fd");
+        }
+        ctx.fillStyle = sky;
+        ctx.fillRect(wx, wy, ww, wh);
+
+        // Moon / Twinkling Stars (Night) or Drifting Soft Clouds (Day)
+        if (isNight) {
+          ctx.fillStyle = "#fef9c3";
+          ctx.fillRect(wx + 27, wy + 5, 5, 5);
+          ctx.fillStyle = season === "winter" ? "#0f172a" : "#1e1b4b";
+          ctx.fillRect(wx + 29, wy + 5, 3, 3);
+          for (const [sx, sy, ph] of [[wx + 6, wy + 6, 0], [wx + 15, wy + 10, 1.8], [wx + 22, wy + 4, 3.1]]) {
+            const a = 0.4 + Math.sin(sim.time * 2.5 + ph) * 0.4;
+            ctx.fillStyle = `rgba(254, 249, 195, ${a})`;
+            ctx.fillRect(sx, sy, 1, 1);
+          }
+        } else {
+          const cloudShift = Math.floor((sim.time * 2.2) % (ww + 16)) - 12;
+          ctx.fillStyle = season === "winter" ? "rgba(241,245,249,0.75)" : "rgba(255,255,255,0.82)";
+          ctx.fillRect(wx + cloudShift, wy + 6, 12, 3);
+          ctx.fillRect(wx + cloudShift + 2, wy + 4, 7, 2);
+        }
+
+        // Distant Tokyo Skyline Silhouettes matching season + snow-capped winter roofs!
+        const bldColor = isNight
+          ? "#1e293b"
+          : season === "winter"
+            ? "#64748b"
+            : season === "autumn"
+              ? "#9a3412"
+              : "#94a3b8";
+        const bldLight = isNight
+          ? "#334155"
+          : season === "winter"
+            ? "#cbd5e1"
+            : season === "autumn"
+              ? "#c2410c"
+              : "#cbd5e1";
+        const buildings = [
+          { x: wx + 1, y: wy + 22, w: 10, h: 20, col: bldColor },
+          { x: wx + 12, y: wy + 29, w: 7, h: 13, col: bldLight },
+          { x: wx + 20, y: wy + 25, w: 9, h: 17, col: bldColor },
+          { x: wx + 29, y: wy + 18, w: 9, h: 24, col: bldLight },
+        ];
+        for (const b of buildings) {
+          ctx.fillStyle = b.col;
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+          if (season === "winter") {
+            ctx.fillStyle = "#f8fafc";
+            ctx.fillRect(b.x, b.y, b.w, 2);
+          }
+          if (isNight) {
+            ctx.fillStyle = "rgba(253, 224, 71, 0.72)";
+            ctx.fillRect(b.x + 2, b.y + 4, 2, 2);
+            ctx.fillRect(b.x + 5, b.y + 8, 2, 2);
+          }
+        }
+
+        // Live Animated Seasonal Weather Particles inside the window!
+        for (let i = 0; i < 12; i += 1) {
+          if (season === "winter") {
+            const px = wx + ((i * 7 + Math.sin(sim.time * 1.4 + i) * 3 - sim.time * 4) % ww + ww) % ww;
+            const py = wy + ((i * 9 + sim.time * (11 + (i % 4) * 3)) % wh);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+            ctx.fillRect(Math.round(px), Math.round(py), i % 3 === 0 ? 2 : 1, i % 3 === 0 ? 2 : 1);
+          } else if (season === "spring") {
+            const px = wx + ((i * 8 - sim.time * 8 + Math.sin(sim.time * 2.5 + i) * 4) % ww + ww) % ww;
+            const py = wy + ((i * 7 + sim.time * (8 + (i % 3) * 2)) % wh);
+            ctx.fillStyle = i % 2 === 0 ? "#f9a8d4" : "#fbcfe8";
+            ctx.fillRect(Math.round(px), Math.round(py), 2, 1);
+          } else if (season === "autumn") {
+            const px = wx + ((i * 9 - sim.time * 7 + Math.cos(sim.time * 2 + i) * 3) % ww + ww) % ww;
+            const py = wy + ((i * 8 + sim.time * (9 + (i % 3) * 2)) % wh);
+            ctx.fillStyle = i % 2 === 0 ? "#ea580c" : "#fbbf24";
+            ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
+          } else if (isNight) {
+            const px = wx + ((i * 11 + Math.sin(sim.time * 1.6 + i) * 5) % ww + ww) % ww;
+            const py = wy + 12 + ((i * 7 + Math.cos(sim.time * 1.3 + i) * 5) % (wh - 16));
+            const glow = 0.35 + Math.sin(sim.time * 3 + i) * 0.35;
+            ctx.fillStyle = `rgba(253, 224, 71, ${glow})`;
+            ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
+          }
+        }
+
+        // Crisp winter snow ledge on window sill
+        if (season === "winter") {
+          ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
+          ctx.fillRect(wx, wy + wh - 2, ww, 2);
+        }
+        ctx.restore();
+
+        // Subtle matching seasonal ambient light tint over the frosted left shoji glass pane
+        const leftTint = isNight
+          ? season === "winter"
+            ? "rgba(56, 189, 248, 0.14)"
+            : season === "spring"
+              ? "rgba(244, 114, 182, 0.12)"
+              : season === "autumn"
+                ? "rgba(234, 88, 12, 0.14)"
+                : "rgba(30, 58, 138, 0.12)"
+          : season === "winter"
+            ? "rgba(186, 230, 253, 0.28)"
+            : season === "spring"
+              ? "rgba(251, 207, 232, 0.22)"
+              : season === "autumn"
+                ? "rgba(251, 146, 60, 0.24)"
+                : "rgba(254, 243, 199, 0.06)";
+        ctx.fillStyle = leftTint;
+        ctx.fillRect(WINDOW_LEFT.x, WINDOW_LEFT.y, WINDOW_LEFT.w, WINDOW_LEFT.h);
       }
 
       // Living Lantern Glow Pulses on the REAL painted lanterns (night & fever)
