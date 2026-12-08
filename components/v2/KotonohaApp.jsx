@@ -34,6 +34,12 @@ import {
   readCircuitSettings,
   saveCircuitSettings,
 } from "@/lib/circuitSettings";
+import {
+  fetchKotonohaLearningCloud,
+  isValidSupabaseUserId,
+  mergeVocabDecks,
+  syncKotonohaLearningCloud,
+} from "@/lib/kaitenCloudSync";
 import { supabase } from "@/lib/supabase";
 import { getSafeAuthUser } from "@/lib/auth";
 import {
@@ -89,6 +95,7 @@ export default function KotonohaApp() {
   const [quickLogAmount, setQuickLogAmount] = useState("30");
   const [circuitSettingsOpen, setCircuitSettingsOpen] = useState(false);
   const [circuitSettings, setCircuitSettings] = useState(DEFAULT_CIRCUIT_SETTINGS);
+  const [readerLevel, setReaderLevel] = useState("N2");
   const [shortsOpen, setShortsOpen] = useState(false);
   const shortsFeedRef = useRef(null);
 
@@ -150,17 +157,63 @@ export default function KotonohaApp() {
   }, []);
 
   useEffect(() => {
-    setVocabDeck(readVocabDeck(userId));
-    setDailyGoalMinutes(readDailyGoalMinutes(userId));
-    setCircuitSettings(readCircuitSettings(userId));
+    const localDeck = readVocabDeck(userId);
+    const localGoal = readDailyGoalMinutes(userId);
+    const localCircuit = readCircuitSettings(userId);
+    const localLevel = readLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, "N2") || "N2";
+    setVocabDeck(localDeck);
+    setDailyGoalMinutes(localGoal);
+    setCircuitSettings(localCircuit);
+    setReaderLevel(localLevel);
     const savedStages = readLocalJson(circuitStorageKey, []);
     setCompletedStages(new Set(Array.isArray(savedStages) ? savedStages : []));
+
+    if (!isValidSupabaseUserId(userId)) return undefined;
+    let cancelled = false;
+    fetchKotonohaLearningCloud(userId).then((res) => {
+      if (cancelled || res.status !== "ok" || !res.profile) return;
+      const p = res.profile;
+      if (Array.isArray(p.vocabDeck) && p.vocabDeck.length) {
+        const merged = mergeVocabDecks(localDeck, p.vocabDeck);
+        writeLocalJson(`kotonoha_vocab_v1:${userId}`, merged);
+        setVocabDeck(merged);
+      }
+      if (p.circuitSettings && typeof p.circuitSettings === "object") {
+        const mergedSettings = saveCircuitSettings(userId, { ...localCircuit, ...p.circuitSettings });
+        setCircuitSettings(mergedSettings);
+      }
+      if (Number(p.dailyGoalMinutes) > 0) {
+        saveDailyGoalMinutes(userId, Number(p.dailyGoalMinutes));
+        setDailyGoalMinutes(Number(p.dailyGoalMinutes));
+      }
+      if (["N3", "N2", "N1"].includes(p.readerLevel)) {
+        writeLocalJson(`kotonoha_reader_level_v1:${userId}`, p.readerLevel);
+        setReaderLevel(p.readerLevel);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [circuitStorageKey, userId]);
 
   const updateCircuitSetting = useCallback(
     (patch) => {
       hapticTap();
-      setCircuitSettings((prev) => saveCircuitSettings(userId, { ...prev, ...patch }));
+      setCircuitSettings((prev) => {
+        const next = saveCircuitSettings(userId, { ...prev, ...patch });
+        void syncKotonohaLearningCloud(userId, { circuitSettings: next });
+        return next;
+      });
+    },
+    [userId],
+  );
+
+  const handleChangeReaderLevel = useCallback(
+    (nextLevel) => {
+      if (!["N3", "N2", "N1"].includes(nextLevel)) return;
+      setReaderLevel(nextLevel);
+      writeLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, nextLevel);
+      void syncKotonohaLearningCloud(userId, { readerLevel: nextLevel });
     },
     [userId],
   );
@@ -503,6 +556,8 @@ export default function KotonohaApp() {
                 userId={userId}
                 completedStages={completedStages}
                 circuitSettings={circuitSettings}
+                readerLevel={readerLevel}
+                onChangeReaderLevel={handleChangeReaderLevel}
                 onMarkStageDone={markStageDone}
                 vocabDeck={vocabDeck}
                 savedWordsSet={savedWordsSet}
@@ -736,7 +791,9 @@ export default function KotonohaApp() {
         savedWordsSet={savedWordsSet}
         onSaveWord={(entry) => {
           haptic();
-          setVocabDeck(upsertVocabCard(userId, entry));
+          const nextDeck = upsertVocabCard(userId, entry);
+          setVocabDeck(nextDeck);
+          void syncKotonohaLearningCloud(userId, { vocabDeck: nextDeck });
           notify(`「${entry.word}」を保存しました`);
         }}
         onClose={() => setLookupState({ word: "", context: "" })}
@@ -1121,6 +1178,7 @@ export default function KotonohaApp() {
                       onClick={() => {
                         setDailyGoalMinutes(mins);
                         saveDailyGoalMinutes(userId, mins);
+                        void syncKotonohaLearningCloud(userId, { dailyGoalMinutes: mins });
                         notify(`Daily goal set to ${mins}m`);
                       }}
                     >

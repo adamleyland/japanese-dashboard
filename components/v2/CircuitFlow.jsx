@@ -73,6 +73,8 @@ export default function CircuitFlow({
   userId,
   completedStages,
   circuitSettings = DEFAULT_CIRCUIT_SETTINGS,
+  readerLevel = "N2",
+  onChangeReaderLevel,
   onMarkStageDone,
   vocabDeck,
   savedWordsSet,
@@ -143,18 +145,12 @@ export default function CircuitFlow({
   // ---------------- STAGE 2: Automatic Adaptive i+1 Daily Japanese Read ----------------
   const readLength = circuitSettings?.readLength || "medium";
   const todayDayKey = new Date().toISOString().slice(0, 10);
-  const readerLevelKey = `kotonoha_reader_level_v1:${userId || "local"}`;
-  const [readerLevel, setReaderLevel] = useState(() => readLocalJson(readerLevelKey, "N2") || "N2");
   const [readTapCount, setReadTapCount] = useState(0);
   const storyCacheKey = `kotonoha_daily_read_v3:${userId || "local"}:${todayDayKey}:${readLength}`;
   const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
   const [storyLoading, setStoryLoading] = useState(false);
   const [readSlow, setReadSlow] = useState(false);
   const [storyImgFailed, setStoryImgFailed] = useState(false);
-
-  useEffect(() => {
-    setReaderLevel(readLocalJson(readerLevelKey, "N2") || "N2");
-  }, [readerLevelKey]);
 
   useEffect(() => {
     setAiStory(readLocalJson(storyCacheKey, null));
@@ -665,13 +661,11 @@ export default function CircuitFlow({
       const idx = levels.indexOf(readerLevel);
       if (density < 0.018 && idx >= 0 && idx < levels.length - 1) {
         const nextLv = levels[idx + 1];
-        setReaderLevel(nextLv);
-        writeLocalJson(readerLevelKey, nextLv);
+        onChangeReaderLevel?.(nextLv);
         onNotify(`Logged +${words}w · Reading tuned up to ${nextLv}`);
       } else if (density > 0.08 && idx > 0) {
         const nextLv = levels[idx - 1];
-        setReaderLevel(nextLv);
-        writeLocalJson(readerLevelKey, nextLv);
+        onChangeReaderLevel?.(nextLv);
         onNotify(`Logged +${words}w · Reading eased to ${nextLv} (i+1)`);
       } else {
         onNotify(`Logged +${words} words read`);

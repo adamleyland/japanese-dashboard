@@ -2357,81 +2357,93 @@ export default function SushiGame({
               {/* CLICKABLE LUCKY GOLDEN BELL ON THE SUSHI COUNTER (Gives your eyes an active arcade bonus in the bar!) */}
               <AnimatePresence>
                 {counterBonus && status === "playing" && (
-                  <motion.button
+                  <div
                     key={counterBonus.id}
-                    type="button"
-                    onClick={claimCounterBonus}
-                    initial={{ scale: 0.5, opacity: 0, y: 10 }}
-                    animate={{ scale: [1, 1.09, 1], opacity: 1, y: [0, -4, 0] }}
-                    exit={{ scale: 0.4, opacity: 0 }}
-                    transition={{
-                      scale: { duration: 0.85, repeat: Infinity, ease: "easeInOut" },
-                      y: { duration: 0.85, repeat: Infinity, ease: "easeInOut" },
-                      opacity: { duration: 0.18 },
-                    }}
                     style={{
                       position: "absolute",
                       left: `${counterBonus.xPct}%`,
                       top: `${counterBonus.yPct}%`,
                       transform: "translate(-50%, -50%)",
-                      padding: "6px 11px",
-                      borderRadius: "999px",
-                      border: "2px solid #fef08a",
-                      background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                      color: "#fffbeb",
-                      fontSize: "11.5px",
-                      fontWeight: 900,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      boxShadow: "0 0 22px rgba(250,204,21,0.85), 0 6px 16px rgba(0,0,0,0.45)",
-                      cursor: "pointer",
                       zIndex: 8,
                     }}
                   >
-                    <Bell size={13} fill="#fef08a" />
-                    <span>+¥{counterBonus.yen}</span>
-                  </motion.button>
+                    <motion.button
+                      type="button"
+                      onClick={claimCounterBonus}
+                      initial={{ scale: 0.5, opacity: 0, y: 10 }}
+                      animate={{ scale: [1, 1.09, 1], opacity: 1, y: [0, -4, 0] }}
+                      exit={{ scale: 0.4, opacity: 0 }}
+                      transition={{
+                        scale: { duration: 0.85, repeat: Infinity, ease: "easeInOut" },
+                        y: { duration: 0.85, repeat: Infinity, ease: "easeInOut" },
+                        opacity: { duration: 0.18 },
+                      }}
+                      style={{
+                        padding: "6px 11px",
+                        borderRadius: "999px",
+                        border: "2px solid #fef08a",
+                        background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                        color: "#fffbeb",
+                        fontSize: "11.5px",
+                        fontWeight: 900,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        boxShadow: "0 0 22px rgba(250,204,21,0.85), 0 6px 16px rgba(0,0,0,0.45)",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      <Bell size={13} fill="#fef08a" />
+                      <span>+¥{counterBonus.yen}</span>
+                    </motion.button>
+                  </div>
                 )}
               </AnimatePresence>
 
-              {/* SINGLE DIEGETIC FLOATING ORDER TICKET RIGHT INSIDE THE RESTAURANT ACTION (Eyes stay UP on the bar!) */}
+              {/* SINGLE DIEGETIC FLOATING ORDER TICKET RIGHT INSIDE THE RESTAURANT ACTION (Centered cleanly via flex wrapper!) */}
               {currentOrder && status === "playing" && (
-                <motion.div
-                  key={`stage-ticket-${currentOrder.id}`}
-                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
-                  animate={{ opacity: servingBeat ? 0.45 : 1, y: 0, scale: servingBeat ? 0.96 : 1 }}
-                  transition={{ duration: 0.15 }}
+                <div
                   style={{
                     position: "absolute",
                     bottom: "24px",
-                    left: "50%",
-                    transform: "translateX(-50%)",
-                    width: "min(92%, 340px)",
-                    padding: "7px 10px 6px",
-                    borderRadius: "15px",
-                    background: currentOrder.isOmakase
-                      ? "rgba(43, 24, 8, 0.95)"
-                      : currentOrder.isVip
-                        ? "rgba(254, 243, 199, 0.96)"
-                        : "rgba(255, 251, 235, 0.95)",
-                    border: currentOrder.isOmakase
-                      ? "2px solid #fbbf24"
-                      : currentOrder.isVip
-                        ? "2px solid #f59e0b"
-                        : "2px solid rgba(146, 64, 14, 0.85)",
-                    color: currentOrder.isOmakase ? "#fffbeb" : "#0f172a",
-                    boxShadow: currentOrder.isOmakase
-                      ? "0 0 22px rgba(251,191,36,0.45), 0 8px 20px rgba(0,0,0,0.5)"
-                      : "0 8px 22px rgba(0,0,0,0.44)",
-                    backdropFilter: "blur(6px)",
-                    WebkitBackdropFilter: "blur(6px)",
-                    display: "grid",
-                    gap: "5px",
+                    left: "10px",
+                    right: "10px",
+                    display: "flex",
+                    justifyContent: "center",
                     pointerEvents: "none",
                     zIndex: 5,
                   }}
                 >
+                  <motion.div
+                    key={`stage-ticket-${currentOrder.id}`}
+                    initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                    animate={{ opacity: servingBeat ? 0.45 : 1, y: 0, scale: servingBeat ? 0.96 : 1 }}
+                    transition={{ duration: 0.15 }}
+                    style={{
+                      width: "min(100%, 340px)",
+                      padding: "7px 10px 6px",
+                      borderRadius: "15px",
+                      background: currentOrder.isOmakase
+                        ? "rgba(43, 24, 8, 0.95)"
+                        : currentOrder.isVip
+                          ? "rgba(254, 243, 199, 0.96)"
+                          : "rgba(255, 251, 235, 0.95)",
+                      border: currentOrder.isOmakase
+                        ? "2px solid #fbbf24"
+                        : currentOrder.isVip
+                          ? "2px solid #f59e0b"
+                          : "2px solid rgba(146, 64, 14, 0.85)",
+                      color: currentOrder.isOmakase ? "#fffbeb" : "#0f172a",
+                      boxShadow: currentOrder.isOmakase
+                        ? "0 0 22px rgba(251,191,36,0.45), 0 8px 20px rgba(0,0,0,0.5)"
+                        : "0 8px 22px rgba(0,0,0,0.44)",
+                      backdropFilter: "blur(6px)",
+                      WebkitBackdropFilter: "blur(6px)",
+                      display: "grid",
+                      gap: "5px",
+                    }}
+                  >
                   {currentOrder.isOmakase && Array.isArray(currentOrder.omakaseCourses) && (
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
                       <span style={{ fontSize: "9.5px", fontWeight: 900, letterSpacing: "0.08em", color: "#fde047", display: "inline-flex", alignItems: "center", gap: "3px" }}>
@@ -2543,7 +2555,8 @@ export default function SushiGame({
                       }}
                     />
                   </div>
-                </motion.div>
+                  </motion.div>
+                </div>
               )}
 
               {/* OMAKASE CRITIQUE BOSS WAVE SPOTLIGHT BANNER */}
@@ -2574,33 +2587,40 @@ export default function SushiGame({
               {/* Celebratory Combo Milestone / Heart-Up / Bounty Banner */}
               <AnimatePresence>
                 {milestoneBanner && status === "playing" && (
-                  <motion.div
+                  <div
                     key={milestoneBanner}
-                    initial={{ opacity: 0, y: -10, scale: 0.9 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -8, scale: 0.92 }}
-                    transition={{ type: "spring", stiffness: 420, damping: 24 }}
                     style={{
                       position: "absolute",
                       top: currentOrder?.isOmakase || lastOrderActive ? "74px" : "48px",
-                      left: "50%",
-                      transform: "translateX(-50%)",
-                      padding: "4px 12px",
-                      borderRadius: "999px",
-                      background: "linear-gradient(90deg, rgba(245,158,11,0.95), rgba(225,29,72,0.95))",
-                      border: "1.5px solid #fef08a",
-                      color: "#ffffff",
-                      fontSize: "11px",
-                      fontWeight: 900,
-                      letterSpacing: "0.03em",
-                      whiteSpace: "nowrap",
-                      zIndex: 7,
-                      boxShadow: "0 6px 18px rgba(0,0,0,0.45)",
+                      left: "10px",
+                      right: "10px",
+                      display: "flex",
+                      justifyContent: "center",
                       pointerEvents: "none",
+                      zIndex: 7,
                     }}
                   >
-                    {milestoneBanner}
-                  </motion.div>
+                    <motion.div
+                      initial={{ opacity: 0, y: -10, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -8, scale: 0.92 }}
+                      transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                      style={{
+                        padding: "4px 12px",
+                        borderRadius: "999px",
+                        background: "linear-gradient(90deg, rgba(245,158,11,0.95), rgba(225,29,72,0.95))",
+                        border: "1.5px solid #fef08a",
+                        color: "#ffffff",
+                        fontSize: "11px",
+                        fontWeight: 900,
+                        letterSpacing: "0.03em",
+                        whiteSpace: "nowrap",
+                        boxShadow: "0 6px 18px rgba(0,0,0,0.45)",
+                      }}
+                    >
+                      {milestoneBanner}
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
 
