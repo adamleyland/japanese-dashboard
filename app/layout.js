@@ -1,4 +1,4 @@
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Kaisei_Decol } from "next/font/google";
 import "./globals.css";
 import AppProviders from "@/components/providers/AppProviders";
 
@@ -10,6 +10,12 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+const kaiseiDecol = Kaisei_Decol({
+  variable: "--font-kotonoha-jp",
+  weight: ["400", "700"],
+  preload: false,
 });
 
 export const metadata = {
@@ -52,7 +58,7 @@ export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${kaiseiDecol.variable} h-full antialiased`}
     >
       <body className="flex flex-col">
         <div className="app-root">

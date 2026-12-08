@@ -53,18 +53,24 @@ function loadImage(src) {
 
 export default function KaitenExterior({
   forceMode = null,
+  forceSeason = null,
   opening = false,
   chefLevel = 1,
   upgrades = {},
 }) {
   const canvasRef = useRef(null);
   const modeRef = useRef(forceMode);
+  const seasonRef = useRef(forceSeason || getCurrentSeason());
   const openingRef = useRef(opening);
   const metaRef = useRef({ chefLevel, upgrades });
 
   useEffect(() => {
     modeRef.current = forceMode;
   }, [forceMode]);
+
+  useEffect(() => {
+    seasonRef.current = forceSeason || getCurrentSeason();
+  }, [forceSeason]);
 
   useEffect(() => {
     openingRef.current = opening;
@@ -83,18 +89,27 @@ export default function KaitenExterior({
     let cancelled = false;
     let rafId = 0;
 
-    const season = getCurrentSeason();
     const imgs = {
-      day: null,
-      night: null,
+      seasons: {
+        spring: { day: null, night: null },
+        summer: { day: null, night: null },
+        autumn: { day: null, night: null },
+        winter: { day: null, night: null },
+      },
       neonSign: null,
       shopCat: null,
       chars: {},
     };
 
     Promise.all([
-      loadImage("/sprites/kaiten/exterior-day.png").then((i) => { imgs.day = i; }),
-      loadImage("/sprites/kaiten/exterior-night.png").then((i) => { imgs.night = i; }),
+      loadImage("/sprites/kaiten/exterior-day.png").then((i) => { imgs.seasons.summer.day = i; }),
+      loadImage("/sprites/kaiten/exterior-night.png").then((i) => { imgs.seasons.summer.night = i; }),
+      loadImage("/sprites/kaiten/exterior-spring-day.png").then((i) => { imgs.seasons.spring.day = i; }),
+      loadImage("/sprites/kaiten/exterior-spring-night.png").then((i) => { imgs.seasons.spring.night = i; }),
+      loadImage("/sprites/kaiten/exterior-autumn-day.png").then((i) => { imgs.seasons.autumn.day = i; }),
+      loadImage("/sprites/kaiten/exterior-autumn-night.png").then((i) => { imgs.seasons.autumn.night = i; }),
+      loadImage("/sprites/kaiten/exterior-winter-day.png").then((i) => { imgs.seasons.winter.day = i; }),
+      loadImage("/sprites/kaiten/exterior-winter-night.png").then((i) => { imgs.seasons.winter.night = i; }),
       loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
       loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
       ...CHAR_IDS.map((id) =>
@@ -102,13 +117,13 @@ export default function KaitenExterior({
       ),
     ]).catch(() => {});
 
-    // Seasonal weather particles
+    // Seasonal weather particles (dynamically adapt to active season!)
     const particles = Array.from({ length: 24 }, (_, i) => ({
       x: (i * 23) % LOGICAL_W,
       y: (i * 19) % LOGICAL_H,
-      vx: season === "summer" ? (Math.random() - 0.5) * 9 : -7 - Math.random() * 8,
-      vy: season === "summer" ? (Math.random() - 0.5) * 7 : 12 + Math.random() * 14,
-      size: season === "winter" ? (i % 2 === 0 ? 2 : 3) : 3,
+      vxSeed: (Math.random() - 0.5) * 8,
+      vySeed: Math.random() * 12,
+      size: i % 2 === 0 ? 2 : 3,
       phase: Math.random() * Math.PI * 2,
     }));
 
@@ -132,6 +147,7 @@ export default function KaitenExterior({
 
       const { chefLevel: lv, upgrades: upg } = metaRef.current;
       const night = modeRef.current ? modeRef.current === "night" : false;
+      const season = seasonRef.current || getCurrentSeason();
 
       // Slide shoji doors open when user taps Start Shift OR when a street guest walks up to enter!
       const guestAtDoor = walkers.some(
@@ -186,10 +202,16 @@ export default function KaitenExterior({
       // Update seasonal weather particles
       for (const p of particles) {
         p.phase += dt * 2.4;
-        p.x += (p.vx + Math.sin(p.phase) * 6) * dt;
-        p.y += p.vy * dt;
+        const vx = season === "summer" ? p.vxSeed : -7 - Math.abs(p.vxSeed);
+        const vy = season === "summer" ? (p.vySeed - 6) * 0.6 : 11 + p.vySeed;
+        p.x += (vx + Math.sin(p.phase) * 6) * dt;
+        p.y += vy * dt;
         if (p.y > LOGICAL_H + 4) {
           p.y = -4;
+          p.x = Math.random() * LOGICAL_W;
+        }
+        if (p.y < -6) {
+          p.y = LOGICAL_H + 2;
           p.x = Math.random() * LOGICAL_W;
         }
         if (p.x < -6) p.x = LOGICAL_W + 4;
@@ -198,7 +220,10 @@ export default function KaitenExterior({
 
       // ===== RENDER =====
       ctx.imageSmoothingEnabled = false;
-      const bg = night ? imgs.night : imgs.day;
+      const seasonPack = imgs.seasons[season] || imgs.seasons.summer;
+      const bg = night
+        ? seasonPack.night || imgs.seasons.summer.night
+        : seasonPack.day || imgs.seasons.summer.day;
       if (bg) {
         ctx.drawImage(bg, 0, 0, bg.width, bg.height, 0, 0, LOGICAL_W, LOGICAL_H);
       } else {
@@ -478,8 +503,8 @@ export default function KaitenExterior({
         height: "100%",
         display: "block",
         imageRendering: "pixelated",
-        objectFit: "cover",
-        objectPosition: "center bottom",
+        objectFit: "contain",
+        objectPosition: "center center",
         background: "#0f172a",
       }}
     />

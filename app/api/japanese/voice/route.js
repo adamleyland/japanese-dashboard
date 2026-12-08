@@ -3,20 +3,43 @@ import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// In-memory LRU MP3 cache for instant playback
+// In-memory LRU audio cache for instant replay
 const VOICE_CACHE = new Map();
 const MAX_CACHE_ENTRIES = 240;
 
-// Optional ElevenLabs multilingual v2 voice IDs if ELEVENLABS_API_KEY is configured in Vercel
-const ELEVEN_VOICES = {
-  chef: "pNInz6obpgDQGcFmaJgB",
-  salaryman: "ErXwobaYiN019PkySvjV",
-  shiba: "EXAVITQu4vr4xnSDxMaL",
-  gamer: "MF3mGyEYCl7XYWbV9V6O",
-  granny: "ThT5KcBeYPX3keUQqHPh",
-  sumo: "VR6AewLTigWG4xSOukaG",
-  vip: "onwK4e9ZLuTAKqWW03F9",
-  word: "21m00Tcm4TlvDq8ikWAM",
+const OPENROUTER_PERSONAS = {
+  chef: {
+    voice: "ash",
+    style: "Hearty, charismatic, warm Tokyo sushi counter master (板前・大将). Natural energetic native Japanese.",
+  },
+  salaryman: {
+    voice: "echo",
+    style: "Friendly, warm Japanese salaryman enjoying late-night sushi. Natural conversational native Japanese.",
+  },
+  shiba: {
+    voice: "coral",
+    style: "Bright, cheerful, playful young Japanese character voice. Expressive native Japanese.",
+  },
+  gamer: {
+    voice: "shimmer",
+    style: "Lively, enthusiastic, upbeat young Tokyo female voice. Natural expressive native Japanese.",
+  },
+  granny: {
+    voice: "sage",
+    style: "Gentle, warm, affectionate elderly Japanese grandmother voice. Soft natural native Japanese.",
+  },
+  sumo: {
+    voice: "onyx",
+    style: "Deep, booming, jolly, hearty male Japanese voice. Energetic native Japanese.",
+  },
+  vip: {
+    voice: "ballad",
+    style: "Refined, eloquent, poised food connoisseur speaking crisp polite native Japanese.",
+  },
+  word: {
+    voice: "coral",
+    style: "Clear, natural native Tokyo Japanese pronunciation with standard pitch accent.",
+  },
 };
 
 function cacheSet(key, value) {
@@ -27,24 +50,116 @@ function cacheSet(key, value) {
   VOICE_CACHE.set(key, value);
 }
 
-async function fetchElevenLabsMp3(text, persona, apiKey) {
-  const voiceId = ELEVEN_VOICES[persona] || ELEVEN_VOICES.word;
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-    method: "POST",
-    headers: {
-      "xi-api-key": apiKey,
-      "Content-Type": "application/json",
-      Accept: "audio/mpeg",
-    },
-    body: JSON.stringify({
-      text,
-      model_id: "eleven_multilingual_v2",
-      voice_settings: { stability: 0.45, similarity_boost: 0.78 },
-    }),
-  });
-  if (!res.ok) return null;
-  const buf = Buffer.from(await res.arrayBuffer());
-  return buf.byteLength > 200 ? buf : null;
+// Wrap 24kHz 16-bit mono PCM16 bytes from OpenRouter gpt-audio into a standard playable WAV buffer
+function wrapPcm16AsWav(pcmBuf, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcmBuf.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16); // PCM fmt chunk size
+  header.writeUInt16LE(1, 20); // PCM audio format
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcmBuf.length, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
+
+async function fetchOpenRouterAudioWav(text, persona, apiKey, customDirection = "", preferredModel = "") {
+  const profile = OPENROUTER_PERSONAS[persona] || OPENROUTER_PERSONAS.word;
+  const voice = profile.voice;
+  const actingDirection = customDirection ? `${profile.style} ${customDirection}` : profile.style;
+
+  const models = [
+    preferredModel,
+    process.env.OPENROUTER_TTS_MODEL,
+    "openai/gpt-audio",
+    "openai/gpt-audio-mini",
+  ].filter(Boolean);
+
+  for (const model of models) {
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://www.jpdashboard.app",
+          "X-Title": "Kotonoha KaitenKotoba Voice",
+        },
+        body: JSON.stringify({
+          model,
+          modalities: ["text", "audio"],
+          audio: {
+            voice,
+            format: "pcm16",
+          },
+          stream: true,
+          temperature: 0.4,
+          messages: [
+            {
+              role: "system",
+              content:
+                `You are a native Japanese voice actor recording a short game/study voice clip. ` +
+                `Voice direction: ${actingDirection} ` +
+                `CRITICAL: Speak ONLY the exact Japanese phrase provided by the user, verbatim, with natural native Japanese intonation and emotion. ` +
+                `Do NOT add any extra words, greetings, translations, explanations, or English.`,
+            },
+            {
+              role: "user",
+              content: `Speak this exact Japanese line now:\n${text}`,
+            },
+          ],
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        const errText = await res.text().catch(() => "");
+        console.error(`[Voice API] OpenRouter ${model} error:`, res.status, errText.slice(0, 200));
+        continue;
+      }
+
+      const rawText = await res.text();
+      const pcmChunks = [];
+      for (const line of rawText.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payloadStr = trimmed.slice(5).trim();
+        if (!payloadStr || payloadStr === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payloadStr);
+          const audioDelta = parsed?.choices?.[0]?.delta?.audio;
+          if (audioDelta?.data) {
+            pcmChunks.push(Buffer.from(audioDelta.data, "base64"));
+          }
+          const audioMsg = parsed?.choices?.[0]?.message?.audio;
+          if (audioMsg?.data) {
+            pcmChunks.push(Buffer.from(audioMsg.data, "base64"));
+          }
+        } catch {}
+      }
+
+      if (pcmChunks.length > 0) {
+        const pcmBuf = Buffer.concat(pcmChunks);
+        if (pcmBuf.byteLength > 800) {
+          return {
+            buf: wrapPcm16AsWav(pcmBuf, 24000, 1, 16),
+            contentType: "audio/wav",
+            model,
+          };
+        }
+      }
+    } catch (err) {
+      console.error(`[Voice API] OpenRouter ${model} exception:`, err?.message || err);
+    }
+  }
+  return null;
 }
 
 async function fetchGoogleJapaneseMp3(text) {
@@ -58,7 +173,7 @@ async function fetchGoogleJapaneseMp3(text) {
   });
   if (!res.ok) return null;
   const buf = Buffer.from(await res.arrayBuffer());
-  return buf.byteLength > 200 ? buf : null;
+  return buf.byteLength > 200 ? { buf, contentType: "audio/mpeg", model: "google-tts" } : null;
 }
 
 export async function POST(request) {
@@ -66,40 +181,42 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     const text = String(body?.text || "").trim().slice(0, 140);
     const persona = String(body?.persona || "word").toLowerCase();
+    const direction = String(body?.direction || "").trim().slice(0, 220);
+    const preferredModel = String(body?.model || "").trim().slice(0, 80);
 
     if (!text) {
       return NextResponse.json({ error: "Missing text" }, { status: 400 });
     }
 
-    const elevenKey = process.env.ELEVENLABS_API_KEY || "";
-    const cacheKey = `${elevenKey ? persona : "ja"}::${text}`;
+    const openRouterKey = process.env.OPENROUTER_API_KEY || "";
+    const cacheKey = `${openRouterKey ? `${persona}:${direction}:${preferredModel}` : "ja"}::${text}`;
     const cached = VOICE_CACHE.get(cacheKey);
     if (cached) {
-      return new NextResponse(cached, {
+      return new NextResponse(cached.buf, {
         status: 200,
         headers: {
-          "Content-Type": "audio/mpeg",
+          "Content-Type": cached.contentType,
+          "X-Voice-Model": cached.model || "cache",
           "Cache-Control": "public, max-age=86400",
         },
       });
     }
 
-    let mp3 = null;
-    if (elevenKey) {
-      try {
-        mp3 = await fetchElevenLabsMp3(text, persona, elevenKey);
-      } catch {}
+    let audioResult = null;
+    if (openRouterKey) {
+      audioResult = await fetchOpenRouterAudioWav(text, persona, openRouterKey, direction, preferredModel);
     }
-    if (!mp3) {
-      mp3 = await fetchGoogleJapaneseMp3(text);
+    if (!audioResult) {
+      audioResult = await fetchGoogleJapaneseMp3(text);
     }
 
-    if (mp3) {
-      cacheSet(cacheKey, mp3);
-      return new NextResponse(mp3, {
+    if (audioResult?.buf) {
+      cacheSet(cacheKey, audioResult);
+      return new NextResponse(audioResult.buf, {
         status: 200,
         headers: {
-          "Content-Type": "audio/mpeg",
+          "Content-Type": audioResult.contentType,
+          "X-Voice-Model": audioResult.model,
           "Cache-Control": "public, max-age=86400",
         },
       });

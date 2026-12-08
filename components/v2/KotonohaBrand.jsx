@@ -1,39 +1,59 @@
 "use client";
 
-// Small digital-blocky pixel mark for Kotonoha (ことのは)
-// Inspired by crisp retro Japanese pixel signage & geometric tile blocks.
-export function KotonohaLogo({ size = 34 }) {
+// Editorial Japanese Typographic Wordmark for Kotonoha (言の葉)
+// Uses Kaisei Decol display typography paired with a subtle vermilion hanko seal accent.
+export function KotonohaLogo() {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      shapeRendering="crispEdges"
-      aria-hidden="true"
-      style={{ display: "block", flexShrink: 0 }}
+    <div
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "9px",
+        userSelect: "none",
+        minWidth: 0,
+      }}
+      aria-label="Kotonoha"
     >
-      {/* Rounded-feel blocky dark crimson/slate tile base */}
-      <rect x="1" y="0" width="14" height="16" fill="#0f172a" />
-      <rect x="0" y="1" width="16" height="14" fill="#0f172a" />
-      <rect x="1" y="1" width="14" height="14" fill="#1e1b2e" />
-
-      {/* Top digital accent bar (torii / speech crown) */}
-      <rect x="2" y="2" width="12" height="2" fill="#e11d48" />
-      <rect x="2" y="2" width="4" height="1" fill="#fb7185" />
-
-      {/* Stylized blocky 「言」 / K glyph blocks */}
-      <rect x="3" y="5" width="10" height="1" fill="#f8fafc" />
-      <rect x="4" y="7" width="8" height="1" fill="#cbd5e1" />
-      <rect x="4" y="9" width="8" height="1" fill="#cbd5e1" />
-
-      {/* Bottom mouth block 「口」 with glowing emerald pixel spark */}
-      <rect x="4" y="11" width="8" height="3" fill="#f8fafc" />
-      <rect x="6" y="12" width="4" height="1" fill="#1e1b2e" />
-
-      {/* Tiny digital corner pixels */}
-      <rect x="12" y="11" width="2" height="2" fill="#fbbf24" />
-      <rect x="13" y="10" width="1" height="1" fill="#fde047" />
-    </svg>
+      <div style={{ display: "flex", alignItems: "baseline", gap: "8px", minWidth: 0 }}>
+        <span
+          style={{
+            fontFamily: 'var(--font-kotonoha-jp), "Hiragino Mincho ProN", "Yu Mincho", serif',
+            fontSize: "24px",
+            fontWeight: 700,
+            lineHeight: 1,
+            letterSpacing: "0.02em",
+            color: "var(--k-text)",
+            display: "inline-flex",
+            alignItems: "baseline",
+          }}
+        >
+          <span>言</span>
+          <span
+            style={{
+              fontSize: "19px",
+              color: "var(--k-accent)",
+              margin: "0 1px",
+              fontWeight: 400,
+            }}
+          >
+            の
+          </span>
+          <span>葉</span>
+        </span>
+        <span
+          style={{
+            fontSize: "9.5px",
+            fontWeight: 800,
+            letterSpacing: "0.22em",
+            textTransform: "uppercase",
+            color: "var(--k-text-muted)",
+            lineHeight: 1,
+          }}
+        >
+          KOTONOHA
+        </span>
+      </div>
+    </div>
   );
 }
 

@@ -34,6 +34,7 @@ import {
   createEmptyTrackingTotals,
   fetchTrackingTotalsWithSource,
   getPendingTrackingTotals,
+  reduceTrackingEvent,
 } from "@/lib/trackingEvents";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { useYoutubeSession } from "@/hooks/useYoutubeSession";
@@ -58,21 +59,6 @@ import MetricHistorySheet from "./MetricHistorySheet";
 import styles from "./Kotonoha.module.css";
 
 const APP_UI_MODE_KEY = "jp_app_ui_mode";
-
-function getJapaneseGreeting() {
-  const hour = new Date().getHours();
-  if (hour < 11) return "おはようございます";
-  if (hour < 18) return "こんにちは";
-  return "こんばんは";
-}
-
-function getJapaneseDateLabel() {
-  return new Date().toLocaleDateString("ja-JP", {
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-  });
-}
 
 function getLocalDayKey(dateInput = new Date()) {
   const d = new Date(dateInput);
@@ -249,27 +235,31 @@ export default function KotonohaApp() {
         });
       }
 
-      if (!userId) return;
       try {
-        await addTrackingEvent({
-          userId,
-          metric,
-          amount,
+        const meta = {
+          userId: userId || undefined,
           kind: amount < 0 ? "adjustment" : "session",
           source,
           note,
-        });
+        };
+        const persisted =
+          amount < 0
+            ? await reduceTrackingEvent(metric, Math.abs(amount), meta)
+            : await addTrackingEvent(metric, amount, meta);
         setHistoryRefreshToken((t) => t + 1);
+        if (persisted && userId) {
+          void refreshMetrics();
+        }
       } catch (err) {
         console.error("[Kotonoha] Failed to persist tracking event", err);
       }
     },
-    [todayKey, userId],
+    [refreshMetrics, todayKey, userId],
   );
 
   const handleBankSeconds = useCallback(
     (metric, seconds, source = "stopwatch") => {
-      const hours = Math.round((Number(seconds || 0) / 3600) * 1000) / 1000;
+      const hours = Math.round((Number(seconds || 0) / 3600) * 10000) / 10000;
       if (hours <= 0) return;
       void logMetric({ metric, amount: hours, source });
     },
@@ -363,7 +353,7 @@ export default function KotonohaApp() {
   const totalImmersionHours = listeningHrs + readingHrs + shadowingHrs + gamingHrs + writingHrs;
 
   const goalProgress = Math.min(1, todayMinutes / Math.max(1, dailyGoalMinutes));
-  const miniRadius = 23;
+  const miniRadius = 20;
   const miniCirc = 2 * Math.PI * miniRadius;
   const miniOffset = miniCirc * (1 - goalProgress);
 
@@ -390,23 +380,9 @@ export default function KotonohaApp() {
   return (
     <div className={styles.shell}>
       <div className={styles.container}>
-        {/* Branded Digital-Blocky Header */}
+        {/* Minimal Editorial Japanese Header */}
         <header className={styles.topHeader}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
-            <KotonohaLogo size={36} />
-            <div style={{ minWidth: 0 }}>
-              <div className={styles.eyebrow}>KOTONOHA · {getJapaneseDateLabel()}</div>
-              <h1 className={styles.greeting}>
-                {activeTab === "circuit"
-                  ? getJapaneseGreeting()
-                  : activeTab === "watch"
-                    ? "観る"
-                    : activeTab === "play"
-                      ? "回転ことば"
-                      : "記録"}
-              </h1>
-            </div>
-          </div>
+          <KotonohaLogo />
 
           <div className={styles.headerRight}>
             <div className={styles.streakPill} title="Active streak">
@@ -428,7 +404,7 @@ export default function KotonohaApp() {
         </header>
 
         <AnimatePresence mode="wait">
-          {/* TAB 1: 今日 (GUIDED DAILY CIRCUIT) */}
+          {/* TAB 1: GUIDED DAILY CIRCUIT */}
           {activeTab === "circuit" && (
             <motion.div
               key="tab-circuit"
@@ -441,30 +417,25 @@ export default function KotonohaApp() {
               <section className={styles.dashboardHero} aria-label="Today's immersion summary">
                 <div className={styles.dashboardRingCol}>
                   <div className={styles.ringMiniWrap}>
-                    <svg width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
-                      <circle cx="29" cy="29" r={miniRadius} fill="none" stroke="var(--k-surface-soft)" strokeWidth="6" />
+                    <svg width="50" height="50" viewBox="0 0 50 50" aria-hidden="true">
+                      <circle cx="25" cy="25" r={miniRadius} fill="none" stroke="var(--k-surface-soft)" strokeWidth="5" />
                       <circle
-                        cx="29"
-                        cy="29"
+                        cx="25"
+                        cy="25"
                         r={miniRadius}
                         fill="none"
                         stroke={goalProgress >= 1 ? "var(--k-emerald)" : "var(--k-accent)"}
-                        strokeWidth="6"
+                        strokeWidth="5"
                         strokeLinecap="round"
                         strokeDasharray={miniCirc}
                         strokeDashoffset={miniOffset}
-                        transform="rotate(-90 29 29)"
+                        transform="rotate(-90 25 25)"
                         style={{ transition: "stroke-dashoffset 400ms ease" }}
                       />
                     </svg>
                     <span className={styles.ringMiniValue}>{todayMinutes}m</span>
                   </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div className={styles.dashboardStatLabel}>Today</div>
-                    <div style={{ fontSize: "13px", fontWeight: 800, color: "var(--k-text)" }}>
-                      {todayMinutes} / {dailyGoalMinutes}m
-                    </div>
-                  </div>
+                  <span className={styles.dashboardRingSub}>/{dailyGoalMinutes}m</span>
                 </div>
 
                 <div className={styles.dashboardStatsGrid}>
@@ -484,7 +455,7 @@ export default function KotonohaApp() {
                     onClick={() => openQuickLogFor("listening")}
                     aria-label="Quick log"
                   >
-                    <Plus size={15} />
+                    <Plus size={15} strokeWidth={2.5} />
                     <span>Log</span>
                   </button>
                 </div>

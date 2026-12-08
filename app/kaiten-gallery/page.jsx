@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import KaitenCanvas from "@/components/v2/KaitenCanvas";
 import KaitenExterior from "@/components/v2/KaitenExterior";
-import { KAITEN_CHARACTERS, KAITEN_UPGRADES } from "@/data/kaitenVocab";
+import { CHEF_FORMS, KAITEN_CHARACTERS, KAITEN_UPGRADES } from "@/data/kaitenVocab";
 import {
   BAKED_VOICE_MANIFEST,
   playBakedVoice,
@@ -128,6 +128,7 @@ function SpriteSheetPlayer({ src, label, cols = 4, rows = 4, frameW = 64, frameH
 
 export default function KaitenGalleryPage() {
   const [timeMode, setTimeMode] = useState("day");
+  const [season, setSeason] = useState("spring");
   const [doorOpen, setDoorOpen] = useState(false);
   const [previewLevel, setPreviewLevel] = useState(35);
   const [fever, setFever] = useState(false);
@@ -290,20 +291,52 @@ export default function KaitenGalleryPage() {
                 {doorOpen ? "Close Doors" : "Open Doors"}
               </button>
             </div>
-            <div style={{ position: "relative", width: "100%", aspectRatio: "224 / 192", borderRadius: "12px", overflow: "hidden", border: "1px solid rgba(255,255,255,0.12)" }}>
-              <KaitenExterior forceMode={timeMode} opening={doorOpen} chefLevel={previewLevel} upgrades={previewUpgrades} />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+              {[
+                { key: "spring", label: "Spring 🌸" },
+                { key: "summer", label: "Summer ☀️" },
+                { key: "autumn", label: "Autumn 🍁" },
+                { key: "winter", label: "Winter ❄️" },
+              ].map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => setSeason(s.key)}
+                  style={{
+                    padding: "5px 9px",
+                    borderRadius: "8px",
+                    border: season === s.key ? "1.5px solid #fbbf24" : "1px solid rgba(255,255,255,0.12)",
+                    background: season === s.key ? "rgba(251,191,36,0.2)" : "rgba(255,255,255,0.05)",
+                    color: season === s.key ? "#fde047" : "#cbd5e1",
+                    fontSize: "11.5px",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                  }}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-              <div style={{ display: "grid", gap: "4px" }}>
-                <span style={{ fontSize: "11px", fontWeight: 700, color: "#94a3b8" }}>exterior-day.png (Retro Diffusion)</span>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/sprites/kaiten/exterior-day.png" alt="Exterior Day" style={{ ...PIXEL_STYLE, width: "100%", borderRadius: "8px" }} />
-              </div>
-              <div style={{ display: "grid", gap: "4px" }}>
-                <span style={{ fontSize: "11px", fontWeight: 700, color: "#94a3b8" }}>exterior-night.png (Cropped Clean)</span>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/sprites/kaiten/exterior-night.png" alt="Exterior Night" style={{ ...PIXEL_STYLE, width: "100%", borderRadius: "8px" }} />
-              </div>
+            <div style={{ position: "relative", width: "100%", aspectRatio: "224 / 192", borderRadius: "12px", overflow: "hidden", border: "1px solid rgba(255,255,255,0.12)" }}>
+              <KaitenExterior forceMode={timeMode} forceSeason={season} opening={doorOpen} chefLevel={previewLevel} upgrades={previewUpgrades} />
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
+              {[
+                { src: "/sprites/kaiten/exterior-spring-day.png", label: "Spring Day" },
+                { src: "/sprites/kaiten/exterior-day.png", label: "Summer Day" },
+                { src: "/sprites/kaiten/exterior-autumn-day.png", label: "Autumn Day" },
+                { src: "/sprites/kaiten/exterior-winter-day.png", label: "Winter Day" },
+                { src: "/sprites/kaiten/exterior-spring-night.png", label: "Spring Night" },
+                { src: "/sprites/kaiten/exterior-night.png", label: "Summer Night" },
+                { src: "/sprites/kaiten/exterior-autumn-night.png", label: "Autumn Night" },
+                { src: "/sprites/kaiten/exterior-winter-night.png", label: "Winter Night" },
+              ].map((item) => (
+                <div key={item.src} style={{ display: "grid", gap: "3px" }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={item.src} alt={item.label} style={{ ...PIXEL_STYLE, width: "100%", borderRadius: "6px" }} />
+                  <span style={{ fontSize: "9.5px", fontWeight: 700, color: "#94a3b8", textAlign: "center" }}>{item.label}</span>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -391,10 +424,7 @@ export default function KaitenGalleryPage() {
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "10px" }}>
             {[
-              { src: "/sprites/kaiten/chef-idle.png", label: "Chef Lv.1" },
-              { src: "/sprites/kaiten/chef-tier2.png", label: "Chef Lv.5" },
-              { src: "/sprites/kaiten/chef-tier3.png", label: "Chef Lv.10" },
-              { src: "/sprites/kaiten/chef-tier4.png", label: "Chef Lv.15" },
+              ...CHEF_FORMS.map((f) => ({ src: f.src, label: `Lv.${f.minLevel} ${f.badge}` })),
               { src: "/sprites/kaiten/chef-happy.png", label: "Chef Happy" },
               { src: "/sprites/kaiten/chef-shock.png", label: "Chef Shock" },
               ...KAITEN_CHARACTERS.flatMap((c) => [

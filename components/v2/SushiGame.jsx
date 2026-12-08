@@ -11,9 +11,12 @@ import {
   Coins,
   Crown,
   Flame,
+  Flower2,
   Heart,
   Images,
+  Infinity as InfinityIcon,
   Keyboard,
+  Leaf,
   Lightbulb,
   Loader2,
   Mic,
@@ -22,6 +25,7 @@ import {
   RotateCcw,
   ShoppingBag,
   SkipForward,
+  Snowflake,
   Sparkles,
   Star,
   Sun,
@@ -35,6 +39,7 @@ import {
 import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { convertRomajiLive, finalizeRomaji } from "@/lib/romajiToKana";
 import {
+  CHEF_FORMS,
   KAITEN_CHARACTERS,
   KAITEN_UPGRADES,
   KAITEN_VOCAB,
@@ -246,6 +251,7 @@ export default function SushiGame({
   const [bgmOff, setBgmOff] = useState(false);
   const [useSystemKeyboard, setUseSystemKeyboard] = useState(false);
   const [exteriorPreviewMode, setExteriorPreviewMode] = useState("day"); // Default to bright daytime shop!
+  const [exteriorSeason, setExteriorSeason] = useState(() => getCurrentSeason());
   const [doorOpening, setDoorOpening] = useState(false);
   const [curtainPhase, setCurtainPhase] = useState("idle"); // "idle" | "closing" | "opening"
 
@@ -1196,8 +1202,20 @@ export default function SushiGame({
     ? "/sprites/kaiten/sushi-vip.png"
     : `/sprites/kaiten/sushi-${(currentOrder?.sushiIndex || 0) % 6}.png`;
 
-  const seasonLabel = getCurrentSeason();
+  const seasonOrder = ["spring", "summer", "autumn", "winter"];
+  const seasonLabel = exteriorSeason;
   const isNight = exteriorPreviewMode === "night";
+  const cycleSeason = () => {
+    setExteriorSeason((curr) => seasonOrder[(seasonOrder.indexOf(curr) + 1) % seasonOrder.length]);
+  };
+  const SeasonIcon =
+    exteriorSeason === "spring"
+      ? Flower2
+      : exteriorSeason === "autumn"
+        ? Leaf
+        : exteriorSeason === "winter"
+          ? Snowflake
+          : Sparkles;
 
   const masteredCount = Object.keys(save?.mastered || {}).length;
   const missedWords = useMemo(
@@ -1270,7 +1288,17 @@ export default function SushiGame({
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+          <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              style={{ width: "32px", height: "32px" }}
+              onClick={cycleSeason}
+              title={`Season: ${seasonLabel} (tap to cycle)`}
+              aria-label={`Season ${seasonLabel}`}
+            >
+              <SeasonIcon size={14} />
+            </button>
             <button
               type="button"
               className={styles.iconBtn}
@@ -1313,7 +1341,7 @@ export default function SushiGame({
           </div>
         </div>
 
-        {/* FULL-BLEED CRISP TOKYO EXTERIOR (Zero awkward zoom — real sliding shoji doors + Noren curtain wipe!) */}
+        {/* FULL UNCROPPED 224x192 SEASONAL TOKYO EXTERIOR (Exact aspect ratio — zero roof cutoff, zero overlay pill!) */}
         <motion.button
           type="button"
           whileTap={{ scale: 0.99 }}
@@ -1323,7 +1351,7 @@ export default function SushiGame({
             position: "relative",
             width: "100%",
             height: 0,
-            paddingTop: "75%",
+            paddingTop: "85.714%",
             borderRadius: "16px",
             border: "1px solid var(--k-border-strong)",
             overflow: "hidden",
@@ -1336,41 +1364,24 @@ export default function SushiGame({
           <div style={{ position: "absolute", inset: 0 }}>
             <KaitenExterior
               forceMode={exteriorPreviewMode}
+              forceSeason={exteriorSeason}
               opening={doorOpening}
               chefLevel={rankInfo.current.level}
               upgrades={save?.upgrades}
             />
           </div>
-          <div
-            style={{
-              position: "absolute",
-              right: "10px",
-              bottom: "10px",
-              padding: "5px 10px",
-              borderRadius: "999px",
-              background: "rgba(15,23,42,0.84)",
-              border: "1px solid rgba(251,191,36,0.55)",
-              color: "#fef08a",
-              fontSize: "11px",
-              fontWeight: 900,
-              letterSpacing: "0.02em",
-              pointerEvents: "none",
-            }}
-          >
-            {doorOpening ? "いらっしゃいませ！" : `Tap Door · ${inputMode === "voice" ? "Voice" : "Type"}`}
-          </div>
         </motion.button>
 
-        {/* Daily Bounties with Custom 16x16 Pixel-Art Icons */}
+        {/* Clean Daily Bounties (Single check on complete, zero redundant "Claimed" text!) */}
         {(() => {
           const isToday = save?.dailyDate === getTodayIso();
           const dServed = isToday ? save?.dailyServed || 0 : 0;
           const dCombo = isToday ? save?.dailyMaxCombo || 0 : 0;
           const dVip = isToday ? save?.dailyVipServed || 0 : 0;
           const bounties = [
-            { id: "serve10", icon: <PixelPlateStackIcon size={16} />, label: `Serve ${Math.min(10, dServed)}/10`, reward: "+¥500", done: dServed >= 10 },
-            { id: "combo5", icon: <PixelComboFlameIcon size={16} />, label: `Combo ${Math.min(5, dCombo)}/5`, reward: "+¥600", done: dCombo >= 5 },
-            { id: "vip1", icon: <PixelVipCrownIcon size={16} />, label: `VIP ${Math.min(1, dVip)}/1`, reward: "+¥800", done: dVip >= 1 },
+            { id: "serve10", icon: <PixelPlateStackIcon size={15} />, label: `Serve ${Math.min(10, dServed)}/10`, pct: Math.min(100, (dServed / 10) * 100), reward: "+¥500", done: dServed >= 10 },
+            { id: "combo5", icon: <PixelComboFlameIcon size={15} />, label: `Combo ${Math.min(5, dCombo)}/5`, pct: Math.min(100, (dCombo / 5) * 100), reward: "+¥600", done: dCombo >= 5 },
+            { id: "vip1", icon: <PixelVipCrownIcon size={15} />, label: `VIP ${Math.min(1, dVip)}/1`, pct: Math.min(100, (dVip / 1) * 100), reward: "+¥800", done: dVip >= 1 },
           ];
           return (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
@@ -1378,50 +1389,65 @@ export default function SushiGame({
                 <div
                   key={b.id}
                   style={{
-                    padding: "7px 5px",
+                    padding: "8px 6px 7px",
                     borderRadius: "12px",
                     background: b.done ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
-                    border: `1px solid ${b.done ? "rgba(5,150,105,0.35)" : "var(--k-border)"}`,
+                    border: `1px solid ${b.done ? "rgba(5,150,105,0.32)" : "var(--k-border)"}`,
                     fontSize: "10.5px",
                     fontWeight: 800,
                     color: b.done ? "var(--k-emerald)" : "var(--k-text-soft)",
-                    textAlign: "center",
                     display: "grid",
-                    justifyItems: "center",
-                    gap: "3px",
+                    gap: "5px",
                   }}
                 >
-                  <div style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
                     {b.icon}
-                    {b.done && <Check size={11} />}
+                    {b.done ? (
+                      <Check size={13} strokeWidth={2.8} />
+                    ) : (
+                      <span style={{ fontSize: "9.5px", color: "#d97706", fontVariantNumeric: "tabular-nums" }}>
+                        {b.reward}
+                      </span>
+                    )}
                   </div>
-                  <span style={{ lineHeight: 1.1 }}>{b.label}</span>
-                  <span style={{ fontSize: "9.5px", color: b.done ? "var(--k-emerald)" : "#d97706" }}>
-                    {b.done ? "Claimed" : b.reward}
-                  </span>
+                  <span style={{ lineHeight: 1.1, fontVariantNumeric: "tabular-nums" }}>{b.label}</span>
+                  <div style={{ height: "3px", borderRadius: "999px", background: b.done ? "rgba(5,150,105,0.22)" : "var(--k-border)", overflow: "hidden" }}>
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${b.pct}%`,
+                        background: b.done ? "var(--k-emerald)" : "#f59e0b",
+                        borderRadius: "999px",
+                      }}
+                    />
+                  </div>
                 </div>
               ))}
             </div>
           );
         })()}
 
-        {/* Clean Mode & Input Controls Below Storefront */}
-        <div style={{ display: "grid", gridTemplateColumns: circuitMode ? "1fr" : "minmax(0, 1.15fr) minmax(0, 0.85fr)", gap: "7px" }}>
+        {/* Crisp Icon-Only Mode & Input Toggles */}
+        <div style={{ display: "grid", gridTemplateColumns: circuitMode ? "1fr" : "1fr 1fr", gap: "8px" }}>
           {!circuitMode && (
             <div className={styles.pillTrack}>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${gameMode === "rush" ? styles.pillBtnActive : ""}`}
                 onClick={() => setGameMode("rush")}
+                aria-label="Timed 75s mode"
+                title="Timed 75s Rush"
               >
-                <Timer size={13} /> 75s
+                <Timer size={16} />
               </button>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${gameMode === "endless" ? styles.pillBtnActive : ""}`}
                 onClick={() => setGameMode("endless")}
+                aria-label="Endless mode"
+                title="Endless Mode"
               >
-                <Flame size={13} /> Endless
+                <InfinityIcon size={18} />
               </button>
             </div>
           )}
@@ -1430,33 +1456,37 @@ export default function SushiGame({
               type="button"
               className={`${styles.pillBtn} ${inputMode === "type" ? styles.pillBtnActive : ""}`}
               onClick={() => setInputMode("type")}
+              aria-label="Type mode"
+              title="Keyboard Mode"
             >
-              <Keyboard size={13} /> Type
+              <Keyboard size={16} />
             </button>
             <button
               type="button"
               className={`${styles.pillBtn} ${inputMode === "voice" ? styles.pillBtnActive : ""}`}
               onClick={() => setInputMode("voice")}
+              aria-label="Voice mode"
+              title="Voice Mode"
             >
-              <Mic size={13} /> Voice
+              <Mic size={16} />
             </button>
           </div>
         </div>
       </section>
 
-      {/* RICH KAITENKOTOBA CAREER & MASTERY STATS (Replaces Dictionary Lookup & Saved Words on KaitenKotoba Tab!) */}
+      {/* CLEAN KAITENKOTOBA CAREER & LEVELING STATS */}
       {showCareerStats && (
         <>
-          {/* Chef Level, Exact XP Breakdown & Career Numbers */}
-          <section className={styles.card} style={{ display: "grid", gap: "12px" }}>
+          <section className={styles.card} style={{ display: "grid", gap: "14px" }}>
+            {/* Chef Identity Header + Art Board Link */}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "11px", minWidth: 0 }}>
                 <div
                   style={{
-                    width: "60px",
-                    height: "60px",
-                    borderRadius: "16px",
-                    border: "2px solid rgba(245,158,11,0.55)",
+                    width: "54px",
+                    height: "54px",
+                    borderRadius: "15px",
+                    border: "2px solid rgba(245,158,11,0.5)",
                     background: "linear-gradient(145deg, #2b1a26, #140e16)",
                     overflow: "hidden",
                     flexShrink: 0,
@@ -1472,77 +1502,140 @@ export default function SushiGame({
                     style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
                   />
                 </div>
-                <div style={{ display: "grid", gap: "2px" }}>
-                  <div className={styles.eyebrow}>Lv.{rankInfo.current.level} / 50 · Vocab Tier {unlockedTier}/6</div>
-                  <div style={{ fontSize: "17px", fontWeight: 900, lineHeight: 1.2 }}>
-                    {rankInfo.current.title} <span style={{ fontSize: "13px", color: "var(--k-text-muted)" }}>({rankInfo.current.jp})</span>
-                  </div>
-                  <div className={styles.cardSub} style={{ fontWeight: 700 }}>
-                    {xpIntoLevel.toLocaleString()} / {xpSpan.toLocaleString()} XP to Lv.{rankInfo.next?.level || 50}
-                    {nextChefEvolutionLevel ? ` · Chef outfit at Lv.${nextChefEvolutionLevel}` : " · Final Chef Form"}
+                <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
+                  <div className={styles.eyebrow}>Chef Lv.{rankInfo.current.level} / 50</div>
+                  <div style={{ fontSize: "16px", fontWeight: 900, lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {rankInfo.current.title}{" "}
+                    <span style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
+                      {rankInfo.current.jp}
+                    </span>
                   </div>
                 </div>
               </div>
-              <PixelTrophyIcon size={24} />
+              <Link
+                href="/kaiten-gallery"
+                className={styles.secondaryBtn}
+                style={{ padding: "6px 10px", fontSize: "11px", flexShrink: 0, textDecoration: "none" }}
+              >
+                <Images size={13} /> Art
+              </Link>
             </div>
 
-            {/* Crystal-Clear Progression Roadmap (How XP, Shop Tiers, Chef Outfits & ¥ Work) */}
-            <div
-              style={{
-                padding: "11px 12px",
-                borderRadius: "14px",
-                background: "var(--k-surface-soft)",
-                border: "1px solid var(--k-border)",
-                display: "grid",
-                gap: "8px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                <div style={{ fontSize: "11px", fontWeight: 900, color: "#d97706", letterSpacing: "0.04em", textTransform: "uppercase" }}>
-                  Restaurant Progression Roadmap
-                </div>
-                <Link
-                  href="/kaiten-gallery"
-                  className={styles.secondaryBtn}
-                  style={{ padding: "5px 9px", fontSize: "11px", flexShrink: 0, textDecoration: "none" }}
-                >
-                  <Images size={12} /> Art Board
-                </Link>
-              </div>
-              <div style={{ fontSize: "11px", color: "var(--k-text-muted)", lineHeight: 1.4 }}>
-                <strong style={{ color: "var(--k-text)" }}>XP</strong> raises Chef Lv.1→50 (unlocking harder Kanji, new Chef outfits &amp; visual Shop upgrades).{" "}
-                <strong style={{ color: "var(--k-text)" }}>¥</strong> buys permanent kitchen gear.{" "}
-                <strong style={{ color: "var(--k-text)" }}>♥</strong> boosts regular customer tips.
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
-                {RESTAURANT_TIERS.map((rt) => {
-                  const unlocked = rankInfo.current.level >= rt.minLevel;
-                  const isCurrent = restaurantTier.current.tier === rt.tier;
-                  return (
-                    <div
-                      key={rt.tier}
-                      style={{
-                        padding: "7px 8px",
-                        borderRadius: "10px",
-                        background: isCurrent ? "rgba(245,158,11,0.14)" : "var(--k-surface)",
-                        border: `1px solid ${isCurrent ? "rgba(245,158,11,0.5)" : unlocked ? "rgba(5,150,105,0.3)" : "var(--k-border)"}`,
-                        opacity: unlocked ? 1 : 0.6,
-                        display: "grid",
-                        gap: "2px",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "10.5px", fontWeight: 900 }}>
-                        <span>{rt.name}</span>
-                        <span style={{ color: unlocked ? "var(--k-emerald)" : "var(--k-text-muted)" }}>
-                          {unlocked ? "✓" : `Lv.${rt.minLevel}`}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "9.5px", color: "var(--k-text-muted)", lineHeight: 1.25 }}>{rt.perk}</div>
+            {/* Clean Leveling Progress Bars: Chef Rank Evolution + Restaurant Tier */}
+            {(() => {
+              const curLv = rankInfo.current.level;
+              const chefFormSpan = nextChefEvolutionLevel
+                ? Math.max(1, nextChefEvolutionLevel - chefPortrait.minLevel)
+                : 1;
+              const chefFormPct = nextChefEvolutionLevel
+                ? Math.min(100, Math.round(((curLv - chefPortrait.minLevel) / chefFormSpan) * 100))
+                : 100;
+
+              const nextShop = restaurantTier.next;
+              const shopSpan = nextShop
+                ? Math.max(1, nextShop.minLevel - restaurantTier.current.minLevel)
+                : 1;
+              const shopPct = nextShop
+                ? Math.min(100, Math.round(((curLv - restaurantTier.current.minLevel) / shopSpan) * 100))
+                : 100;
+
+              return (
+                <div style={{ display: "grid", gap: "10px" }}>
+                  {/* Chef Level & Outfit Evolution Progress */}
+                  <div
+                    style={{
+                      padding: "11px 12px",
+                      borderRadius: "14px",
+                      background: "var(--k-surface-soft)",
+                      border: "1px solid var(--k-border)",
+                      display: "grid",
+                      gap: "7px",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 800 }}>
+                        Chef Form {chefPortrait.tier}/{CHEF_FORMS.length} · {chefPortrait.badge}
+                      </span>
+                      <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                        {nextChefEvolutionLevel ? `Next: ${chefPortrait.nextBadge} (Lv.${nextChefEvolutionLevel})` : "Final Form"}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                      <div
+                        style={{
+                          height: "100%",
+                          width: `${Math.max(4, chefFormPct)}%`,
+                          background: "linear-gradient(90deg, #e11d48, #f59e0b)",
+                          borderRadius: "999px",
+                          transition: "width 320ms ease",
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                      <span>{xpIntoLevel.toLocaleString()} / {xpSpan.toLocaleString()} XP to Lv.{rankInfo.next?.level || 50}</span>
+                      <span>Vocab Tier {unlockedTier}/6</span>
+                    </div>
+                  </div>
+
+                  {/* Restaurant Tier Leveling Progress */}
+                  <div
+                    style={{
+                      padding: "11px 12px",
+                      borderRadius: "14px",
+                      background: "var(--k-surface-soft)",
+                      border: "1px solid var(--k-border)",
+                      display: "grid",
+                      gap: "7px",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 800 }}>
+                        Shop Tier {restaurantTier.current.tier}/{RESTAURANT_TIERS.length} · {restaurantTier.current.name}
+                      </span>
+                      <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                        {nextShop ? `Next: ${nextShop.name} (Lv.${nextShop.minLevel})` : "Max Shop"}
+                      </span>
+                    </div>
+                    <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                      <div
+                        style={{
+                          height: "100%",
+                          width: `${Math.max(4, shopPct)}%`,
+                          background: "linear-gradient(90deg, #f59e0b, #10b981)",
+                          borderRadius: "999px",
+                          transition: "width 320ms ease",
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "5px" }}>
+                      {RESTAURANT_TIERS.map((rt) => {
+                        const unlocked = curLv >= rt.minLevel;
+                        const active = restaurantTier.current.tier === rt.tier;
+                        return (
+                          <div
+                            key={rt.tier}
+                            style={{
+                              padding: "4px 4px",
+                              borderRadius: "8px",
+                              textAlign: "center",
+                              fontSize: "10px",
+                              fontWeight: 800,
+                              background: active ? "rgba(245,158,11,0.16)" : "var(--k-surface)",
+                              border: `1px solid ${active ? "rgba(245,158,11,0.45)" : unlocked ? "rgba(5,150,105,0.28)" : "var(--k-border)"}`,
+                              color: active ? "#d97706" : unlocked ? "var(--k-emerald)" : "var(--k-text-muted)",
+                              opacity: unlocked ? 1 : 0.6,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            Lv.{rt.minLevel}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "7px" }}>
               {[
@@ -1902,22 +1995,19 @@ export default function SushiGame({
                     title={inputMode === "type" ? "Switch to Speaking Mode" : "Switch to Typing Mode"}
                     aria-label={inputMode === "type" ? "Switch to Voice mode" : "Switch to Keyboard mode"}
                     style={{
-                      padding: "0 9px",
+                      width: "32px",
                       height: "32px",
                       borderRadius: "999px",
                       border: "1px solid rgba(255,255,255,0.22)",
                       background: inputMode === "voice" ? "rgba(225,29,72,0.82)" : "rgba(15,23,42,0.78)",
                       color: "#ffffff",
-                      fontSize: "11px",
-                      fontWeight: 800,
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: "4px",
+                      justifyContent: "center",
                       cursor: "pointer",
                     }}
                   >
-                    {inputMode === "voice" ? <Mic size={13} /> : <Keyboard size={13} />}
-                    <span>{inputMode === "voice" ? "Voice" : "Type"}</span>
+                    {inputMode === "voice" ? <Mic size={14} /> : <Keyboard size={14} />}
                   </button>
                   <button
                     type="button"

@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCcw,
   RotateCcw,
+  Search,
   SkipForward,
   SlidersHorizontal,
   Sparkles,
@@ -56,6 +57,49 @@ function formatClock(totalSeconds) {
     return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function ChannelAvatar({ src, name, size = 36 }) {
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt={name || "Channel"}
+        onError={() => setFailed(true)}
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          borderRadius: "999px",
+          objectFit: "cover",
+          border: "1px solid var(--k-border-strong)",
+          flexShrink: 0,
+          background: "var(--k-surface)",
+          display: "block",
+        }}
+      />
+    );
+  }
+  return (
+    <div
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius: "999px",
+        display: "grid",
+        placeItems: "center",
+        background: "var(--k-accent-soft)",
+        color: "var(--k-accent)",
+        fontSize: `${Math.max(11, Math.round(size * 0.36))}px`,
+        fontWeight: 800,
+        border: "1px solid var(--k-border)",
+        flexShrink: 0,
+      }}
+    >
+      {(name || "Y").slice(0, 1).toUpperCase()}
+    </div>
+  );
 }
 
 export default function WatchTab({
@@ -292,9 +336,19 @@ export default function WatchTab({
     const q = channelQuery.trim().toLowerCase();
     if (!q) return subscribedChannels;
     return subscribedChannels.filter((ch) =>
-      `${ch.name} ${ch.handle || ""}`.toLowerCase().includes(q),
+      `${ch.name} ${ch.handle || ""} ${ch.category || ""}`.toLowerCase().includes(q),
     );
   }, [channelQuery, subscribedChannels]);
+
+  const currentChannelAvatar = useMemo(() => {
+    if (currentVideo?.channelThumbnail) return currentVideo.channelThumbnail;
+    const match = subscribedChannels.find(
+      (ch) =>
+        (currentVideo?.channelId && (ch.channelId === currentVideo.channelId || ch.id === currentVideo.channelId)) ||
+        (currentVideo?.channel && ch.name === currentVideo.channel),
+    );
+    return match?.thumbnail || match?.avatar || "";
+  }, [currentVideo?.channel, currentVideo?.channelId, currentVideo?.channelThumbnail, subscribedChannels]);
 
   const targetSec = targetMinutes * 60;
   const targetPct = targetSec > 0 ? Math.min(100, (stopwatchSec / targetSec) * 100) : 0;
@@ -359,12 +413,15 @@ export default function WatchTab({
           <div ref={hostRef} className={styles.videoHost} />
         </div>
 
-        <div style={{ marginTop: "12px", display: "grid", gap: "3px" }}>
-          <div style={{ fontSize: "15px", fontWeight: 800, lineHeight: 1.35 }}>
-            {currentVideo.title}
-          </div>
-          <div className={styles.cardSub}>
-            {currentVideo.channel} · {currentIndex + 1} / {queue.length}
+        <div style={{ marginTop: "12px", display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+          <ChannelAvatar src={currentChannelAvatar} name={currentVideo.channel} size={36} />
+          <div style={{ minWidth: 0, display: "grid", gap: "2px", flex: 1 }}>
+            <div style={{ fontSize: "14.5px", fontWeight: 800, lineHeight: 1.32, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+              {currentVideo.title}
+            </div>
+            <div className={styles.cardSub}>
+              {currentVideo.channel} · {currentIndex + 1} / {queue.length}
+            </div>
           </div>
         </div>
 
@@ -576,33 +633,120 @@ export default function WatchTab({
                 </div>
               ) : (
                 <div style={{ display: "grid", gap: "10px" }}>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    placeholder="Search channels…"
-                    value={channelQuery}
-                    onChange={(e) => setChannelQuery(e.target.value)}
-                  />
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                    <span className={styles.cardSub}>
+                      {subscribedChannels.filter((c) => c.enabled !== false).length} of {subscribedChannels.length} active
+                    </span>
+                    {channelQuery.trim() ? (
+                      <span className={styles.cardSub}>
+                        {filteredChannels.length} {filteredChannels.length === 1 ? "match" : "matches"}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div style={{ position: "relative" }}>
+                    <Search
+                      size={15}
+                      style={{
+                        position: "absolute",
+                        left: "12px",
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        color: "var(--k-text-muted)",
+                        pointerEvents: "none",
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className={styles.input}
+                      style={{ paddingLeft: "36px", paddingRight: channelQuery ? "36px" : "13px", fontSize: "14px" }}
+                      placeholder="Search all channels…"
+                      value={channelQuery}
+                      onChange={(e) => setChannelQuery(e.target.value)}
+                    />
+                    {channelQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => setChannelQuery("")}
+                        aria-label="Clear channel search"
+                        style={{
+                          position: "absolute",
+                          right: "8px",
+                          top: "50%",
+                          transform: "translateY(-50%)",
+                          width: "26px",
+                          height: "26px",
+                          borderRadius: "999px",
+                          border: "none",
+                          background: "transparent",
+                          color: "var(--k-text-muted)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    ) : null}
+                  </div>
                   <div className={styles.list}>
-                    {filteredChannels.slice(0, 60).map((ch) => {
-                      const enabled = ch.enabled !== false;
-                      return (
-                        <button
-                          key={ch.channelId || ch.id}
-                          type="button"
-                          className={styles.listRow}
-                          onClick={() => toggleChannelEnabled?.(ch.channelId || ch.id)}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: "13px", fontWeight: 700 }}>{ch.name}</div>
-                            <div className={styles.cardSub}>{ch.handle || ch.category}</div>
-                          </div>
-                          <span className={`${styles.badge} ${enabled ? styles.badgeEmerald : ""}`}>
-                            {enabled ? "ON" : "OFF"}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    {filteredChannels.length === 0 ? (
+                      <div style={{ textAlign: "center", padding: "20px 8px", color: "var(--k-text-muted)", fontSize: "13px" }}>
+                        No channels match &ldquo;{channelQuery}&rdquo;
+                      </div>
+                    ) : (
+                      filteredChannels.slice(0, 150).map((ch) => {
+                        const enabled = ch.enabled !== false;
+                        const chKey = ch.channelId || ch.id;
+                        return (
+                          <button
+                            key={chKey}
+                            type="button"
+                            className={styles.listRow}
+                            style={{
+                              padding: "9px 12px",
+                              opacity: enabled ? 1 : 0.65,
+                            }}
+                            onClick={() => toggleChannelEnabled?.(chKey)}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: "11px", minWidth: 0, flex: 1 }}>
+                              <ChannelAvatar src={ch.thumbnail || ch.avatar} name={ch.name} size={38} />
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div
+                                  style={{
+                                    fontSize: "13.5px",
+                                    fontWeight: 700,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {ch.name}
+                                </div>
+                                {(ch.handle || ch.category) && (
+                                  <div
+                                    className={styles.cardSub}
+                                    style={{
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    {ch.handle || ch.category}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`${styles.badge} ${enabled ? styles.badgeEmerald : ""}`}
+                              style={{ flexShrink: 0 }}
+                            >
+                              {enabled ? "ON" : "OFF"}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               )}

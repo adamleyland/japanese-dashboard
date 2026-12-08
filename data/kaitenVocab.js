@@ -160,11 +160,32 @@ export const KAITEN_UPGRADES = [
   { key: "belt", name: "Golden Belt", stat: "+15% XP gain", baseCost: 1150, maxLevel: 12, color: "#6366f1", sprite: "/sprites/kaiten/shop-belt.png" },
 ];
 
+export const CHEF_FORMS = [
+  { tier: 1, minLevel: 1, src: "/sprites/kaiten/chef-idle.png", badge: "Apprentice", jp: "見習い" },
+  { tier: 2, minLevel: 5, src: "/sprites/kaiten/chef-tier2-prep.png", badge: "Prep Hand", jp: "仕込み" },
+  { tier: 3, minLevel: 10, src: "/sprites/kaiten/chef-tier2.png", badge: "Counter Hand", jp: "二番手" },
+  { tier: 4, minLevel: 16, src: "/sprites/kaiten/chef-tier3-itamae.png", badge: "Itamae Blade", jp: "板前" },
+  { tier: 5, minLevel: 22, src: "/sprites/kaiten/chef-tier3.png", badge: "Master Itamae", jp: "名板前" },
+  { tier: 6, minLevel: 30, src: "/sprites/kaiten/chef-tier4-ginza.png", badge: "Ginza Artisan", jp: "銀座職人" },
+  { tier: 7, minLevel: 40, src: "/sprites/kaiten/chef-tier4.png", badge: "Kaiten Shogun", jp: "回転将軍" },
+  { tier: 8, minLevel: 50, src: "/sprites/kaiten/chef-tier5-myth.png", badge: "Kaiten Myth", jp: "回転神" },
+];
+
 export function getChefPortraitForLevel(level = 1) {
-  if (level >= 40) return { src: "/sprites/kaiten/chef-tier4.png", tier: 4, badge: "Kaiten Myth", nextLevel: null };
-  if (level >= 25) return { src: "/sprites/kaiten/chef-tier3.png", tier: 3, badge: "Master Itamae", nextLevel: 40 };
-  if (level >= 10) return { src: "/sprites/kaiten/chef-tier2.png", tier: 2, badge: "Counter Hand", nextLevel: 25 };
-  return { src: "/sprites/kaiten/chef-idle.png", tier: 1, badge: "Apprentice", nextLevel: 10 };
+  let active = CHEF_FORMS[0];
+  let next = CHEF_FORMS[1] || null;
+  for (let i = 0; i < CHEF_FORMS.length; i += 1) {
+    if (level >= CHEF_FORMS[i].minLevel) {
+      active = CHEF_FORMS[i];
+      next = CHEF_FORMS[i + 1] || null;
+    }
+  }
+  return {
+    ...active,
+    nextLevel: next?.minLevel ?? null,
+    nextBadge: next?.badge ?? null,
+    nextSrc: next?.src ?? null,
+  };
 }
 
 export const RESTAURANT_TIERS = [

@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  Clock,
   Gamepad2,
   History,
   Library,
@@ -27,11 +26,6 @@ import {
 } from "@/lib/gaming/gaming-utils";
 import styles from "./Kotonoha.module.css";
 
-function getAchievementKey(game) {
-  if (!game?.source || !game?.sourceGameId) return "";
-  return `${game.source}:${game.sourceGameId}`;
-}
-
 function KotonohaGameDetailSheet({ game, onClose }) {
   const data = useAchievements(game);
   const art = useGameArtwork(game);
@@ -46,6 +40,7 @@ function KotonohaGameDetailSheet({ game, onClose }) {
     game?.headerArtworkUrl ||
     game?.artworkUrl ||
     "";
+  const logo = (isCompanion && metadata.logoArtworkUrl) || art.logoArtworkUrl || "";
 
   return (
     <motion.div
@@ -121,8 +116,8 @@ function KotonohaGameDetailSheet({ game, onClose }) {
               </button>
             </div>
 
-            <div style={{ position: "absolute", left: "16px", right: "16px", bottom: "14px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+            <div style={{ position: "absolute", left: "16px", right: "16px", bottom: "14px", display: "grid", gap: "6px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <span className={styles.badge} style={{ background: "rgba(139,92,246,0.3)", color: "#e9d5ff" }}>
                   {getPlatformLabel(game.platform || game.source)}
                 </span>
@@ -132,9 +127,25 @@ function KotonohaGameDetailSheet({ game, onClose }) {
                   </span>
                 )}
               </div>
-              <h3 style={{ margin: 0, fontSize: "19px", fontWeight: 800, color: "#fff", lineHeight: 1.25 }}>
-                {game.title}
-              </h3>
+              {logo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={logo}
+                  alt={game.title}
+                  style={{
+                    maxHeight: "62px",
+                    maxWidth: "85%",
+                    objectFit: "contain",
+                    objectPosition: "left bottom",
+                    display: "block",
+                    filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.55))",
+                  }}
+                />
+              ) : (
+                <h3 style={{ margin: 0, fontSize: "19px", fontWeight: 800, color: "#fff", lineHeight: 1.25 }}>
+                  {game.title}
+                </h3>
+              )}
             </div>
           </div>
 
@@ -260,15 +271,16 @@ function KotonohaGameDetailSheet({ game, onClose }) {
   );
 }
 
-function GameCoverCard({ game, summary, onSelect }) {
-  const hours = Number(game.minutesPlayedTotal || 0) / 60;
-  const achUnlocked = Number(summary?.unlockedCount ?? summary?.unlocked ?? 0);
-  const achTotal = Number(summary?.totalCount ?? summary?.total ?? 0);
+function GameCoverCard({ game, onSelect }) {
+  const storageKey = getGameStorageKey(game);
+  const minutes = Number(game.minutesPlayedTotal || 0);
+  const timeLabel = minutes >= 60 ? formatPlaytimeCompact(minutes) : `${Math.round(minutes)}m`;
 
   return (
     <button
       type="button"
       onClick={() => onSelect(game)}
+      aria-label={`${game.title} — ${timeLabel}`}
       style={{
         position: "relative",
         width: "100%",
@@ -284,6 +296,7 @@ function GameCoverCard({ game, summary, onSelect }) {
       }}
     >
       <GameArtworkImage
+        key={storageKey}
         game={game}
         alt={game.title}
         variant="portrait"
@@ -296,72 +309,41 @@ function GameCoverCard({ game, summary, onSelect }) {
               background: "linear-gradient(145deg, #1e1b4b, #0f172a)",
               display: "grid",
               placeItems: "center",
-              padding: "10px",
+              padding: "12px",
               textAlign: "center",
-              color: "#c4b5fd",
-              fontSize: "11px",
-              fontWeight: 800,
+              color: "#e2e8f0",
             }}
           >
-            <Gamepad2 size={24} />
+            <div style={{ display: "grid", gap: "6px", justifyItems: "center" }}>
+              <Gamepad2 size={22} color="#a78bfa" />
+              <span style={{ fontSize: "11px", fontWeight: 800, lineHeight: 1.2 }}>{game.title}</span>
+            </div>
           </div>
         }
       />
 
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: "linear-gradient(to top, rgba(2,6,23,0.92) 0%, rgba(2,6,23,0.35) 38%, rgba(2,6,23,0) 68%)",
-          pointerEvents: "none",
-        }}
-      />
-
-      {/* Top playtime pill */}
+      {/* Clean bottom playtime pill only (no title or achievement overlays) */}
       <span
         style={{
           position: "absolute",
-          top: "7px",
-          right: "7px",
-          padding: "3px 6px",
-          borderRadius: "8px",
-          background: "rgba(2,6,23,0.74)",
-          backdropFilter: "blur(6px)",
-          color: "#f8fafc",
-          fontSize: "10px",
+          left: "8px",
+          bottom: "8px",
+          padding: "4px 8px",
+          borderRadius: "999px",
+          border: "1px solid rgba(255,255,255,0.2)",
+          background: "rgba(15,23,42,0.68)",
+          backdropFilter: "blur(8px)",
+          WebkitBackdropFilter: "blur(8px)",
+          color: "#ffffff",
+          fontSize: "10.5px",
           fontWeight: 800,
           fontVariantNumeric: "tabular-nums",
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "3px",
+          lineHeight: 1.1,
+          pointerEvents: "none",
         }}
       >
-        <Clock size={9} /> {hours >= 1 ? `${hours.toFixed(1)}h` : `${Math.round(game.minutesPlayedTotal || 0)}m`}
+        {timeLabel}
       </span>
-
-      {/* Bottom title & trophies */}
-      <div style={{ position: "absolute", left: "8px", right: "8px", bottom: "8px", display: "grid", gap: "3px" }}>
-        <div
-          style={{
-            fontSize: "11.5px",
-            fontWeight: 800,
-            color: "#ffffff",
-            lineHeight: 1.2,
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-            textShadow: "0 1px 4px rgba(0,0,0,0.8)",
-          }}
-        >
-          {game.title}
-        </div>
-        {achTotal > 0 && (
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "10px", fontWeight: 700, color: "#fde047" }}>
-            <Trophy size={9} /> {achUnlocked}/{achTotal}
-          </div>
-        )}
-      </div>
     </button>
   );
 }
@@ -392,8 +374,6 @@ export default function KotonohaGaming({
     if (!q) return allGames;
     return allGames.filter((g) => String(g.title || "").toLowerCase().includes(q));
   }, [allGames, query]);
-
-  const summaries = gamingData.achievementSummaries || {};
 
   return (
     <>
@@ -459,7 +439,6 @@ export default function KotonohaGaming({
               <GameCoverCard
                 key={getGameStorageKey(game)}
                 game={game}
-                summary={summaries[getAchievementKey(game)]}
                 onSelect={(g) => {
                   haptic?.();
                   setSelectedGame(g);
@@ -537,7 +516,6 @@ export default function KotonohaGaming({
                   <GameCoverCard
                     key={getGameStorageKey(game)}
                     game={game}
-                    summary={summaries[getAchievementKey(game)]}
                     onSelect={(g) => {
                       haptic?.();
                       setSelectedGame(g);

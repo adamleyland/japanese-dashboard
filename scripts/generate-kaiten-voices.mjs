@@ -1,7 +1,10 @@
 /**
- * Pre-bake studio-quality, expressive Japanese anime/game character voice clips for KaitenKotoba
- * using VOICEVOX (青山龍星 Chef, 剣崎雌雄 VIP, 玄野武宏 Salaryman, 春日部つむぎ Gamer, もち子 Granny)
- * saved as static MP3s in public/audio/kaiten/voices/.
+ * Pre-bake studio-quality Japanese voice clips for KaitenKotoba via OpenRouter (`openai/gpt-audio`)
+ * saved as compact static audio files in public/audio/kaiten/voices/ for zero-lag playback.
+ *
+ * Supports either:
+ *   1. Direct OpenRouter API (when OPENROUTER_API_KEY is set in env or .env.local)
+ *   2. Deployed app endpoint: node scripts/generate-kaiten-voices.mjs --endpoint=https://www.jpdashboard.app/api/japanese/voice
  *
  * Usage:
  *   node scripts/generate-kaiten-voices.mjs
@@ -9,80 +12,191 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, "public", "audio", "kaiten", "voices");
 
 export const KAITEN_VOICE_CLIPS = [
-  // Bancho Chef — 青山龍星 (Aoyama Ryusei: deep, warm, commanding Tokyo master!)
-  { id: "chef-irasshaimase", speaker: 13, line: "いらっしゃいませ！" },
-  { id: "chef-omachi", speaker: 13, line: "へい、お待ち！" },
-  { id: "chef-yosha", speaker: 81, fallbackSpeaker: 13, line: "よっしゃ！" },
-  { id: "chef-fever", speaker: 81, fallbackSpeaker: 13, line: "フィーバータイムだ！行くぞ！" },
-  { id: "chef-last-order", speaker: 81, fallbackSpeaker: 13, line: "ラストオーダー！急げ！" },
-  { id: "chef-mottainai", speaker: 82, fallbackSpeaker: 13, line: "しまった！もったいない！" },
-  { id: "chef-levelup", speaker: 13, line: "おっ、腕が上がったな！" },
+  // Bancho Chef — Ash (Hearty, warm, commanding Tokyo sushi master)
+  { id: "chef-irasshaimase", persona: "chef", voice: "ash", line: "いらっしゃいませ！", direction: "Warm hearty welcoming shout as a customer enters a cozy Tokyo sushi bar!" },
+  { id: "chef-omachi", persona: "chef", voice: "ash", line: "へい、お待ち！", direction: "Snappy, proud, energetic sushi counter chef presenting a fresh plate!" },
+  { id: "chef-yosha", persona: "chef", voice: "ash", line: "よっしゃ！", direction: "Short punchy triumphant fist-pump cheer!" },
+  { id: "chef-fever", persona: "chef", voice: "ash", line: "フィーバータイムだ！行くぞ！", direction: "Hyped, exciting anime arcade fever-time announcement!" },
+  { id: "chef-last-order", persona: "chef", voice: "ash", line: "ラストオーダー！急げ！", direction: "Dramatic, energetic last-call kitchen rush!" },
+  { id: "chef-mottainai", persona: "chef", voice: "ash", line: "しまった！もったいない！", direction: "Comically dismayed, heartfelt regret over dropping sushi!" },
+  { id: "chef-levelup", persona: "chef", voice: "ash", line: "おっ、腕が上がったな！", direction: "Warm, proud mentor praising skill growth!" },
 
-  // Customers — Distinct studio VOICEVOX Japanese voice actors!
-  { id: "cust-umai", speaker: 11, line: "うまいっ！" }, // 玄野武宏 (energetic male)
-  { id: "cust-oishii", speaker: 8, line: "わぁ、おいしい！" }, // 春日部つむぎ (bright & cheerful)
-  { id: "cust-saikou", speaker: 21, line: "最高ですね！" }, // 剣崎雌雄 (refined VIP / Salaryman)
-  { id: "cust-arigatou", speaker: 20, line: "ありがとう、おいしいわ！" }, // もち子さん (warm gentle)
-  { id: "cust-eh", speaker: 8, line: "えぇっ、違うよ！" }, // 春日部つむぎ (expressive dismay)
-  { id: "cust-hayaku", speaker: 2, line: "まだかなあ？" }, // 四国めたん (playful impatient)
+  // Customers — Distinct expressive OpenRouter voices
+  { id: "cust-umai", persona: "sumo", voice: "onyx", line: "うまいっ！", direction: "Short, hearty, delighted exclamation of delicious sushi!" },
+  { id: "cust-oishii", persona: "gamer", voice: "shimmer", line: "わぁ、おいしい！", direction: "Bright, cheerful, genuinely delighted young female reaction!" },
+  { id: "cust-saikou", persona: "vip", voice: "ballad", line: "最高ですね！", direction: "Refined, genuinely impressed connoisseur compliment!" },
+  { id: "cust-arigatou", persona: "granny", voice: "sage", line: "ありがとう、おいしいわ！", direction: "Gentle, warm, smiling grandmotherly gratitude!" },
+  { id: "cust-eh", persona: "shiba", voice: "coral", line: "えぇっ、違うよ！", direction: "Playful surprised dismay when given the wrong order!" },
+  { id: "cust-hayaku", persona: "gamer", voice: "shimmer", line: "まだかなあ？", direction: "Playful, slightly impatient hungry customer wondering when sushi arrives!" },
 ];
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function synthVoicevox(line, speakerId) {
-  const url = `https://api.tts.quest/v3/voicevox/synthesis?text=${encodeURIComponent(line)}&speaker=${speakerId}`;
-  const res = await fetch(url);
-  const data = await res.json().catch(() => ({}));
-  if (!data?.success || !data?.mp3DownloadUrl) {
-    throw new Error(`VOICEVOX init failed (speaker=${speakerId}): ${JSON.stringify(data).slice(0, 200)}`);
+function loadEnvLocal() {
+  const envPath = path.join(ROOT, ".env.local");
+  if (!fs.existsSync(envPath)) return {};
+  const out = {};
+  for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, "");
   }
+  return out;
+}
 
-  // Poll audioStatusUrl until ready (usually 1-3 seconds)
-  for (let i = 0; i < 20; i += 1) {
-    const stRes = await fetch(data.audioStatusUrl);
-    const st = await stRes.json().catch(() => ({}));
-    if (st?.isAudioReady) break;
-    if (st?.isAudioError) throw new Error("VOICEVOX audio synthesis error");
-    await sleep(600);
+function wrapPcm16AsWav(pcmBuf, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcmBuf.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcmBuf.length, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
+
+async function synthViaOpenRouterDirect(clip, apiKey) {
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://www.jpdashboard.app",
+      "X-Title": "KaitenKotoba Voice Baker",
+    },
+    body: JSON.stringify({
+      model: process.env.OPENROUTER_TTS_MODEL || "openai/gpt-audio",
+      modalities: ["text", "audio"],
+      audio: { voice: clip.voice, format: "pcm16" },
+      stream: true,
+      temperature: 0.4,
+      messages: [
+        {
+          role: "system",
+          content:
+            `You are a native Japanese voice actor recording a short anime sushi-bar game voice clip. ` +
+            `Direction: ${clip.direction} ` +
+            `CRITICAL: Speak ONLY the exact Japanese line verbatim with natural native Japanese pitch accent and emotion. No extra words.`,
+        },
+        { role: "user", content: `Speak this exact Japanese line:\n${clip.line}` },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`OpenRouter HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
   }
+  const rawText = await res.text();
+  const chunks = [];
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) continue;
+    const str = trimmed.slice(5).trim();
+    if (!str || str === "[DONE]") continue;
+    try {
+      const parsed = JSON.parse(str);
+      const data = parsed?.choices?.[0]?.delta?.audio?.data || parsed?.choices?.[0]?.message?.audio?.data;
+      if (data) chunks.push(Buffer.from(data, "base64"));
+    } catch {}
+  }
+  if (!chunks.length) throw new Error("No audio chunks returned from OpenRouter");
+  return wrapPcm16AsWav(Buffer.concat(chunks), 24000, 1, 16);
+}
 
-  const mp3Res = await fetch(data.mp3DownloadUrl);
-  if (!mp3Res.ok) throw new Error(`MP3 download failed HTTP ${mp3Res.status}`);
-  const buf = Buffer.from(await mp3Res.arrayBuffer());
-  if (buf.byteLength < 500) throw new Error("MP3 too small");
-  return { buf, speakerName: data.speakerName || `speaker-${speakerId}` };
+async function synthViaEndpoint(clip, endpointUrl) {
+  const res = await fetch(endpointUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: clip.line,
+      persona: clip.persona,
+      direction: clip.direction,
+      model: "openai/gpt-audio",
+    }),
+  });
+  if (!res.ok) throw new Error(`Endpoint HTTP ${res.status}`);
+  const ct = res.headers.get("content-type") || "";
+  const model = res.headers.get("x-voice-model") || "unknown";
+  if (!ct.includes("audio/")) {
+    throw new Error(`Unexpected content-type ${ct}: ${(await res.text()).slice(0, 180)}`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { buf, contentType: ct, model };
+}
+
+function saveCompressedAudio(wavBuf, clipId) {
+  const tmpWav = path.join(OUT_DIR, `${clipId}.tmp.wav`);
+  const outM4a = path.join(OUT_DIR, `${clipId}.m4a`);
+  fs.writeFileSync(tmpWav, wavBuf);
+  try {
+    // Use macOS afconvert to encode tiny studio-grade AAC .m4a (~14KB per clip)
+    execFileSync("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "64000", tmpWav, outM4a]);
+    fs.unlinkSync(tmpWav);
+    return outM4a;
+  } catch {
+    // Fallback to ffmpeg if available, else keep wav
+    try {
+      const outMp3 = path.join(OUT_DIR, `${clipId}.mp3`);
+      execFileSync("ffmpeg", ["-y", "-i", tmpWav, "-codec:a", "libmp3lame", "-b:a", "96k", outMp3], { stdio: "ignore" });
+      fs.unlinkSync(tmpWav);
+      return outMp3;
+    } catch {
+      const fallbackWav = path.join(OUT_DIR, `${clipId}.wav`);
+      fs.renameSync(tmpWav, fallbackWav);
+      return fallbackWav;
+    }
+  }
 }
 
 async function main() {
-  const onlyArg = process.argv.slice(2).find((a) => a.startsWith("--only="))?.slice(7) || "";
-  const targets = KAITEN_VOICE_CLIPS.filter((c) => !onlyArg || c.id === onlyArg);
+  const args = process.argv.slice(2);
+  const onlyArg = args.find((a) => a.startsWith("--only="))?.slice(7) || "";
+  const endpointArg = args.find((a) => a.startsWith("--endpoint="))?.slice(11) || "";
+  const env = loadEnvLocal();
+  const apiKey = process.env.OPENROUTER_API_KEY || env.OPENROUTER_API_KEY || "";
+
+  if (!apiKey && !endpointArg) {
+    console.error("Set OPENROUTER_API_KEY or pass --endpoint=https://www.jpdashboard.app/api/japanese/voice");
+    process.exit(1);
+  }
+
   fs.mkdirSync(OUT_DIR, { recursive: true });
+  const targets = KAITEN_VOICE_CLIPS.filter((c) => !onlyArg || c.id === onlyArg);
 
   for (const clip of targets) {
-    const dest = path.join(OUT_DIR, `${clip.id}.mp3`);
-    console.log(`[VOICEVOX] Baking ${clip.id} (${clip.line})...`);
-    let result = null;
-    try {
-      result = await synthVoicevox(clip.line, clip.speaker);
-    } catch (err) {
-      if (clip.fallbackSpeaker) {
-        console.warn(`  Retrying ${clip.id} with fallback speaker ${clip.fallbackSpeaker}...`);
-        await sleep(1000);
-        result = await synthVoicevox(clip.line, clip.fallbackSpeaker);
+    console.log(`[OpenRouter Voice] Baking ${clip.id} (${clip.line})...`);
+    let wavBuf = null;
+    let modelUsed = "openai/gpt-audio";
+    if (apiKey) {
+      wavBuf = await synthViaOpenRouterDirect(clip, apiKey);
+    } else {
+      const res = await synthViaEndpoint(clip, endpointArg);
+      modelUsed = res.model;
+      if (res.contentType.includes("wav")) {
+        wavBuf = res.buf;
       } else {
-        throw err;
+        const dest = path.join(OUT_DIR, `${clip.id}.mp3`);
+        fs.writeFileSync(dest, res.buf);
+        console.log(`[OK] ${path.basename(dest)} (${Math.round(res.buf.length / 1024)}KB · ${modelUsed})`);
+        continue;
       }
     }
-    fs.writeFileSync(dest, result.buf);
-    console.log(`[OK] ${clip.id}.mp3 (${Math.round(result.buf.length / 1024)}KB · ${result.speakerName})`);
-    await sleep(1100);
+    const outFile = saveCompressedAudio(wavBuf, clip.id);
+    const sizeKb = Math.round(fs.statSync(outFile).size / 1024);
+    console.log(`[OK] ${path.basename(outFile)} (${sizeKb}KB · ${modelUsed})`);
   }
-  console.log("All 13 studio VOICEVOX Japanese voice clips baked!");
+  console.log("All KaitenKotoba OpenRouter voice clips baked!");
 }
 
 await main();
