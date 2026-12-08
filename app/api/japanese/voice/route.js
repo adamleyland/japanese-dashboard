@@ -50,13 +50,27 @@ function cacheSet(key, value) {
   VOICE_CACHE.set(key, value);
 }
 
+function trimPcm16Silence(pcmBuf, sampleRate = 24000, threshold = 260) {
+  const sampleCount = Math.floor(pcmBuf.length / 2);
+  if (sampleCount < 400) return pcmBuf;
+  let start = 0;
+  let end = sampleCount - 1;
+  while (start < sampleCount && Math.abs(pcmBuf.readInt16LE(start * 2)) < threshold) start += 1;
+  while (end > start && Math.abs(pcmBuf.readInt16LE(end * 2)) < threshold) end -= 1;
+  if (start >= end) return pcmBuf;
+  const padStart = Math.max(0, start - Math.round(sampleRate * 0.025));
+  const padEnd = Math.min(sampleCount - 1, end + Math.round(sampleRate * 0.14));
+  return pcmBuf.subarray(padStart * 2, (padEnd + 1) * 2);
+}
+
 // Wrap 24kHz 16-bit mono PCM16 bytes from OpenRouter gpt-audio into a standard playable WAV buffer
 function wrapPcm16AsWav(pcmBuf, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const trimmed = trimPcm16Silence(pcmBuf, sampleRate, 260);
   const byteRate = sampleRate * channels * (bitsPerSample / 8);
   const blockAlign = channels * (bitsPerSample / 8);
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
-  header.writeUInt32LE(36 + pcmBuf.length, 4);
+  header.writeUInt32LE(36 + trimmed.length, 4);
   header.write("WAVE", 8);
   header.write("fmt ", 12);
   header.writeUInt32LE(16, 16); // PCM fmt chunk size
@@ -67,8 +81,8 @@ function wrapPcm16AsWav(pcmBuf, sampleRate = 24000, channels = 1, bitsPerSample 
   header.writeUInt16LE(blockAlign, 32);
   header.writeUInt16LE(bitsPerSample, 34);
   header.write("data", 36);
-  header.writeUInt32LE(pcmBuf.length, 40);
-  return Buffer.concat([header, pcmBuf]);
+  header.writeUInt32LE(trimmed.length, 40);
+  return Buffer.concat([header, trimmed]);
 }
 
 async function fetchOpenRouterAudioWav(text, persona, apiKey, customDirection = "", preferredModel = "") {

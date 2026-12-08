@@ -135,10 +135,33 @@ async function synthViaEndpoint(clip, endpointUrl) {
   return { buf, contentType: ct, model };
 }
 
+// Trim leading & trailing silence on 24kHz 16-bit mono PCM so game voices start with ZERO lag
+function trimPcm16Silence(pcmBuf, sampleRate = 24000, threshold = 260) {
+  const sampleCount = Math.floor(pcmBuf.length / 2);
+  if (sampleCount < 400) return pcmBuf;
+  let start = 0;
+  let end = sampleCount - 1;
+  while (start < sampleCount && Math.abs(pcmBuf.readInt16LE(start * 2)) < threshold) start += 1;
+  while (end > start && Math.abs(pcmBuf.readInt16LE(end * 2)) < threshold) end -= 1;
+  if (start >= end) return pcmBuf;
+  const padStart = Math.max(0, start - Math.round(sampleRate * 0.025)); // 25ms crisp lead-in
+  const padEnd = Math.min(sampleCount - 1, end + Math.round(sampleRate * 0.14)); // 140ms natural decay
+  return pcmBuf.subarray(padStart * 2, (padEnd + 1) * 2);
+}
+
+function trimWavSilence(wavBuf) {
+  if (!wavBuf || wavBuf.length <= 44 || wavBuf.subarray(0, 4).toString("ascii") !== "RIFF") {
+    return wavBuf;
+  }
+  const pcm = trimPcm16Silence(wavBuf.subarray(44), 24000, 260);
+  return wrapPcm16AsWav(pcm, 24000, 1, 16);
+}
+
 function saveCompressedAudio(wavBuf, clipId) {
+  const trimmedWav = trimWavSilence(wavBuf);
   const tmpWav = path.join(OUT_DIR, `${clipId}.tmp.wav`);
   const outM4a = path.join(OUT_DIR, `${clipId}.m4a`);
-  fs.writeFileSync(tmpWav, wavBuf);
+  fs.writeFileSync(tmpWav, trimmedWav);
   try {
     // Use macOS afconvert to encode tiny studio-grade AAC .m4a (~14KB per clip)
     execFileSync("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "64000", tmpWav, outM4a]);

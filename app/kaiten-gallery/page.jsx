@@ -558,7 +558,7 @@ export default function KaitenGalleryPage() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: "13.5px", fontWeight: 900 }}>{clip.line}</div>
                   <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}>
-                    {clip.speaker} · {clip.id}.mp3
+                    {clip.speaker} · {clip.id}.m4a
                   </div>
                 </div>
                 <Volume2 size={15} color="#fbbf24" style={{ flexShrink: 0 }} />
