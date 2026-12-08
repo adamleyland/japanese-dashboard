@@ -329,6 +329,7 @@ export default function SushiGame({
   const servedWordsInShiftRef = useRef(0);
   const bankedWordsInShiftRef = useRef(0);
   const retryQueueRef = useRef([]); // In-shift SRS queue: missed words return 2-3 orders later!
+  const recentWordsRef = useRef([]); // Rolling 20-word cooldown so the same words NEVER ping-pong!
   const impatientNotifiedRef = useRef(false);
   const lastOrderAnnouncedRef = useRef(false);
   const orderStartedAtRef = useRef(0);
@@ -587,7 +588,16 @@ export default function SushiGame({
       const sourcePool = wordPool;
       const vipChar = KAITEN_CHARACTERS.find((c) => c.isVip) || KAITEN_CHARACTERS[0];
 
-      // Smart FSRS + Cross-Pillar Mined Word Picker (4 Strands closed loop!)
+      // Smart FSRS + Cross-Pillar Mined Word Picker with rolling 20-word anti-repeat cooldown!
+      const buildAvoidSet = (extraWord = "") => {
+        const set = new Set(recentWordsRef.current);
+        if (extraWord) set.add(extraWord);
+        return set;
+      };
+      const recordRecentWord = (word) => {
+        if (!word) return;
+        recentWordsRef.current = [...recentWordsRef.current.filter((w) => w !== word), word].slice(-20);
+      };
       const pickUniqueWord = (excludedSet) => {
         const smart = pickSmartFsrsWord({
           pool: sourcePool,
@@ -614,8 +624,9 @@ export default function SushiGame({
 
       if (isEndlessBoss || isRushBoss) {
         if (isRushBoss) omakaseRushTriggeredRef.current = true;
-        const used = new Set(avoidWord ? [avoidWord] : []);
+        const used = buildAvoidSet(avoidWord);
         const courses = [pickUniqueWord(used), pickUniqueWord(used), pickUniqueWord(used)];
+        courses.forEach((c) => recordRecentWord(c.word));
         playOmakaseWaveSfx();
         hapticBoss();
         setPortraitEating(false);
@@ -646,9 +657,10 @@ export default function SushiGame({
       }
 
       if (!chosen) {
-        chosen = pickUniqueWord(new Set(avoidWord ? [avoidWord] : []));
+        chosen = pickUniqueWord(buildAvoidSet(avoidWord));
       }
       if (!chosen) chosen = sanitizeKaitenWordEntry(KAITEN_VOCAB[0]) || KAITEN_VOCAB[0];
+      recordRecentWord(chosen.word);
 
       const catLv = Number(upgradesRef.current?.cat || 0);
       const isVip = Math.random() < 0.15 + catLv * 0.035;
@@ -1421,6 +1433,7 @@ export default function SushiGame({
     window.clearTimeout(serveBeatTimerRef.current);
     window.clearTimeout(bonusExpireTimerRef.current);
     retryQueueRef.current = [];
+    recentWordsRef.current = [];
     impatientNotifiedRef.current = false;
     lastOrderAnnouncedRef.current = false;
     omakaseRushTriggeredRef.current = false;
@@ -2401,164 +2414,6 @@ export default function SushiGame({
                 )}
               </AnimatePresence>
 
-              {/* SINGLE DIEGETIC FLOATING ORDER TICKET RIGHT INSIDE THE RESTAURANT ACTION (Centered cleanly via flex wrapper!) */}
-              {currentOrder && status === "playing" && (
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: "24px",
-                    left: "10px",
-                    right: "10px",
-                    display: "flex",
-                    justifyContent: "center",
-                    pointerEvents: "none",
-                    zIndex: 5,
-                  }}
-                >
-                  <motion.div
-                    key={`stage-ticket-${currentOrder.id}`}
-                    initial={{ opacity: 0, y: 8, scale: 0.94 }}
-                    animate={{ opacity: servingBeat ? 0.45 : 1, y: 0, scale: servingBeat ? 0.96 : 1 }}
-                    transition={{ duration: 0.15 }}
-                    style={{
-                      width: "min(100%, 340px)",
-                      padding: "7px 10px 6px",
-                      borderRadius: "15px",
-                      background: currentOrder.isOmakase
-                        ? "rgba(43, 24, 8, 0.95)"
-                        : currentOrder.isVip
-                          ? "rgba(254, 243, 199, 0.96)"
-                          : "rgba(255, 251, 235, 0.95)",
-                      border: currentOrder.isOmakase
-                        ? "2px solid #fbbf24"
-                        : currentOrder.isVip
-                          ? "2px solid #f59e0b"
-                          : "2px solid rgba(146, 64, 14, 0.85)",
-                      color: currentOrder.isOmakase ? "#fffbeb" : "#0f172a",
-                      boxShadow: currentOrder.isOmakase
-                        ? "0 0 22px rgba(251,191,36,0.45), 0 8px 20px rgba(0,0,0,0.5)"
-                        : "0 8px 22px rgba(0,0,0,0.44)",
-                      backdropFilter: "blur(6px)",
-                      WebkitBackdropFilter: "blur(6px)",
-                      display: "grid",
-                      gap: "5px",
-                    }}
-                  >
-                  {currentOrder.isOmakase && Array.isArray(currentOrder.omakaseCourses) && (
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                      <span style={{ fontSize: "9.5px", fontWeight: 900, letterSpacing: "0.08em", color: "#fde047", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                        <Crown size={11} /> OMAKASE 5×
-                      </span>
-                      <div style={{ display: "flex", gap: "4px" }}>
-                        {currentOrder.omakaseCourses.map((_, idx) => {
-                          const step = currentOrder.omakaseStep || 0;
-                          const done = idx < step;
-                          const active = idx === step;
-                          return (
-                            <span
-                              key={idx}
-                              style={{
-                                padding: "1px 6px",
-                                borderRadius: "999px",
-                                fontSize: "9.5px",
-                                fontWeight: 900,
-                                background: done ? "#10b981" : active ? "#fbbf24" : "rgba(255,255,255,0.14)",
-                                color: done ? "#fff" : active ? "#1c1917" : "rgba(254,243,199,0.7)",
-                              }}
-                            >
-                              {done ? "✓" : `${idx + 1}/3`}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div style={{ display: "grid", gridTemplateColumns: "46px minmax(0, 1fr) 42px", alignItems: "center", gap: "8px" }}>
-                    {/* Compact Character Portrait Badge */}
-                    <div style={{ display: "grid", justifyItems: "center", gap: "1px" }}>
-                      <div
-                        style={{
-                          width: "44px",
-                          height: "44px",
-                          borderRadius: "10px",
-                          background: portraitEating
-                            ? "linear-gradient(145deg, #dcfce7, #fef08a)"
-                            : orderProgress < 30
-                              ? "linear-gradient(145deg, #fee2e2, #fecaca)"
-                              : "linear-gradient(145deg, #fde68a, #f59e0b33)",
-                          border: `2px solid ${portraitEating ? "#10b981" : orderProgress < 30 ? "#ef4444" : currentOrder.isOmakase ? "#fbbf24" : "#92400e"}`,
-                          overflow: "hidden",
-                          display: "grid",
-                          placeItems: "center",
-                        }}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={portraitSrc}
-                          alt={currentOrder.character?.name || "Customer"}
-                          style={{ ...PIXEL_IMG_STYLE, width: "40px", height: "40px", objectFit: "contain" }}
-                        />
-                      </div>
-                      <span style={{ fontSize: "8.5px", fontWeight: 900, color: currentOrder.isOmakase ? "#fde68a" : "#92400e", lineHeight: 1, display: "inline-flex", alignItems: "center", gap: "2px" }}>
-                        <Heart size={7} fill="#e11d48" color="#e11d48" />
-                        {getHeartLevel(save?.friendship?.[currentOrder.character?.id] || 0)}
-                      </span>
-                    </div>
-
-                    {/* Large Ultra-Legible Kanji Order */}
-                    <div style={{ textAlign: "center", minWidth: 0 }}>
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10px", fontWeight: 900, color: currentOrder.isOmakase ? "#fde047" : "#b45309" }}>
-                        {currentOrder.isVip && <PixelVipCrownIcon size={11} />}
-                        <span>{currentOrder.character?.jpName}</span>
-                        {currentOrder.isVip && !currentOrder.isOmakase && <span>· VIP 3×</span>}
-                      </div>
-                      <div style={{ fontSize: "28px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.1, wordBreak: "keep-all", color: currentOrder.isOmakase ? "#fef08a" : "#0f172a" }}>
-                        {currentOrder.word}
-                      </div>
-                      {hintRevealed && (
-                        <div style={{ fontSize: "11.5px", fontWeight: 800, color: currentOrder.isOmakase ? "#fda4af" : "#e11d48", marginTop: "1px" }}>
-                          {currentOrder.reading} — {currentOrder.meaning}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Sushi Plate */}
-                    <div
-                      style={{
-                        width: "40px",
-                        height: "40px",
-                        borderRadius: "10px",
-                        background: currentOrder.isVip ? "rgba(245,158,11,0.22)" : "rgba(15,23,42,0.08)",
-                        border: currentOrder.isVip ? "1.5px solid #f59e0b" : "1.5px solid rgba(180,83,9,0.22)",
-                        display: "grid",
-                        placeItems: "center",
-                      }}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={orderSushiSrc}
-                        alt="Sushi plate"
-                        style={{ ...PIXEL_IMG_STYLE, width: "34px", height: "34px", objectFit: "contain" }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Crisp Patience Bar */}
-                  <div style={{ height: "4px", borderRadius: "999px", background: currentOrder.isOmakase ? "rgba(251,191,36,0.22)" : "rgba(180,83,9,0.2)", overflow: "hidden" }}>
-                    <div
-                      style={{
-                        height: "100%",
-                        width: `${orderProgress}%`,
-                        background: orderProgress > 35 ? (currentOrder.isOmakase ? "#fbbf24" : "#10b981") : "#e11d48",
-                        transition: "width 75ms linear",
-                      }}
-                    />
-                  </div>
-                  </motion.div>
-                </div>
-              )}
-
               {/* OMAKASE CRITIQUE BOSS WAVE SPOTLIGHT BANNER */}
               {currentOrder?.isOmakase && status === "playing" && (
                 <div
@@ -2841,6 +2696,178 @@ export default function SushiGame({
             >
               {status === "playing" ? (
                 <>
+                  {/* FULL-WIDTH ORDER CARD: CUSTOMER PORTRAIT (LEFT) · KANJI WORD (CENTER) · SUSHI DISH (RIGHT) */}
+                  {currentOrder && (
+                    <motion.div
+                      key={currentOrder.id}
+                      initial={{ scale: 0.96, opacity: 0 }}
+                      animate={{ scale: servingBeat ? 0.97 : 1, opacity: servingBeat ? 0.55 : 1 }}
+                      transition={{ duration: 0.15 }}
+                      style={{
+                        width: "100%",
+                        boxSizing: "border-box",
+                        background: currentOrder.isOmakase
+                          ? "linear-gradient(135deg, #2b1808, #451a03 55%, #271307)"
+                          : currentOrder.isVip
+                            ? "linear-gradient(135deg, #fef3c7, #fde68a)"
+                            : "linear-gradient(135deg, #fffbeb, #fef3c7)",
+                        color: currentOrder.isOmakase ? "#fffbeb" : "#0f172a",
+                        borderRadius: "16px",
+                        border: currentOrder.isOmakase
+                          ? "2px solid #fbbf24"
+                          : currentOrder.isVip
+                            ? "2px solid #f59e0b"
+                            : "2px solid #b45309",
+                        boxShadow: currentOrder.isOmakase
+                          ? "0 0 24px rgba(251,191,36,0.35), 0 8px 22px rgba(0,0,0,0.45), inset 0 1px 0 rgba(254,240,138,0.4)"
+                          : "0 8px 22px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.8)",
+                        padding: "8px 10px",
+                        display: "grid",
+                        gap: "6px",
+                      }}
+                    >
+                      {currentOrder.isOmakase && Array.isArray(currentOrder.omakaseCourses) && (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "6px",
+                            paddingBottom: "4px",
+                            borderBottom: "1px solid rgba(251,191,36,0.28)",
+                          }}
+                        >
+                          <span style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#fde047", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            <Crown size={12} /> OMAKASE PLATTER
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                            {currentOrder.omakaseCourses.map((_, idx) => {
+                              const step = currentOrder.omakaseStep || 0;
+                              const done = idx < step;
+                              const active = idx === step;
+                              return (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    padding: "1px 7px",
+                                    borderRadius: "999px",
+                                    fontSize: "10px",
+                                    fontWeight: 900,
+                                    background: done
+                                      ? "#10b981"
+                                      : active
+                                        ? "#fbbf24"
+                                        : "rgba(255,255,255,0.12)",
+                                    color: done ? "#ffffff" : active ? "#1c1917" : "rgba(254,243,199,0.65)",
+                                  }}
+                                >
+                                  {done ? "✓" : `${idx + 1}/3`}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ display: "grid", gridTemplateColumns: "62px minmax(0, 1fr) 54px", alignItems: "center", gap: "8px" }}>
+                        {/* Character Portrait Frame */}
+                        <div style={{ display: "grid", justifyItems: "center", gap: "2px" }}>
+                          <motion.div
+                            key={`${currentOrder.character?.id}-${portraitEating ? "eat" : orderProgress < 30 ? "rush" : "idle"}`}
+                            initial={{ scale: 0.92 }}
+                            animate={{ scale: 1 }}
+                            transition={{ duration: 0.14 }}
+                            style={{
+                              width: "58px",
+                              height: "58px",
+                              borderRadius: "12px",
+                              background: portraitEating
+                                ? "linear-gradient(145deg, #dcfce7, #fef08a)"
+                                : orderProgress < 30
+                                  ? "linear-gradient(145deg, #fee2e2, #fecaca)"
+                                  : "linear-gradient(145deg, #fde68a, #f59e0b33)",
+                              border: `2.5px solid ${portraitEating ? "#10b981" : orderProgress < 30 ? "#ef4444" : currentOrder.isOmakase ? "#fbbf24" : "#92400e"}`,
+                              boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.65)",
+                              overflow: "hidden",
+                              display: "grid",
+                              placeItems: "center",
+                            }}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={portraitSrc}
+                              alt={currentOrder.character?.name || "Customer"}
+                              style={{ ...PIXEL_IMG_STYLE, width: "54px", height: "54px", objectFit: "contain" }}
+                            />
+                          </motion.div>
+                          <span style={{ fontSize: "9.5px", fontWeight: 900, color: currentOrder.isOmakase ? "#fde68a" : "#92400e", lineHeight: 1, display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                            <Heart size={8} fill="#e11d48" color="#e11d48" />
+                            {getHeartLevel(save?.friendship?.[currentOrder.character?.id] || 0)}
+                          </span>
+                        </div>
+
+                        {/* Center Kanji Order */}
+                        <div style={{ textAlign: "center", minWidth: 0 }}>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10.5px", fontWeight: 900, color: currentOrder.isOmakase ? "#fde047" : "#b45309" }}>
+                            {currentOrder.isVip && <PixelVipCrownIcon size={13} />}
+                            <span>{currentOrder.character?.jpName}</span>
+                            {currentOrder.isOmakase ? (
+                              <span>· 5× CRITIQUE</span>
+                            ) : currentOrder.isVip ? (
+                              <span>· VIP 3×</span>
+                            ) : null}
+                          </div>
+                          <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all", color: currentOrder.isOmakase ? "#fef08a" : "inherit" }}>
+                            {currentOrder.word}
+                          </div>
+                          {hintRevealed && (
+                            <div style={{ fontSize: "12px", fontWeight: 800, color: currentOrder.isOmakase ? "#fda4af" : "#e11d48", marginTop: "2px" }}>
+                              {currentOrder.reading} — {currentOrder.meaning}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Sushi Plate Being Served */}
+                        <motion.div
+                          animate={{ y: [0, -3, 0] }}
+                          transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+                          style={{
+                            width: "52px",
+                            height: "52px",
+                            borderRadius: "12px",
+                            background: currentOrder.isOmakase
+                              ? "rgba(251,191,36,0.22)"
+                              : currentOrder.isVip
+                                ? "rgba(245,158,11,0.22)"
+                                : "rgba(15,23,42,0.08)",
+                            border: currentOrder.isVip ? "1.5px solid #f59e0b" : "1.5px solid rgba(180,83,9,0.25)",
+                            display: "grid",
+                            placeItems: "center",
+                          }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={orderSushiSrc}
+                            alt="Sushi plate"
+                            style={{ ...PIXEL_IMG_STYLE, width: "44px", height: "44px", objectFit: "contain" }}
+                          />
+                        </motion.div>
+                      </div>
+
+                      {/* Order Patience Bar */}
+                      <div style={{ height: "5px", borderRadius: "999px", background: currentOrder.isOmakase ? "rgba(251,191,36,0.22)" : "rgba(180,83,9,0.2)", overflow: "hidden" }}>
+                        <div
+                          style={{
+                            height: "100%",
+                            width: `${orderProgress}%`,
+                            background: orderProgress > 35 ? (currentOrder.isOmakase ? "#fbbf24" : "#10b981") : "#e11d48",
+                            transition: "width 75ms linear",
+                          }}
+                        />
+                      </div>
+                    </motion.div>
+                  )}
+
                   {/* CENTERED WORD DETAILS FEEDBACK PILL (Directly below the stage order ticket for effortless glance!) */}
                   {feedback && (
                     <div
