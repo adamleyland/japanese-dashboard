@@ -51,11 +51,90 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
 
+function getChefFormTier(lv = 1) {
+  if (lv >= 50) return 8;
+  if (lv >= 40) return 7;
+  if (lv >= 30) return 6;
+  if (lv >= 22) return 5;
+  if (lv >= 16) return 4;
+  if (lv >= 10) return 3;
+  if (lv >= 5) return 2;
+  return 1;
+}
+
+// Pixel-exact palette recipes for all 8 Chef Evolution Forms (zero extra image assets, 100% crisp pixel art!)
+const CHEF_PALETTES = {
+  1: { headHi: [236, 232, 224], headMid: [204, 198, 188], headLo: [152, 146, 138], apron: [92, 96, 112], coat: null, tailColor: null },
+  2: { headHi: [59, 130, 246], headMid: [37, 99, 235], headLo: [29, 78, 216], apron: [37, 99, 235], coat: null, tailColor: "#60a5fa" },
+  3: { headHi: [220, 38, 38], headMid: [185, 28, 28], headLo: [127, 29, 29], apron: [53, 52, 79], coat: null, tailColor: "#ef4444" },
+  4: { headHi: [225, 29, 72], headMid: [159, 18, 57], headLo: [76, 5, 25], apron: [127, 29, 29], coat: [241, 245, 249], tailColor: "#fb7185" },
+  5: { headHi: [245, 158, 11], headMid: [217, 119, 6], headLo: [146, 64, 14], apron: [67, 56, 202], coat: [255, 251, 235], tailColor: "#fbbf24" },
+  6: { headHi: [16, 185, 129], headMid: [5, 150, 105], headLo: [6, 95, 70], apron: [6, 95, 70], coat: [254, 243, 199], tailColor: "#34d399" },
+  7: { headHi: [250, 204, 21], headMid: [234, 179, 8], headLo: [161, 98, 7], apron: [153, 27, 27], coat: [36, 30, 52], tailColor: "#fde047" },
+  8: { headHi: [254, 240, 138], headMid: [244, 63, 94], headLo: [190, 18, 60], apron: [49, 46, 129], coat: [255, 247, 237], tailColor: "#fef08a" },
+};
+
+function buildRecoloredChefSheet(sourceImg, tier) {
+  if (!sourceImg || typeof document === "undefined") return sourceImg;
+  const pal = CHEF_PALETTES[tier] || CHEF_PALETTES[1];
+  const off = document.createElement("canvas");
+  off.width = sourceImg.width;
+  off.height = sourceImg.height;
+  const octx = off.getContext("2d");
+  if (!octx) return sourceImg;
+  octx.drawImage(sourceImg, 0, 0);
+  try {
+    const imgData = octx.getImageData(0, 0, off.width, off.height);
+    const d = imgData.data;
+    const w = off.width;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a < 60) continue;
+      const pxIdx = i / 4;
+      const localY = Math.floor(pxIdx / w) % CHEF_FRAME;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+
+      // 1. Headband pixels (crimson shades in top 18px of each 64x64 frame)
+      if (localY <= 17 && r > g + 22 && r > b + 14) {
+        const target = r >= 135 ? pal.headHi : r >= 100 ? pal.headMid : pal.headLo;
+        d[i] = target[0];
+        d[i + 1] = target[1];
+        d[i + 2] = target[2];
+        continue;
+      }
+
+      // 2. Apron / Happi body pixels (cool dark indigo/slate in torso band y=32..47)
+      if (localY >= 32 && localY <= 47 && b >= r + 8 && r < 115 && g < 115 && b > 55) {
+        const lum = (r + g + b) / (53 + 52 + 79);
+        d[i] = Math.min(255, Math.round(pal.apron[0] * lum));
+        d[i + 1] = Math.min(255, Math.round(pal.apron[1] * lum));
+        d[i + 2] = Math.min(255, Math.round(pal.apron[2] * lum));
+        continue;
+      }
+
+      // 3. Chef jacket upper collar/shoulders (bright white pixels in y=27..44 for upper tiers)
+      if (pal.coat && localY >= 27 && localY <= 44 && r > 205 && g > 205 && b > 205) {
+        const scale = r / 252;
+        d[i] = Math.min(255, Math.round(pal.coat[0] * scale));
+        d[i + 1] = Math.min(255, Math.round(pal.coat[1] * scale));
+        d[i + 2] = Math.min(255, Math.round(pal.coat[2] * scale));
+      }
+    }
+    octx.putImageData(imgData, 0, 0);
+    return off;
+  } catch {
+    return sourceImg;
+  }
+}
+
 export default function KaitenCanvas({
   activeCharId = "shiba",
   orderProgress = 100,
   feverActive = false,
   lastOrderActive = false,
+  omakaseActive = false,
   timeMode = "day",
   isPlaying = false,
   chefLevel = 1,
@@ -70,6 +149,7 @@ export default function KaitenCanvas({
     orderProgress,
     feverActive,
     lastOrderActive,
+    omakaseActive,
     timeMode,
     isPlaying,
     chefLevel,
@@ -87,6 +167,7 @@ export default function KaitenCanvas({
       orderProgress,
       feverActive,
       lastOrderActive,
+      omakaseActive,
       timeMode,
       isPlaying,
       chefLevel,
@@ -105,6 +186,7 @@ export default function KaitenCanvas({
     orderProgress,
     feverActive,
     lastOrderActive,
+    omakaseActive,
     timeMode,
     isPlaying,
     chefLevel,
@@ -155,6 +237,75 @@ export default function KaitenCanvas({
           text: eventSignal.text,
           color: eventSignal.isVip || propsRef.current.feverActive ? "#fde047" : "#34d399",
           life: 1.35,
+        });
+      }
+    } else if (eventSignal.type === "omakase_step") {
+      // Mid-platter golden slash + rising plate!
+      sim.chef.state = "serving";
+      sim.chef.stateTimer = 0.52;
+      sim.chef.targetX = Math.max(54, Math.min(176, seat.x));
+      sim.shakeTimer = 0.16;
+      sim.slashes.push({ x: sim.chef.x, y: 74, life: 0.36, angle: -0.4 });
+      sim.slashes.push({ x: sim.chef.x + 6, y: 77, life: 0.3, angle: 0.3 });
+      sim.deliveryPlates.push({
+        startX: sim.chef.x,
+        startY: 79,
+        targetX: seat.beltX,
+        targetY: 94,
+        progress: 0,
+        sushiIndex: eventSignal.sushiIndex || 0,
+        isVip: true,
+        seatIndex: targetSeat,
+        spoiled: false,
+      });
+      if (eventSignal.text) {
+        sim.popups.push({
+          x: seat.x,
+          y: seat.seatY - 28,
+          text: eventSignal.text,
+          color: "#fde047",
+          life: 1.25,
+        });
+      }
+    } else if (eventSignal.type === "omakase_clear") {
+      // MASSIVE 5x OMAKASE PLATTER FINALE: triple golden sushi + 12-coin fountain + Michelin burst!
+      sim.chef.state = "serving";
+      sim.chef.stateTimer = 1.05;
+      sim.chef.targetX = Math.max(54, Math.min(176, seat.x));
+      sim.shakeTimer = 0.36;
+      sim.hitStopTimer = 0.065;
+      sim.slashes.push({ x: sim.chef.x - 4, y: 72, life: 0.42, angle: -0.45 });
+      sim.slashes.push({ x: sim.chef.x + 4, y: 76, life: 0.42, angle: 0.35 });
+      sim.slashes.push({ x: sim.chef.x, y: 80, life: 0.42, angle: 0.0 });
+      for (let k = -1; k <= 1; k += 1) {
+        sim.deliveryPlates.push({
+          startX: sim.chef.x + k * 8,
+          startY: 78,
+          targetX: seat.beltX + k * 10,
+          targetY: 94,
+          progress: -Math.abs(k) * 0.14,
+          sushiIndex: (eventSignal.sushiIndex || 0) + Math.abs(k),
+          isVip: true,
+          seatIndex: targetSeat,
+          spoiled: false,
+        });
+      }
+      for (let c = 0; c < 12; c += 1) {
+        sim.coins.push({
+          startX: seat.x + (Math.random() - 0.5) * 26,
+          startY: seat.seatY - 18,
+          targetX: 224 + (Math.random() - 0.5) * 14,
+          targetY: 8,
+          progress: -c * 0.055,
+        });
+      }
+      if (eventSignal.text) {
+        sim.popups.push({
+          x: seat.x,
+          y: seat.seatY - 32,
+          text: eventSignal.text,
+          color: "#fef08a",
+          life: 1.75,
         });
       }
     } else if (eventSignal.type === "spoil") {
@@ -280,6 +431,8 @@ export default function KaitenCanvas({
       bgDay: null,
       chefCook: null,
       chefFail: null,
+      chefCookVariants: new Map(),
+      chefFailVariants: new Map(),
       chars: {},
       sushi: [],
       sushiVip: null,
@@ -400,6 +553,7 @@ export default function KaitenCanvas({
       const {
         feverActive: isFever,
         lastOrderActive: isLastOrder,
+        omakaseActive: isOmakase,
         orderProgress: progress,
         timeMode: mode,
         isPlaying: playing,
@@ -720,7 +874,9 @@ export default function KaitenCanvas({
         }
       }
 
-      // LAYER 2: Transparent Bancho Chef standing BEHIND the hinoki counter!
+      // LAYER 2: Real-Time Evolved Bancho Chef standing BEHIND the hinoki counter!
+      const chefTier = getChefFormTier(lv);
+      const chefPal = CHEF_PALETTES[chefTier] || CHEF_PALETTES[1];
       const chefDrawSize = 52;
       const chefX = Math.round(chef.x - chefDrawSize / 2);
       const chefY = Math.round(chef.y - chefDrawSize + 15);
@@ -731,16 +887,57 @@ export default function KaitenCanvas({
             ? -2
             : 0;
 
-      if (chef.state === "shock" && imgs.chefFail && imgs.chefFail.width >= 64) {
-        const failCols = Math.max(1, Math.floor(imgs.chefFail.width / 64));
-        const failRows = Math.max(1, Math.floor(imgs.chefFail.height / 64));
+      // High-rank Master Aura Halo behind Chef (Lv.40+ Kaiten Shogun Gold / Lv.50 Kaiten Myth Celestial!)
+      if (chefTier >= 7 || isOmakase) {
+        const auraPulse = 0.24 + Math.sin(sim.time * 5.2) * 0.09;
+        const auraR = chefTier >= 8 ? 30 : 25;
+        const ag = ctx.createRadialGradient(chef.x, chefY + 24, 4, chef.x, chefY + 24, auraR);
+        ag.addColorStop(0, chefTier >= 8 ? `rgba(254, 240, 138, ${auraPulse + 0.14})` : `rgba(251, 191, 36, ${auraPulse})`);
+        ag.addColorStop(0.55, chefTier >= 8 ? `rgba(244, 63, 94, ${auraPulse * 0.55})` : `rgba(245, 158, 11, ${auraPulse * 0.45})`);
+        ag.addColorStop(1, "rgba(251, 191, 36, 0)");
+        ctx.fillStyle = ag;
+        ctx.beginPath();
+        ctx.arc(chef.x, chefY + 24, auraR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Animated fluttering hachimaki headband tails behind head for Lv.5+ evolved forms!
+      if (chefPal.tailColor) {
+        const wave1 = Math.round(Math.sin(sim.time * 9) * 1.5);
+        const wave2 = Math.round(Math.cos(sim.time * 9.5) * 1.5);
+        const tx = Math.round(chef.x - 16);
+        const ty = Math.round(chefY + 10 + chefBounce);
+        ctx.fillStyle = chefPal.tailColor;
+        ctx.fillRect(tx - 3, ty + wave1, 4, 2);
+        ctx.fillRect(tx - 6, ty + 2 + wave2, 4, 2);
+        if (chefTier >= 5) {
+          ctx.fillStyle = "#fef08a";
+          ctx.fillRect(tx - 7, ty + 3 + wave2, 2, 1);
+        }
+      }
+
+      // Resolve cached pixel-recolored sprite sheet matching current Chef Evolution Form!
+      const getChefSheet = (baseImg, cacheMap) => {
+        if (!baseImg) return null;
+        if (!cacheMap.has(chefTier)) {
+          cacheMap.set(chefTier, buildRecoloredChefSheet(baseImg, chefTier));
+        }
+        return cacheMap.get(chefTier);
+      };
+
+      const activeChefFail = getChefSheet(imgs.chefFail, imgs.chefFailVariants);
+      const activeChefCook = getChefSheet(imgs.chefCook, imgs.chefCookVariants);
+
+      if (chef.state === "shock" && activeChefFail && activeChefFail.width >= 64) {
+        const failCols = Math.max(1, Math.floor(activeChefFail.width / 64));
+        const failRows = Math.max(1, Math.floor(activeChefFail.height / 64));
         const totalFailFrames = failCols * failRows;
         const failProgress = Math.min(0.99, Math.max(0, 1 - chef.stateTimer / 0.9));
         const failIdx = Math.floor(failProgress * totalFailFrames);
         const fc = failIdx % failCols;
         const fr = Math.floor(failIdx / failCols);
         ctx.drawImage(
-          imgs.chefFail,
+          activeChefFail,
           fc * 64,
           fr * 64,
           64,
@@ -750,7 +947,7 @@ export default function KaitenCanvas({
           chefDrawSize,
           chefDrawSize,
         );
-      } else if (imgs.chefCook) {
+      } else if (activeChefCook) {
         let frameIdx = Math.floor(chef.chopPhase) % 12; // Frames 0..11: real chopping, slicing, shaping rice, rolling!
         if (chef.state === "serving") {
           frameIdx = chef.stateTimer > 0.35 ? 12 : 13; // Proud hands-up nigiri presentation!
@@ -760,7 +957,7 @@ export default function KaitenCanvas({
         const fCol = frameIdx % 4;
         const fRow = Math.floor(frameIdx / 4);
         ctx.drawImage(
-          imgs.chefCook,
+          activeChefCook,
           fCol * CHEF_FRAME,
           fRow * CHEF_FRAME,
           CHEF_FRAME,
@@ -770,6 +967,25 @@ export default function KaitenCanvas({
           chefDrawSize,
           chefDrawSize,
         );
+      }
+
+      // Golden Shogun Forehead Crest (Lv.40+) & Orbiting Mythic Stars (Lv.50)
+      if (chefTier >= 7) {
+        const cxHead = Math.round(chef.x);
+        const cyHead = Math.round(chefY + 9 + chefBounce);
+        ctx.fillStyle = "#fde047";
+        ctx.fillRect(cxHead - 1, cyHead - 1, 3, 3);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(cxHead, cyHead, 1, 1);
+      }
+      if (chefTier >= 8) {
+        for (let s = 0; s < 3; s += 1) {
+          const ang = sim.time * 2.8 + (s * Math.PI * 2) / 3;
+          const sx = Math.round(chef.x + Math.cos(ang) * 20);
+          const sy = Math.round(chefY + 18 + Math.sin(ang) * 7);
+          ctx.fillStyle = s % 2 === 0 ? "#fef08a" : "#fda4af";
+          ctx.fillRect(sx, sy, 2, 2);
+        }
       }
 
       // Chef reaction emote badge on shock!
@@ -1048,8 +1264,33 @@ export default function KaitenCanvas({
       }
       ctx.globalAlpha = 1;
 
-      // Fever golden border glow OR Last Order pulsing amber-crimson border
-      if (isFever) {
+      // OMAKASE CRITIQUE BOSS WAVE: Dramatic golden theatrical spotlight cone on Chef Moreau & Chef!
+      if (isOmakase && playing) {
+        ctx.save();
+        // Subtle theatrical side dimming so the golden cone pops
+        ctx.fillStyle = "rgba(8, 6, 18, 0.24)";
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        const spotX = activeSeat ? activeSeat.x : 132;
+        const coneGrad = ctx.createLinearGradient(spotX, 0, spotX, LOGICAL_H);
+        coneGrad.addColorStop(0, "rgba(254, 240, 138, 0.38)");
+        coneGrad.addColorStop(0.6, "rgba(251, 191, 36, 0.20)");
+        coneGrad.addColorStop(1, "rgba(245, 158, 11, 0.06)");
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.moveTo(spotX - 16, 0);
+        ctx.lineTo(spotX + 16, 0);
+        ctx.lineTo(spotX + 54, LOGICAL_H);
+        ctx.lineTo(spotX - 54, LOGICAL_H);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm pulsing golden stage border
+        ctx.strokeStyle = `rgba(253, 224, 71, ${0.65 + Math.sin(sim.time * 11) * 0.28})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(1.5, 1.5, LOGICAL_W - 3, LOGICAL_H - 3);
+        ctx.restore();
+      } else if (isFever) {
         ctx.strokeStyle = `rgba(250, 204, 21, ${0.48 + Math.sin(sim.time * 10) * 0.25})`;
         ctx.lineWidth = 3;
         ctx.strokeRect(1.5, 1.5, LOGICAL_W - 3, LOGICAL_H - 3);

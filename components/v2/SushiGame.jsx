@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Award,
   Check,
+  Cloud,
   Coffee,
   Coins,
   Crown,
@@ -37,6 +38,12 @@ import {
   Zap,
 } from "lucide-react";
 import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
+import {
+  fetchKaitenCloudSave,
+  isValidSupabaseUserId,
+  mergeKaitenSaves,
+  upsertKaitenCloudSave,
+} from "@/lib/kaitenCloudSync";
 import { convertRomajiLive, finalizeRomaji } from "@/lib/romajiToKana";
 import {
   CHEF_FORMS,
@@ -61,6 +68,8 @@ import {
   playImpatientSfx,
   playKeyTapSfx,
   playLevelUpSfx,
+  playOmakasePerfectSfx,
+  playOmakaseWaveSfx,
   playPurchaseSfx,
   playServeChime,
   playShojiDoorSfx,
@@ -310,6 +319,12 @@ export default function SushiGame({
   const feverTimerRef = useRef(null);
   const saveRef = useRef(save);
   const upgradesRef = useRef(save?.upgrades || DEFAULT_SAVE.upgrades);
+  const timeLeftRef = useRef(75);
+  const servedCountRef = useRef(0);
+  const omakaseRushTriggeredRef = useRef(false);
+  const cloudPushTimerRef = useRef(null);
+  const cloudMissingTableRef = useRef(false);
+  const [cloudSyncState, setCloudSyncState] = useState("idle"); // "idle" | "syncing" | "synced" | "local"
 
   useEffect(() => {
     preloadBakedVoices();
@@ -321,11 +336,69 @@ export default function SushiGame({
   }, [save]);
 
   useEffect(() => {
-    setSave({
+    timeLeftRef.current = timeLeft;
+  }, [timeLeft]);
+
+  useEffect(() => {
+    servedCountRef.current = servedCount;
+  }, [servedCount]);
+
+  // Initial local load + Supabase Cloud Sync merge on mount / user switch
+  useEffect(() => {
+    const localInitial = {
       ...DEFAULT_SAVE,
       ...readLocalJson(storageKey, DEFAULT_SAVE),
+    };
+    setSave(localInitial);
+    saveRef.current = localInitial;
+    cloudMissingTableRef.current = false;
+
+    if (!isValidSupabaseUserId(userId)) {
+      setCloudSyncState("local");
+      return undefined;
+    }
+
+    let cancelled = false;
+    setCloudSyncState("syncing");
+    fetchKaitenCloudSave(userId).then((res) => {
+      if (cancelled) return;
+      if (res.status === "missing_table") {
+        cloudMissingTableRef.current = true;
+        setCloudSyncState("local");
+        return;
+      }
+      if (res.status === "ok" && res.save) {
+        const merged = mergeKaitenSaves(saveRef.current, res.save, DEFAULT_SAVE);
+        writeLocalJson(storageKey, merged);
+        saveRef.current = merged;
+        setSave(merged);
+        setCloudSyncState("synced");
+        // Push back merged progress if local had newer XP/served/upgrades than cloud
+        if (
+          (merged.xp || 0) > (res.save.xp || 0) ||
+          (merged.totalServed || 0) > (res.save.totalServed || 0) ||
+          (merged.yen || 0) !== (res.save.yen || 0)
+        ) {
+          void upsertKaitenCloudSave(userId, merged);
+        }
+      } else if (res.status === "empty") {
+        // First time syncing this account -> seed cloud with current local progress!
+        if ((saveRef.current?.xp || 0) > 0 || (saveRef.current?.totalServed || 0) > 0 || (saveRef.current?.yen || 0) > 0) {
+          upsertKaitenCloudSave(userId, saveRef.current).then((up) => {
+            if (!cancelled) setCloudSyncState(up.status === "ok" ? "synced" : "local");
+          });
+        } else {
+          setCloudSyncState("synced");
+        }
+      } else {
+        setCloudSyncState("local");
+      }
     });
-  }, [storageKey]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey, userId]);
 
   const rankInfo = useMemo(() => getKaitenRankForXp(save?.xp || 0), [save?.xp]);
   const unlockedTier = rankInfo.current.tier || 1;
@@ -372,15 +445,47 @@ export default function SushiGame({
     return map;
   }, [wordPool]);
 
+  const flushCloudSave = useCallback(
+    (explicitSave = null) => {
+      window.clearTimeout(cloudPushTimerRef.current);
+      if (!isValidSupabaseUserId(userId) || cloudMissingTableRef.current) return;
+      const target = explicitSave || saveRef.current;
+      if (!target) return;
+      setCloudSyncState("syncing");
+      upsertKaitenCloudSave(userId, target).then((res) => {
+        if (res.status === "missing_table") {
+          cloudMissingTableRef.current = true;
+          setCloudSyncState("local");
+        } else if (res.status === "ok") {
+          setCloudSyncState("synced");
+        } else {
+          setCloudSyncState("local");
+        }
+      });
+    },
+    [userId],
+  );
+
   const persistSave = useCallback(
-    (updater) => {
+    (updater, { immediateCloud = false } = {}) => {
       setSave((prev) => {
         const next = updater(prev);
         writeLocalJson(storageKey, next);
+        saveRef.current = next;
+        if (isValidSupabaseUserId(userId) && !cloudMissingTableRef.current) {
+          window.clearTimeout(cloudPushTimerRef.current);
+          if (immediateCloud) {
+            flushCloudSave(next);
+          } else {
+            cloudPushTimerRef.current = window.setTimeout(() => {
+              flushCloudSave(saveRef.current);
+            }, 1100);
+          }
+        }
         return next;
       });
     },
-    [storageKey],
+    [flushCloudSave, storageKey, userId],
   );
 
   const toggleSfx = useCallback(() => {
@@ -451,9 +556,52 @@ export default function SushiGame({
   );
 
   const pickNextOrder = useCallback(
-    (avoidWord = "") => {
+    (avoidWord = "", { nextPlateIndex = 0, allowOmakase = false } = {}) => {
       const missedMap = saveRef.current?.missed || {};
       const sourcePool = wordPool;
+      const vipChar = KAITEN_CHARACTERS.find((c) => c.isVip) || KAITEN_CHARACTERS[0];
+
+      // Helper to pick a clean unique word not in `excludedSet`
+      const pickUniqueWord = (excludedSet) => {
+        for (let tries = 0; tries < 10; tries += 1) {
+          const cand = pickRandom(sourcePool);
+          if (cand && !excludedSet.has(cand.word)) {
+            excludedSet.add(cand.word);
+            return cand;
+          }
+        }
+        return sanitizeKaitenWordEntry(KAITEN_VOCAB[0]) || KAITEN_VOCAB[0];
+      };
+
+      // BOSS RUSH: Chef Moreau's 3-Word Omakase Critique Wave!
+      // Triggers every 10th plate in Endless, or once during the final 15s of Timed Rush!
+      const isEndlessBoss = allowOmakase && gameMode === "endless" && nextPlateIndex > 0 && nextPlateIndex % 10 === 0;
+      const isRushBoss =
+        allowOmakase &&
+        gameMode === "rush" &&
+        timeLeftRef.current <= 15 &&
+        !omakaseRushTriggeredRef.current;
+
+      if (isEndlessBoss || isRushBoss) {
+        if (isRushBoss) omakaseRushTriggeredRef.current = true;
+        const used = new Set(avoidWord ? [avoidWord] : []);
+        const courses = [pickUniqueWord(used), pickUniqueWord(used), pickUniqueWord(used)];
+        playOmakaseWaveSfx();
+        setPortraitEating(false);
+        impatientNotifiedRef.current = false;
+        return {
+          ...courses[0],
+          id: `omakase_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          orderType: "read",
+          promptLine: courses[0].word,
+          isVip: true,
+          isOmakase: true,
+          omakaseCourses: courses,
+          omakaseStep: 0,
+          character: vipChar,
+          sushiIndex: 0,
+        };
+      }
 
       // In-shift SRS retry queue: missed words come back 2-3 orders later so you nail them!
       let chosen = null;
@@ -485,7 +633,6 @@ export default function SushiGame({
       const catLv = Number(upgradesRef.current?.cat || 0);
       const isVip = Math.random() < 0.15 + catLv * 0.035;
       const regularChars = KAITEN_CHARACTERS.filter((c) => !c.isVip);
-      const vipChar = KAITEN_CHARACTERS.find((c) => c.isVip) || KAITEN_CHARACTERS[0];
       const character = isVip ? vipChar : pickRandom(regularChars);
 
       if (isVip) playVipBell();
@@ -498,16 +645,21 @@ export default function SushiGame({
         orderType: "read",
         promptLine: chosen.word,
         isVip,
+        isOmakase: false,
         character,
         sushiIndex: Math.floor(Math.random() * 6),
       };
     },
-    [wordPool],
+    [gameMode, wordPool],
   );
 
   const getOrderDurationMs = useCallback(
     (order) => {
       const kettleLv = Number(upgradesRef.current?.kettle || 0);
+      if (order?.isOmakase) {
+        // Generous 24s boss platter timer (+kettle bonus), also topped up on each course served!
+        return (24000 + kettleLv * 2200) * (feverActive ? 1.25 : 1);
+      }
       let ms = BASE_ORDER_TIME_MS + kettleLv * 1800;
       if (order?.isVip) ms *= 0.9;
       if (feverActive) ms *= 1.35;
@@ -537,10 +689,13 @@ export default function SushiGame({
     window.clearTimeout(feverTimerRef.current);
     setFeverActive(false);
     setVoiceState("idle");
-    persistSave((prev) => ({
-      ...prev,
-      shiftsCompleted: (prev.shiftsCompleted || 0) + 1,
-    }));
+    persistSave(
+      (prev) => ({
+        ...prev,
+        shiftsCompleted: (prev.shiftsCompleted || 0) + 1,
+      }),
+      { immediateCloud: true },
+    );
     flushReadingWords();
   }, [flushReadingWords, persistSave, stopRecording]);
 
@@ -614,9 +769,18 @@ export default function SushiGame({
       const nextCombo = combo + 1;
       const isFast = orderProgress >= 72;
       const isComboMilestone = nextCombo > 0 && nextCombo % 5 === 0;
-      playServeChime(nextCombo, order.isVip, isFast);
-      if (isComboMilestone) {
-        window.setTimeout(() => playComboMilestoneSfx(nextCombo), 90);
+      const isOmakase = Boolean(order.isOmakase && Array.isArray(order.omakaseCourses));
+      const omakaseStep = isOmakase ? Number(order.omakaseStep || 0) : 0;
+      const isOmakaseStepMid = isOmakase && omakaseStep < order.omakaseCourses.length - 1;
+      const isOmakaseClear = isOmakase && omakaseStep >= order.omakaseCourses.length - 1;
+
+      if (isOmakaseClear) {
+        playOmakasePerfectSfx();
+      } else {
+        playServeChime(nextCombo, order.isVip || isOmakase, isFast || isOmakase);
+        if (isComboMilestone) {
+          window.setTimeout(() => playComboMilestoneSfx(nextCombo), 90);
+        }
       }
 
       const knifeLv = Number(upgradesRef.current?.knife || 0);
@@ -624,12 +788,14 @@ export default function SushiGame({
       const catLv = Number(upgradesRef.current?.cat || 0);
       const charId = order.character?.id || "shiba";
       const prevHeartPts = Number(saveRef.current?.friendship?.[charId] || 0);
+      const heartGain = isOmakaseClear ? 3 : order.isVip ? 2 : 1;
       const heartLv = getHeartLevel(prevHeartPts);
-      const nextHeartLv = getHeartLevel(prevHeartPts + (order.isVip ? 2 : 1));
+      const nextHeartLv = getHeartLevel(prevHeartPts + heartGain);
       const heartMult = 1 + (heartLv - 1) * 0.1;
 
       const baseYen = 160 + Math.min(360, combo * 45);
-      const vipMult = order.isVip ? 3 : 1;
+      // Completing Chef Moreau's 3-word Omakase Platter pays a massive 5x ¥ & 5x XP!
+      const vipMult = isOmakaseClear ? 5 : isOmakaseStepMid ? 1.5 : order.isVip ? 3 : 1;
       const feverMult = feverActive ? 2 : 1;
       const lastOrderMult = lastOrderActive ? 2 : 1;
       const wasabiMult = wasabiCharges > 0 ? 2 : 1;
@@ -641,28 +807,54 @@ export default function SushiGame({
       const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * fastMult * knifeMult * heartMult) + milestoneYen;
       const earnedXp = Math.round((22 + Math.min(30, combo * 3)) * vipMult * feverMult * lastOrderMult * fastMult * beltMult);
 
-      if (wasabiCharges > 0) setWasabiCharges((c) => Math.max(0, c - 1));
+      if (wasabiCharges > 0 && !isOmakaseStepMid) setWasabiCharges((c) => Math.max(0, c - 1));
 
-      if (isComboMilestone) {
+      if (isOmakaseClear) {
+        triggerBanner(`★★★ OMAKASE PERFECT! 5× +¥${earnedYen}`);
+      } else if (isOmakaseStepMid) {
+        triggerBanner(`★ COURSE ${omakaseStep + 1}/3 SERVED!`);
+      } else if (isComboMilestone) {
         triggerBanner(`🔥 ${nextCombo}× COMBO! +¥${milestoneYen}`);
       } else if (nextHeartLv > heartLv) {
         playHeartUpSfx();
         triggerBanner(`♥ ${order.character?.jpName || "Regular"} Lv.${nextHeartLv}! +10% tips`);
       }
 
-      setCanvasEvent({
-        id: `ev_${Date.now()}`,
-        type: "serve",
-        sushiIndex: order.sushiIndex,
-        isVip: order.isVip || isComboMilestone,
-        text: `${order.isVip ? "VIP " : isFast ? "⚡ " : ""}+¥${earnedYen}`,
-      });
+      if (isOmakaseClear) {
+        setCanvasEvent({
+          id: `ev_${Date.now()}`,
+          type: "omakase_clear",
+          sushiIndex: order.sushiIndex,
+          isVip: true,
+          text: `5× OMAKASE +¥${earnedYen}`,
+        });
+      } else if (isOmakaseStepMid) {
+        setCanvasEvent({
+          id: `ev_${Date.now()}`,
+          type: "omakase_step",
+          sushiIndex: (order.sushiIndex + omakaseStep) % 6,
+          isVip: true,
+          text: `COURSE ${omakaseStep + 1}/3 ★`,
+        });
+      } else {
+        setCanvasEvent({
+          id: `ev_${Date.now()}`,
+          type: "serve",
+          sushiIndex: order.sushiIndex,
+          isVip: order.isVip || isComboMilestone,
+          text: `${order.isVip ? "VIP " : isFast ? "⚡ " : ""}+¥${earnedYen}`,
+        });
+      }
 
       setPortraitEating(true);
 
-      // Single clean studio VOICEVOX voice reaction (playBakedVoice always interrupts previous!)
+      // Single clean studio voice reaction (playBakedVoice always interrupts previous!)
       if (!sfxOff && inputMode !== "voice") {
-        if (nextCombo > 0 && nextCombo % 5 === 0) {
+        if (isOmakaseClear) {
+          void playBakedVoice("cust-saikou", { volume: 0.92 });
+        } else if (isOmakaseStepMid) {
+          void playBakedVoice("chef-omachi", { volume: 0.85 });
+        } else if (nextCombo > 0 && nextCombo % 5 === 0) {
           void playBakedVoice("chef-yosha", { volume: 0.85 });
         } else if (nextCombo % 2 === 1) {
           void playBakedVoice("chef-omachi", { volume: 0.82 });
@@ -758,9 +950,12 @@ export default function SushiGame({
         }
         const nextFriendship = {
           ...(prev.friendship || {}),
-          [charId]: (prev.friendship?.[charId] || 0) + (order.isVip ? 2 : 1),
+          [charId]: (prev.friendship?.[charId] || 0) + heartGain,
         };
-        const nextStar = Math.min(5.0, Math.round(((prev.starRating || 1.0) + (order.isVip ? 0.08 : 0.02)) * 100) / 100);
+        const nextStar = Math.min(
+          5.0,
+          Math.round(((prev.starRating || 1.0) + (isOmakaseClear ? 0.15 : order.isVip ? 0.08 : 0.02)) * 100) / 100,
+        );
         return {
           ...prev,
           xp: (prev.xp || 0) + earnedXp + bountyXp,
@@ -787,7 +982,33 @@ export default function SushiGame({
         return;
       }
 
-      const next = pickNextOrder(order.word);
+      // If mid-way through Chef Moreau's 3-word Omakase Platter, advance to the next course smoothly!
+      if (isOmakaseStepMid) {
+        const nextStep = omakaseStep + 1;
+        const nextCourse = order.omakaseCourses[nextStep];
+        setCurrentOrder({
+          ...order,
+          ...nextCourse,
+          id: `${order.id}_c${nextStep}`,
+          promptLine: nextCourse.word,
+          omakaseStep: nextStep,
+          sushiIndex: nextStep % 6,
+        });
+        // Grant a crisp +35% patience top-up so each course feels electric and winnable!
+        const dur = getOrderDurationMs(order);
+        orderStartedAtRef.current = Math.min(performance.now(), orderStartedAtRef.current + dur * 0.35);
+        setInputValue("");
+        setVoiceHeard("");
+        if (inputMode === "type" && useSystemKeyboard) {
+          window.setTimeout(() => inputRef.current?.focus?.(), 40);
+        }
+        return;
+      }
+
+      const next = pickNextOrder(order.word, { nextPlateIndex: nextServed + 1, allowOmakase: true });
+      if (next.isOmakase) {
+        triggerBanner("★ OMAKASE CRITIQUE · 3-COURSE 5×!");
+      }
       setCurrentOrder(next);
       orderStartedAtRef.current = performance.now();
       setOrderProgress(100);
@@ -802,6 +1023,7 @@ export default function SushiGame({
       feverActive,
       finishGame,
       gameMode,
+      getOrderDurationMs,
       inputMode,
       lastOrderActive,
       orderProgress,
@@ -1039,14 +1261,17 @@ export default function SushiGame({
     }
     unlockAudio();
     playPurchaseSfx();
-    persistSave((prev) => ({
-      ...prev,
-      yen: Math.max(0, (prev.yen || 0) - cost),
-      upgrades: {
-        ...(prev.upgrades || DEFAULT_SAVE.upgrades),
-        [upg.key]: curLv + 1,
-      },
-    }));
+    persistSave(
+      (prev) => ({
+        ...prev,
+        yen: Math.max(0, (prev.yen || 0) - cost),
+        upgrades: {
+          ...(prev.upgrades || DEFAULT_SAVE.upgrades),
+          [upg.key]: curLv + 1,
+        },
+      }),
+      { immediateCloud: true },
+    );
     onNotify?.(`${upg.name} → Lv.${curLv + 1}`);
   }
 
@@ -1097,7 +1322,10 @@ export default function SushiGame({
     retryQueueRef.current = [];
     impatientNotifiedRef.current = false;
     lastOrderAnnouncedRef.current = false;
-    const first = pickNextOrder("");
+    omakaseRushTriggeredRef.current = false;
+    timeLeftRef.current = 75;
+    servedCountRef.current = 0;
+    const first = pickNextOrder("", { nextPlateIndex: 1, allowOmakase: false });
     setCurrentOrder(first);
     orderStartedAtRef.current = performance.now();
     sessionStartRef.current = Date.now();
@@ -1110,6 +1338,7 @@ export default function SushiGame({
   function exitFullscreen() {
     voiceSessionRef.current += 1;
     flushReadingWords();
+    flushCloudSave();
     stopIzakayaBgm();
     stopCharacterVoice();
     stopBakedVoices();
@@ -1126,6 +1355,9 @@ export default function SushiGame({
     if (status !== "playing" || gameMode !== "rush") return undefined;
     const id = window.setInterval(() => {
       setTimeLeft((t) => {
+        if (t === 16 && !omakaseRushTriggeredRef.current) {
+          triggerBanner("★ OMAKASE CRITIQUE NEXT PLATE!");
+        }
         if (t <= 11 && !lastOrderAnnouncedRef.current) {
           lastOrderAnnouncedRef.current = true;
           setLastOrderActive(true);
@@ -1143,7 +1375,7 @@ export default function SushiGame({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [finishGame, gameMode, inputMode, sfxOff, status]);
+  }, [finishGame, gameMode, inputMode, sfxOff, status, triggerBanner]);
 
   useEffect(() => {
     if (status !== "playing" || !currentOrder) return undefined;
@@ -1175,6 +1407,7 @@ export default function SushiGame({
       stopRecording(true);
       window.clearTimeout(feverTimerRef.current);
       window.clearTimeout(milestoneTimerRef.current);
+      window.clearTimeout(cloudPushTimerRef.current);
     },
     [stopRecording],
   );
@@ -1352,10 +1585,22 @@ export default function SushiGame({
           </div>
         </div>
 
-        {/* Slim XP Progress Bar (Lv.1-50) */}
+        {/* Slim XP Progress Bar (Lv.1-50) + subtle cloud sync status */}
         <div style={{ display: "grid", gap: "3px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-            <span>Lv.{rankInfo.current.level}/50 · {(save?.xp || 0).toLocaleString()} XP</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+              Lv.{rankInfo.current.level}/50 · {(save?.xp || 0).toLocaleString()} XP
+              {cloudSyncState === "synced" && (
+                <span title="Synced to Supabase cloud" style={{ display: "inline-flex", alignItems: "center", color: "var(--k-emerald)" }}>
+                  <Cloud size={11} />
+                </span>
+              )}
+              {cloudSyncState === "syncing" && (
+                <span title="Syncing to cloud…" style={{ display: "inline-flex", alignItems: "center", opacity: 0.7 }}>
+                  <Loader2 size={10} className="animate-spin" />
+                </span>
+              )}
+            </span>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {rankInfo.next ? `${xpToNext.toLocaleString()} XP to Lv.${rankInfo.next.level}` : "MAX RANK"}
             </span>
@@ -1373,12 +1618,8 @@ export default function SushiGame({
           </div>
         </div>
 
-        {/* FULL UNCROPPED 224x192 SEASONAL TOKYO EXTERIOR (Exact aspect ratio — zero roof cutoff, zero overlay pill!) */}
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.99 }}
-          onClick={handleEnterRestaurant}
-          aria-label="Enter Kaiten Kotoba"
+        {/* FULL UNCROPPED 224x192 INTERACTIVE SEASONAL TOKYO EXTERIOR */}
+        <div
           style={{
             position: "relative",
             width: "100%",
@@ -1387,7 +1628,6 @@ export default function SushiGame({
             borderRadius: "16px",
             border: "1px solid var(--k-border-strong)",
             overflow: "hidden",
-            cursor: "pointer",
             margin: 0,
             display: "block",
             background: "#120c18",
@@ -1400,9 +1640,11 @@ export default function SushiGame({
               opening={doorOpening}
               chefLevel={rankInfo.current.level}
               upgrades={save?.upgrades}
+              sfxOff={sfxOff}
+              onEnterRestaurant={handleEnterRestaurant}
             />
           </div>
-        </motion.button>
+        </div>
 
         {/* Clean Daily Bounties (Single check on complete, zero redundant "Claimed" text!) */}
         {(() => {
@@ -1962,6 +2204,7 @@ export default function SushiGame({
                 orderProgress={orderProgress}
                 feverActive={feverActive}
                 lastOrderActive={lastOrderActive}
+                omakaseActive={Boolean(currentOrder?.isOmakase)}
                 timeMode={exteriorPreviewMode}
                 isPlaying={status === "playing"}
                 chefLevel={rankInfo.current.level}
@@ -1969,6 +2212,31 @@ export default function SushiGame({
                 typingPulse={typingPulse}
                 eventSignal={canvasEvent}
               />
+
+              {/* OMAKASE CRITIQUE BOSS WAVE SPOTLIGHT BANNER */}
+              {currentOrder?.isOmakase && status === "playing" && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "46px",
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    padding: "3px 11px",
+                    borderRadius: "999px",
+                    background: "linear-gradient(90deg, #b45309, #f59e0b, #b45309)",
+                    border: "1.5px solid #fef08a",
+                    color: "#fffbeb",
+                    fontSize: "10.5px",
+                    fontWeight: 900,
+                    letterSpacing: "0.08em",
+                    zIndex: 6,
+                    whiteSpace: "nowrap",
+                    boxShadow: "0 4px 16px rgba(245,158,11,0.58)",
+                  }}
+                >
+                  ★★★ OMAKASE CRITIQUE · 5× ¥ &amp; XP
+                </div>
+              )}
 
               {/* Celebratory Combo Milestone / Heart-Up / Bounty Banner */}
               <AnimatePresence>
@@ -1981,7 +2249,7 @@ export default function SushiGame({
                     transition={{ type: "spring", stiffness: 420, damping: 24 }}
                     style={{
                       position: "absolute",
-                      top: lastOrderActive ? "74px" : "48px",
+                      top: currentOrder?.isOmakase || lastOrderActive ? "74px" : "48px",
                       left: "50%",
                       transform: "translateX(-50%)",
                       padding: "4px 12px",
@@ -2004,7 +2272,7 @@ export default function SushiGame({
               </AnimatePresence>
 
               {/* LAST ORDER! Final 10s Banner */}
-              {lastOrderActive && status === "playing" && (
+              {lastOrderActive && !currentOrder?.isOmakase && status === "playing" && (
                 <div
                   style={{
                     position: "absolute",
@@ -2228,18 +2496,70 @@ export default function SushiGame({
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ duration: 0.16 }}
                       style={{
-                        background: currentOrder.isVip
-                          ? "linear-gradient(135deg, #fef3c7, #fde68a)"
-                          : "linear-gradient(135deg, #fffbeb, #fef3c7)",
-                        color: "#0f172a",
+                        background: currentOrder.isOmakase
+                          ? "linear-gradient(135deg, #2b1808, #451a03 55%, #271307)"
+                          : currentOrder.isVip
+                            ? "linear-gradient(135deg, #fef3c7, #fde68a)"
+                            : "linear-gradient(135deg, #fffbeb, #fef3c7)",
+                        color: currentOrder.isOmakase ? "#fffbeb" : "#0f172a",
                         borderRadius: "16px",
-                        border: currentOrder.isVip ? "2px solid #f59e0b" : "2px solid #b45309",
-                        boxShadow: "0 8px 22px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.8)",
+                        border: currentOrder.isOmakase
+                          ? "2px solid #fbbf24"
+                          : currentOrder.isVip
+                            ? "2px solid #f59e0b"
+                            : "2px solid #b45309",
+                        boxShadow: currentOrder.isOmakase
+                          ? "0 0 24px rgba(251,191,36,0.35), 0 8px 22px rgba(0,0,0,0.45), inset 0 1px 0 rgba(254,240,138,0.4)"
+                          : "0 8px 22px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.8)",
                         padding: "8px 10px",
                         display: "grid",
                         gap: "6px",
                       }}
                     >
+                      {/* 3-Course Omakase Critique Progress Strip */}
+                      {currentOrder.isOmakase && Array.isArray(currentOrder.omakaseCourses) && (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "6px",
+                            paddingBottom: "4px",
+                            borderBottom: "1px solid rgba(251,191,36,0.28)",
+                          }}
+                        >
+                          <span style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.08em", color: "#fde047", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            <Crown size={12} /> OMAKASE PLATTER
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                            {currentOrder.omakaseCourses.map((_, idx) => {
+                              const step = currentOrder.omakaseStep || 0;
+                              const done = idx < step;
+                              const active = idx === step;
+                              return (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    padding: "1px 7px",
+                                    borderRadius: "999px",
+                                    fontSize: "10px",
+                                    fontWeight: 900,
+                                    background: done
+                                      ? "#10b981"
+                                      : active
+                                        ? "#fbbf24"
+                                        : "rgba(255,255,255,0.12)",
+                                    color: done ? "#ffffff" : active ? "#1c1917" : "rgba(254,243,199,0.65)",
+                                  }}
+                                >
+                                  {done ? "✓" : `${idx + 1}/3`}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       <div style={{ display: "grid", gridTemplateColumns: "62px minmax(0, 1fr) 54px", alignItems: "center", gap: "8px" }}>
                         {/* Stardew-Style Detailed Character Portrait Frame */}
                         <div style={{ display: "grid", justifyItems: "center", gap: "2px" }}>
@@ -2257,7 +2577,7 @@ export default function SushiGame({
                                 : orderProgress < 30
                                   ? "linear-gradient(145deg, #fee2e2, #fecaca)"
                                   : "linear-gradient(145deg, #fde68a, #f59e0b33)",
-                              border: `2.5px solid ${portraitEating ? "#10b981" : orderProgress < 30 ? "#ef4444" : "#92400e"}`,
+                              border: `2.5px solid ${portraitEating ? "#10b981" : orderProgress < 30 ? "#ef4444" : currentOrder.isOmakase ? "#fbbf24" : "#92400e"}`,
                               boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.65)",
                               overflow: "hidden",
                               display: "grid",
@@ -2271,7 +2591,7 @@ export default function SushiGame({
                               style={{ ...PIXEL_IMG_STYLE, width: "54px", height: "54px", objectFit: "contain" }}
                             />
                           </motion.div>
-                          <span style={{ fontSize: "9.5px", fontWeight: 900, color: "#92400e", lineHeight: 1, display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                          <span style={{ fontSize: "9.5px", fontWeight: 900, color: currentOrder.isOmakase ? "#fde68a" : "#92400e", lineHeight: 1, display: "inline-flex", alignItems: "center", gap: "2px" }}>
                             <Heart size={8} fill="#e11d48" color="#e11d48" />
                             {getHeartLevel(save?.friendship?.[currentOrder.character?.id] || 0)}
                           </span>
@@ -2279,16 +2599,20 @@ export default function SushiGame({
 
                         {/* Center Kanji Order + Stardew Dialogue Line */}
                         <div style={{ textAlign: "center", minWidth: 0 }}>
-                          <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10.5px", fontWeight: 900, color: "#b45309" }}>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10.5px", fontWeight: 900, color: currentOrder.isOmakase ? "#fde047" : "#b45309" }}>
                             {currentOrder.isVip && <PixelVipCrownIcon size={13} />}
                             <span>{currentOrder.character?.jpName}</span>
-                            {currentOrder.isVip && <span>· VIP 3×</span>}
+                            {currentOrder.isOmakase ? (
+                              <span>· 5× CRITIQUE</span>
+                            ) : currentOrder.isVip ? (
+                              <span>· VIP 3×</span>
+                            ) : null}
                           </div>
-                          <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all" }}>
+                          <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all", color: currentOrder.isOmakase ? "#fef08a" : "inherit" }}>
                             {currentOrder.word}
                           </div>
                           {hintRevealed && (
-                            <div style={{ fontSize: "12px", fontWeight: 800, color: "#e11d48", marginTop: "2px" }}>
+                            <div style={{ fontSize: "12px", fontWeight: 800, color: currentOrder.isOmakase ? "#fda4af" : "#e11d48", marginTop: "2px" }}>
                               {currentOrder.reading} — {currentOrder.meaning}
                             </div>
                           )}
@@ -2302,7 +2626,11 @@ export default function SushiGame({
                             width: "52px",
                             height: "52px",
                             borderRadius: "12px",
-                            background: currentOrder.isVip ? "rgba(245,158,11,0.22)" : "rgba(15,23,42,0.08)",
+                            background: currentOrder.isOmakase
+                              ? "rgba(251,191,36,0.22)"
+                              : currentOrder.isVip
+                                ? "rgba(245,158,11,0.22)"
+                                : "rgba(15,23,42,0.08)",
                             border: currentOrder.isVip ? "1.5px solid #f59e0b" : "1.5px solid rgba(180,83,9,0.25)",
                             display: "grid",
                             placeItems: "center",
@@ -2318,12 +2646,12 @@ export default function SushiGame({
                       </div>
 
                       {/* Order Patience Bar */}
-                      <div style={{ height: "5px", borderRadius: "999px", background: "rgba(180,83,9,0.2)", overflow: "hidden" }}>
+                      <div style={{ height: "5px", borderRadius: "999px", background: currentOrder.isOmakase ? "rgba(251,191,36,0.22)" : "rgba(180,83,9,0.2)", overflow: "hidden" }}>
                         <div
                           style={{
                             height: "100%",
                             width: `${orderProgress}%`,
-                            background: orderProgress > 35 ? "#10b981" : "#e11d48",
+                            background: orderProgress > 35 ? (currentOrder.isOmakase ? "#fbbf24" : "#10b981") : "#e11d48",
                             transition: "width 75ms linear",
                           }}
                         />

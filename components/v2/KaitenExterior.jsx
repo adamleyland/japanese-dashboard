@@ -1,11 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  playBikeBellSfx,
+  playCatMeowSfx,
+  playCustomerReactionVoice,
+  playVendingClunkSfx,
+  unlockAudio,
+} from "@/lib/sushiAudio";
 
 // Pixel-Locked 4-Season Day/Night Animated Tokyo Sushi Shop Diorama (224x192 native pixel art)
 // Crisp Retina HTML/CSS Japanese speech-bubble overlay (never blurry low-res canvas text!),
 // real Retro Diffusion chibi Tokyo cyclist, 6 visual shop tiers + purchased gear on display,
-// and lively pedestrians inspecting the menu, buying drinks from the vending machine, and entering!
+// interactive taps (tabby cat meow + hearts, vending machine drink drop, walking regulars greet, cyclist bell),
+// and lively pedestrians inspecting the menu, buying drinks, and entering!
 
 const LOGICAL_W = 224;
 const LOGICAL_H = 192;
@@ -27,6 +35,22 @@ const MENU_LINES = ["マグロ食べたい", "今日のネタは？", "おいし
 const VENDING_LINES = ["お茶買おう", "ガチャン！", "冷たくてうまい", "よし、一息！"];
 const ENTER_LINES = ["おじゃまします", "大将〜！", "一杯いこう", "楽しみ！"];
 const CAT_LINES = ["かわいい〜", "いい子だね"];
+const CAT_TAP_LINES = ["にゃ〜ん♪", "ごろごろ…", "マグロちょうだい！", "なでて〜♪"];
+const VENDING_TAP_DRINKS = [
+  { color: "#22c55e", label: "ガチャン！冷たい緑茶" },
+  { color: "#38bdf8", label: "シュワッ！ラムネ" },
+  { color: "#f59e0b", label: "あたり！もう一本♪" },
+  { color: "#fb7185", label: "キンキン！桃ソーダ" },
+];
+const CYCLIST_TAP_LINES = ["チリンチリン！", "おつかれ〜！", "いい匂いだね！"];
+const CHAR_GREET_LINES = {
+  salaryman: ["お疲れさま、大将！", "今日も一杯いこう！"],
+  shiba: ["わん！大将〜！", "お寿司まだかなわん♪"],
+  gamer: ["やっほー！腹ペコ〜", "神寿司たのしみ！"],
+  granny: ["あら、こんばんは♪", "今夜もいい香りね"],
+  sumo: ["どすこい！大将！", "十皿食べるぞー！"],
+  vip: ["今夜も期待しているよ", "腕前を拝見しよう"],
+};
 
 const REAL_LANTERNS = [
   { x: 163, y: 60, r: 22, color: "251, 191, 36" },
@@ -77,12 +101,15 @@ export default function KaitenExterior({
   opening = false,
   chefLevel = 1,
   upgrades = {},
+  sfxOff = false,
+  onEnterRestaurant = null,
 }) {
   const canvasRef = useRef(null);
   const modeRef = useRef(forceMode);
   const seasonRef = useRef(forceSeason || getCurrentSeason());
   const openingRef = useRef(opening);
-  const metaRef = useRef({ chefLevel, upgrades });
+  const metaRef = useRef({ chefLevel, upgrades, sfxOff });
+  const simRef = useRef(null);
   const [bubbles, setBubbles] = useState([]);
 
   useEffect(() => {
@@ -98,8 +125,8 @@ export default function KaitenExterior({
   }, [opening]);
 
   useEffect(() => {
-    metaRef.current = { chefLevel, upgrades };
-  }, [chefLevel, upgrades]);
+    metaRef.current = { chefLevel, upgrades, sfxOff };
+  }, [chefLevel, upgrades, sfxOff]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -214,8 +241,17 @@ export default function KaitenExterior({
       cooldown: 4.0,
     };
 
-    let vendingFlashTimer = 0;
-    let catHeartTimer = 0;
+    const fx = {
+      vendingFlashTimer: 0,
+      catHeartTimer: 0,
+      floatingHearts: [],
+      vendingCans: [],
+      extraBubbles: [],
+      tapRipples: [],
+      bubbleSeq: 1000,
+    };
+    simRef.current = { walkers, cyclist, fx };
+
     let time = 0;
     let doorOpenAmt = 0;
     let lastTs = performance.now();
@@ -272,8 +308,44 @@ export default function KaitenExterior({
       lastTs = now;
       time += dt;
 
-      if (vendingFlashTimer > 0) vendingFlashTimer = Math.max(0, vendingFlashTimer - dt);
-      if (catHeartTimer > 0) catHeartTimer = Math.max(0, catHeartTimer - dt);
+      if (fx.vendingFlashTimer > 0) fx.vendingFlashTimer = Math.max(0, fx.vendingFlashTimer - dt);
+      if (fx.catHeartTimer > 0) fx.catHeartTimer = Math.max(0, fx.catHeartTimer - dt);
+
+      for (let i = fx.floatingHearts.length - 1; i >= 0; i -= 1) {
+        const h = fx.floatingHearts[i];
+        h.y += h.vy * dt;
+        h.x += Math.sin(time * 7 + h.phase) * 5 * dt;
+        h.life -= dt;
+        if (h.life <= 0) fx.floatingHearts.splice(i, 1);
+      }
+      for (let i = fx.vendingCans.length - 1; i >= 0; i -= 1) {
+        const c = fx.vendingCans[i];
+        c.vy += 120 * dt;
+        c.y += c.vy * dt;
+        c.x += c.vx * dt;
+        if (c.y >= 173) {
+          c.y = 173;
+          c.vy = -Math.abs(c.vy) * 0.42;
+          c.vx *= 0.72;
+        }
+        c.life -= dt;
+        if (c.life <= 0) fx.vendingCans.splice(i, 1);
+      }
+      for (let i = fx.extraBubbles.length - 1; i >= 0; i -= 1) {
+        const eb = fx.extraBubbles[i];
+        if (eb.trackCyclist && cyclist.active) {
+          eb.x = cyclist.x;
+          eb.y = cyclist.y - 34;
+        }
+        eb.life -= dt;
+        if (eb.life <= 0) fx.extraBubbles.splice(i, 1);
+      }
+      for (let i = fx.tapRipples.length - 1; i >= 0; i -= 1) {
+        const tr = fx.tapRipples[i];
+        tr.r += dt * 28;
+        tr.life -= dt * 2.4;
+        if (tr.life <= 0) fx.tapRipples.splice(i, 1);
+      }
 
       const { chefLevel: lv, upgrades: upg } = metaRef.current;
       const night = modeRef.current ? modeRef.current === "night" : false;
@@ -347,6 +419,11 @@ export default function KaitenExterior({
           w.bubbleTimer -= dt;
           if (w.bubbleTimer <= 0) w.bubble = "";
         }
+        if (w.hopTimer > 0) w.hopTimer = Math.max(0, w.hopTimer - dt);
+        if (w.greetTimer > 0) {
+          w.greetTimer -= dt;
+          continue;
+        }
 
         if (w.state === "toMenu" || w.state === "toVending" || w.state === "toCat") {
           w.walkTimer += dt * 6.2;
@@ -364,13 +441,13 @@ export default function KaitenExterior({
             w.pauseTimer = 2.5;
             w.bubble = pick(VENDING_LINES);
             w.bubbleTimer = 2.3;
-            vendingFlashTimer = 1.6;
+            fx.vendingFlashTimer = 1.6;
           } else {
             w.state = "petCat";
             w.pauseTimer = 2.2;
             w.bubble = pick(CAT_LINES);
             w.bubbleTimer = 2.0;
-            catHeartTimer = 1.8;
+            fx.catHeartTimer = 1.8;
           }
         } else if (w.state === "readMenu") {
           w.pauseTimer -= dt;
@@ -420,15 +497,22 @@ export default function KaitenExterior({
       // Sync crisp Retina DOM dialogue bubbles at ~12Hz (only triggers React update when bubbles change!)
       if (now - lastBubbleSync > 85) {
         lastBubbleSync = now;
-        const activeBubbles = walkers
+        const walkerBubbles = walkers
           .filter((w) => w.bubble && w.alpha > 0.55)
           .slice(0, 2)
           .map((w) => ({
             id: w.id,
             text: w.bubble,
-            leftPct: Math.max(15, Math.min(85, Math.round((w.x / LOGICAL_W) * 1000) / 10)),
-            topPct: Math.max(12, Math.min(76, Math.round(((w.y - 34) / LOGICAL_H) * 1000) / 10)),
+            leftPct: Math.max(16, Math.min(84, Math.round((w.x / LOGICAL_W) * 1000) / 10)),
+            topPct: Math.max(12, Math.min(78, Math.round(((w.y - 34) / LOGICAL_H) * 1000) / 10)),
           }));
+        const extraDOM = fx.extraBubbles.slice(-2).map((eb) => ({
+          id: eb.id,
+          text: eb.text,
+          leftPct: Math.max(16, Math.min(84, Math.round((eb.x / LOGICAL_W) * 1000) / 10)),
+          topPct: Math.max(12, Math.min(78, Math.round((eb.y / LOGICAL_H) * 1000) / 10)),
+        }));
+        const activeBubbles = [...walkerBubbles, ...extraDOM].slice(-3);
         const nextKey = activeBubbles.map((b) => `${b.id}:${b.text}:${b.leftPct}:${b.topPct}`).join("|");
         if (nextKey !== lastBubbleKey) {
           lastBubbleKey = nextKey;
@@ -571,12 +655,25 @@ export default function KaitenExterior({
         }
       }
 
-      if (vendingFlashTimer > 0) {
+      if (fx.vendingFlashTimer > 0) {
         const blink = Math.floor(time * 12) % 2 === 0;
         ctx.fillStyle = blink ? "#34d399" : "#fde047";
         ctx.fillRect(175, 152, 4, 2);
         ctx.fillStyle = "#38bdf8";
         ctx.fillRect(166, 165, 5, 3);
+      }
+
+      // Dispensed pixel drink cans tumbling out of the Tokyo vending machine chute!
+      for (const c of fx.vendingCans) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, c.life * 1.4));
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(Math.round(c.x) - 1, Math.round(c.y) - 1, 6, 7);
+        ctx.fillStyle = c.color;
+        ctx.fillRect(Math.round(c.x), Math.round(c.y), 4, 5);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(Math.round(c.x), Math.round(c.y), 4, 1);
+        ctx.restore();
       }
 
       // ===== 6 DISTINCT VISUAL SHOP TIERS =====
@@ -709,8 +806,8 @@ export default function KaitenExterior({
         ctx.fill();
       }
 
-      if (catHeartTimer > 0) {
-        const hy = Math.round(166 - (1.8 - catHeartTimer) * 7);
+      if (fx.catHeartTimer > 0) {
+        const hy = Math.round(166 - (1.8 - fx.catHeartTimer) * 7);
         ctx.fillStyle = "#fb7185";
         ctx.fillRect(204, hy, 2, 2);
         ctx.fillRect(207, hy, 2, 2);
@@ -718,19 +815,37 @@ export default function KaitenExterior({
         ctx.fillRect(205, hy + 4, 3, 1);
       }
 
+      // Interactive tap hearts bursting from the tabby cat!
+      for (const h of fx.floatingHearts) {
+        const hx = Math.round(h.x);
+        const hy = Math.round(h.y);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, h.life));
+        ctx.fillStyle = "#fb7185";
+        ctx.fillRect(hx - 2, hy, 2, 2);
+        ctx.fillRect(hx + 1, hy, 2, 2);
+        ctx.fillRect(hx - 2, hy + 2, 5, 2);
+        ctx.fillRect(hx - 1, hy + 4, 3, 1);
+        ctx.fillStyle = "#ffe4e6";
+        ctx.fillRect(hx - 1, hy + 1, 1, 1);
+        ctx.restore();
+      }
+
       // Draw Guests Walking, Checking Menu, Buying Drinks & Entering!
       const sortedWalkers = [...walkers].sort((a, b) => a.y - b.y);
       for (const w of sortedWalkers) {
         const sheet = imgs.chars[w.charId];
         if (!sheet) continue;
-        const isPaused = w.state === "readMenu" || w.state === "useVending" || w.state === "petCat";
+        const isPaused = w.greetTimer > 0 || w.state === "readMenu" || w.state === "useVending" || w.state === "petCat";
         const col = isPaused ? 1 : Math.floor(w.walkTimer) % 4;
         let row = 1;
-        if (w.state === "entering" || w.state === "readMenu" || w.state === "useVending") row = 0;
+        if (w.greetTimer > 0) row = 2; // Turn to face the player warmly when tapped!
+        else if (w.state === "entering" || w.state === "readMenu" || w.state === "useVending") row = 0;
         else if (w.state === "petCat") row = 1;
         else row = (w.dir || -1) > 0 ? 1 : 3;
 
-        const bob = isPaused ? 0 : Math.abs(Math.sin(w.walkTimer * Math.PI * 0.5)) * 1.2;
+        const hopOff = w.hopTimer > 0 ? Math.sin((w.hopTimer / 0.45) * Math.PI) * 5.5 : 0;
+        const bob = (isPaused ? 0 : Math.abs(Math.sin(w.walkTimer * Math.PI * 0.5)) * 1.2) + hopOff;
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, w.alpha));
         ctx.fillStyle = "rgba(15, 23, 42, 0.42)";
@@ -774,6 +889,18 @@ export default function KaitenExterior({
         }
       }
 
+      // Subtle interactive tap feedback rings
+      for (const tr of fx.tapRipples) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, tr.life * 0.8);
+        ctx.strokeStyle = tr.color || "#fef08a";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(Math.round(tr.x), Math.round(tr.y), tr.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       rafId = window.requestAnimationFrame(step);
     }
 
@@ -784,8 +911,159 @@ export default function KaitenExterior({
     };
   }, []);
 
+  function handleStorefrontClick(e) {
+    const canvas = canvasRef.current;
+    const sim = simRef.current;
+    if (!canvas || !sim) {
+      onEnterRestaurant?.();
+      return;
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) {
+      onEnterRestaurant?.();
+      return;
+    }
+
+    // Account for objectFit: "contain" letterboxing so coordinates match 224x192 pixel-for-pixel!
+    const canvasAspect = LOGICAL_W / LOGICAL_H;
+    const rectAspect = rect.width / rect.height;
+    let drawW = rect.width;
+    let drawH = rect.height;
+    let offsetX = 0;
+    let offsetY = 0;
+    if (rectAspect > canvasAspect) {
+      drawW = rect.height * canvasAspect;
+      offsetX = (rect.width - drawW) / 2;
+    } else {
+      drawH = rect.width / canvasAspect;
+      offsetY = (rect.height - drawH) / 2;
+    }
+
+    const lx = ((e.clientX - rect.left - offsetX) / drawW) * LOGICAL_W;
+    const ly = ((e.clientY - rect.top - offsetY) / drawH) * LOGICAL_H;
+    const { sfxOff: muted } = metaRef.current;
+    const { walkers, cyclist, fx } = sim;
+
+    // 1. Passing Tokyo Cyclist -> bicycle bell chirin-chirin!
+    if (cyclist.active && Math.hypot(lx - cyclist.x, ly - (cyclist.y - 16)) < 22) {
+      e.stopPropagation();
+      unlockAudio();
+      if (!muted) playBikeBellSfx();
+      fx.tapRipples.push({ x: cyclist.x, y: cyclist.y - 14, r: 3, life: 0.7, color: "#38bdf8" });
+      fx.extraBubbles.push({
+        id: fx.bubbleSeq++,
+        text: pick(CYCLIST_TAP_LINES),
+        x: cyclist.x,
+        y: cyclist.y - 34,
+        life: 2.1,
+        trackCyclist: true,
+      });
+      return;
+    }
+
+    // 2. Walking Regular -> pauses, faces you, hops, greets with baked Japanese voice!
+    let tappedWalker = null;
+    let bestDist = 20;
+    for (const w of walkers) {
+      if (w.alpha < 0.5) continue;
+      const d = Math.hypot(lx - w.x, ly - (w.y - 15));
+      if (d < bestDist) {
+        bestDist = d;
+        tappedWalker = w;
+      }
+    }
+    if (tappedWalker) {
+      e.stopPropagation();
+      unlockAudio();
+      tappedWalker.greetTimer = 1.95;
+      tappedWalker.hopTimer = 0.45;
+      tappedWalker.bubble = pick(CHAR_GREET_LINES[tappedWalker.charId] || ENTER_LINES);
+      tappedWalker.bubbleTimer = 2.3;
+      fx.tapRipples.push({ x: tappedWalker.x, y: tappedWalker.y - 14, r: 3, life: 0.7, color: "#fde047" });
+      if (!muted) playCustomerReactionVoice(tappedWalker.charId, "happy");
+      return;
+    }
+
+    // 3. Tabby Cat (bottom-right corner) -> meow + burst of 3 pixel hearts!
+    if (lx >= 188 && lx <= 224 && ly >= 152 && ly <= 192) {
+      e.stopPropagation();
+      unlockAudio();
+      if (!muted) playCatMeowSfx();
+      fx.catHeartTimer = 1.8;
+      fx.tapRipples.push({ x: 205, y: 174, r: 3, life: 0.7, color: "#fb7185" });
+      for (let k = 0; k < 3; k += 1) {
+        fx.floatingHearts.push({
+          x: 202 + (k - 1) * 5,
+          y: 166 - k * 3,
+          vy: -15 - k * 4,
+          phase: k * 1.4,
+          life: 1.5 + k * 0.25,
+        });
+      }
+      fx.extraBubbles.push({
+        id: fx.bubbleSeq++,
+        text: pick(CAT_TAP_LINES),
+        x: 196,
+        y: 152,
+        life: 2.2,
+      });
+      return;
+    }
+
+    // 4. Tokyo Vending Machine (right side of storefront) -> clunk + dispense pixel drink can!
+    if (lx >= 152 && lx <= 189 && ly >= 118 && ly <= 178) {
+      e.stopPropagation();
+      unlockAudio();
+      if (!muted) playVendingClunkSfx();
+      fx.vendingFlashTimer = 2.1;
+      const drink = pick(VENDING_TAP_DRINKS);
+      fx.tapRipples.push({ x: 171, y: 154, r: 3, life: 0.7, color: "#34d399" });
+      fx.vendingCans.push({
+        x: 168,
+        y: 162,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -24,
+        color: drink.color,
+        life: 2.3,
+      });
+      fx.extraBubbles.push({
+        id: fx.bubbleSeq++,
+        text: drink.label,
+        x: 170,
+        y: 122,
+        life: 2.3,
+      });
+      return;
+    }
+
+    // 5. Sliding Door / Storefront -> enter the restaurant and start your shift!
+    onEnterRestaurant?.();
+  }
+
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "#0f172a" }}>
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label="Tap door to enter Kaiten Kotoba, or tap the cat, vending machine, or regulars"
+      onClick={handleStorefrontClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onEnterRestaurant?.();
+        }
+      }}
+      style={{
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        overflow: "hidden",
+        background: "#0f172a",
+        cursor: "pointer",
+        userSelect: "none",
+        WebkitTapHighlightColor: "transparent",
+      }}
+    >
       <canvas
         ref={canvasRef}
         width={LOGICAL_W}
