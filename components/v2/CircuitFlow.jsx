@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  MessageCircle,
   Mic2,
   Pause,
   PenLine,
@@ -22,10 +23,12 @@ import {
   Volume2,
 } from "lucide-react";
 import { DAILY_SENTENCES, MICRO_READINGS } from "@/data/kotonohaContent";
+import { JOURNAL_PROMPTS } from "@/data/voiceQuests";
 import { addJournalEntry, readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText, speakJapanese } from "./TappableText";
 import SushiGame from "./SushiGame";
 import WatchTab from "./WatchTab";
+import VoiceQuestPanel from "./VoiceQuestPanel";
 import styles from "./Kotonoha.module.css";
 
 const STAGES = [
@@ -177,8 +180,8 @@ export default function CircuitFlow({
     }
   }, [aiStory, generateStory, stage, storyLoading]);
 
-  // ---------------- STAGE 4: Output Toggle (Shadowing 2-Rep Auto-Advance vs Writing) ----------------
-  const [outputMode, setOutputMode] = useState("shadow"); // "shadow" | "write"
+  // ---------------- STAGE 4: Output Toggle (Shadowing default | Voice Quest | Journal) ----------------
+  const [outputMode, setOutputMode] = useState("shadow"); // "shadow" | "quest" | "write"
   const [decks, setDecks] = useState([]);
   const [selectedDeckId, setSelectedDeckId] = useState("");
   const [allDeckCards, setAllDeckCards] = useState([]);
@@ -194,6 +197,8 @@ export default function CircuitFlow({
   const [shadowRate, setShadowRate] = useState(1.0);
   const [showShadowHints, setShowShadowHints] = useState(false);
   const [journalDraft, setJournalDraft] = useState("");
+  const [journalPromptIdx, setJournalPromptIdx] = useState(() => Math.floor(Date.now() / 86400000) % JOURNAL_PROMPTS.length);
+  const [showJournalPromptEn, setShowJournalPromptEn] = useState(false);
   const audioRef = useRef(null);
   const audioBlobUrlRef = useRef("");
   const ttsCacheRef = useRef(new Map());
@@ -820,7 +825,7 @@ export default function CircuitFlow({
           </motion.section>
         )}
 
-        {/* STAGE 4: CLEAN OUTPUT TOGGLE (SHADOWING 2-REP AUTO-ADVANCE vs WRITING) */}
+        {/* STAGE 4: CLEAN OUTPUT TOGGLE (SHADOWING DEFAULT · VOICE QUEST · JOURNAL) */}
         {stage === "output" && (
           <motion.section
             key="stage-output"
@@ -836,18 +841,44 @@ export default function CircuitFlow({
                 className={`${styles.pillBtn} ${outputMode === "shadow" ? styles.pillBtnActive : ""}`}
                 onClick={() => setOutputMode("shadow")}
               >
-                <Mic2 size={15} /> Shadowing
+                <Mic2 size={14} /> Shadow
+              </button>
+              <button
+                type="button"
+                className={`${styles.pillBtn} ${outputMode === "quest" ? styles.pillBtnActive : ""}`}
+                onClick={() => {
+                  setShadowRunning(false);
+                  shadowRunningRef.current = false;
+                  stopShadowAudio();
+                  setOutputMode("quest");
+                }}
+              >
+                <MessageCircle size={14} /> Quest
               </button>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${outputMode === "write" ? styles.pillBtnActive : ""}`}
-                onClick={() => setOutputMode("write")}
+                onClick={() => {
+                  setShadowRunning(false);
+                  shadowRunningRef.current = false;
+                  stopShadowAudio();
+                  setOutputMode("write");
+                }}
               >
-                <PenLine size={15} /> Journal
+                <PenLine size={14} /> Journal
               </button>
             </div>
 
-            {outputMode === "shadow" ? (
+            {outputMode === "quest" ? (
+              <VoiceQuestPanel
+                savedWordsSet={savedWordsSet}
+                activeWord={activeWord}
+                onTapWord={onTapWord}
+                onBankShadowingSeconds={onBankShadowingSeconds}
+                onCompleteStage={() => onMarkStageDone?.("output")}
+                onNotify={onNotify}
+              />
+            ) : outputMode === "shadow" ? (
               <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
                 <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
                   <h2 className={styles.cardTitle}>
@@ -1032,26 +1063,122 @@ export default function CircuitFlow({
                 )}
               </div>
             ) : (
-              <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
-                <h2 className={styles.cardTitle}>
-                  <PenLine size={16} color="var(--k-emerald)" /> Daily Journal
-                </h2>
-                <textarea
-                  className={styles.textarea}
-                  placeholder="Write 1–3 sentences in Japanese about today…"
-                  value={journalDraft}
-                  onChange={(e) => setJournalDraft(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  style={{ width: "100%", padding: "13px" }}
-                  onClick={handleFinishOutput}
-                  disabled={!journalDraft.trim()}
-                >
-                  <Check size={16} /> Save &amp; Finish
-                </button>
-              </div>
+              (() => {
+                const promptObj = JOURNAL_PROMPTS[journalPromptIdx % JOURNAL_PROMPTS.length];
+                const charCount = journalDraft.replace(/\s+/g, "").length;
+                return (
+                  <div className={styles.card} style={{ display: "grid", gap: "12px" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <h2 className={styles.cardTitle}>
+                        <PenLine size={16} color="var(--k-emerald)" /> Daily Journal
+                      </h2>
+                      <span className={`${styles.badge} ${charCount >= 30 ? styles.badgeEmerald : ""}`} style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {charCount}文字
+                      </span>
+                    </div>
+
+                    {/* Inspiring Daily Japanese Prompt Card */}
+                    <div
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: "16px",
+                        background: "var(--k-surface-soft)",
+                        border: "1px solid var(--k-border)",
+                        display: "grid",
+                        gap: "8px",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                        <span className={`${styles.badge} ${styles.badgeAccent}`}>{promptObj.tag}</span>
+                        <div style={{ display: "flex", gap: "5px" }}>
+                          <button
+                            type="button"
+                            className={styles.iconBtn}
+                            style={{ width: "30px", height: "30px" }}
+                            onClick={() => setShowJournalPromptEn((v) => !v)}
+                            title={showJournalPromptEn ? "Hide English hint" : "Show English hint"}
+                            aria-label="Toggle prompt English hint"
+                          >
+                            {showJournalPromptEn ? <EyeOff size={13} /> : <Eye size={13} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.iconBtn}
+                            style={{ width: "30px", height: "30px" }}
+                            onClick={() => {
+                              setJournalPromptIdx((idx) => (idx + 1) % JOURNAL_PROMPTS.length);
+                              setShowJournalPromptEn(false);
+                            }}
+                            title="New prompt"
+                            aria-label="Next journal prompt"
+                          >
+                            <Shuffle size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <TappableText
+                        text={promptObj.prompt}
+                        savedWordsSet={savedWordsSet}
+                        activeWord={activeWord}
+                        onTapWord={onTapWord}
+                      />
+
+                      {showJournalPromptEn && (
+                        <div style={{ fontSize: "12.5px", color: "var(--k-text-muted)", lineHeight: 1.4 }}>
+                          {promptObj.english}
+                        </div>
+                      )}
+
+                      {/* Tappable Japanese Starter Chips */}
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", paddingTop: "2px" }}>
+                        {promptObj.starters.map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            onClick={() =>
+                              setJournalDraft((prev) => {
+                                const trimmed = prev.trimEnd();
+                                return trimmed ? `${trimmed}\n${starter}` : starter;
+                              })
+                            }
+                            style={{
+                              border: "1px solid var(--k-border-strong)",
+                              background: "var(--k-surface)",
+                              color: "var(--k-text-soft)",
+                              borderRadius: "999px",
+                              padding: "5px 10px",
+                              fontSize: "11.5px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              touchAction: "manipulation",
+                            }}
+                          >
+                            + {starter}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <textarea
+                      className={styles.textarea}
+                      style={{ minHeight: "112px" }}
+                      placeholder="日本語で書いてみよう… (Tap any starter chip above to kick off!)"
+                      value={journalDraft}
+                      onChange={(e) => setJournalDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      style={{ width: "100%", padding: "13px" }}
+                      onClick={handleFinishOutput}
+                      disabled={!journalDraft.trim()}
+                    >
+                      <Check size={16} /> Save &amp; Finish
+                    </button>
+                  </div>
+                );
+              })()
             )}
           </motion.section>
         )}

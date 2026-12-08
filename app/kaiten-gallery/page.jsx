@@ -236,10 +236,12 @@ export default function KaitenGalleryPage() {
               {timeMode === "night" ? "Night Mode" : "Day Mode"}
             </button>
             {[
-              { lv: 1, label: "Tier 1 (Lv.1)" },
-              { lv: 10, label: "Tier 2 (Lv.10)" },
-              { lv: 20, label: "Tier 3 (Lv.20)" },
-              { lv: 35, label: "Tier 4 (Lv.35)" },
+              { lv: 1, label: "T1 (Lv.1)" },
+              { lv: 6, label: "T2 (Lv.6)" },
+              { lv: 12, label: "T3 (Lv.12)" },
+              { lv: 20, label: "T4 (Lv.20)" },
+              { lv: 30, label: "T5 (Lv.30)" },
+              { lv: 42, label: "T6 (Lv.42)" },
             ].map(({ lv, label }) => (
               <button
                 key={lv}

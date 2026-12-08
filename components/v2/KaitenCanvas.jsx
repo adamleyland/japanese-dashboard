@@ -612,41 +612,41 @@ export default function KaitenCanvas({
         }
       }
 
-      // VISUAL RESTAURANT UPGRADES (4 Dramatically Distinct Tiers!)
-      const shopTier = lv >= 35 ? 4 : lv >= 20 ? 3 : lv >= 10 ? 2 : 1;
+      // VISUAL RESTAURANT UPGRADES (6 Dramatically Distinct Tiers matching Standby Exterior!)
+      const shopTier = lv >= 42 ? 6 : lv >= 30 ? 5 : lv >= 20 ? 4 : lv >= 12 ? 3 : lv >= 6 ? 2 : 1;
 
-      // TIER 2 (Lv.10+ · Neon Izakaya): Glowing kanji neon sign + red/gold festive ceiling banners + warm amber trim!
+      // TIER 2 (Lv.6+ · Lantern Izakaya): Festive izakaya bunting along upper ceiling beams
       if (shopTier >= 2) {
-        // Festive izakaya bunting along upper ceiling beams
         for (let bx = 18; bx <= 206; bx += 18) {
           ctx.fillStyle = (bx / 18) % 2 === 0 ? "#dc2626" : "#fbbf24";
           ctx.fillRect(bx, 2, 10, 5);
           ctx.fillStyle = "#fef3c7";
           ctx.fillRect(bx + 2, 7, 6, 2);
         }
-        if (imgs.neonSign) {
-          const glow = 0.86 + Math.sin(sim.time * 3.5) * 0.14;
-          ctx.save();
-          // Warm neon halo behind plaque
-          const ng = ctx.createRadialGradient(140, 14, 4, 140, 14, 34);
-          ng.addColorStop(0, "rgba(251, 146, 60, 0.36)");
-          ng.addColorStop(1, "rgba(251, 146, 60, 0)");
-          ctx.fillStyle = ng;
-          ctx.fillRect(102, 0, 76, 36);
-
-          ctx.fillStyle = "#2b160c";
-          ctx.fillRect(114, 3, 52, 20);
-          ctx.strokeStyle = "#f59e0b";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(114.5, 3.5, 51, 19);
-          ctx.globalAlpha = glow;
-          ctx.drawImage(imgs.neonSign, 121, 3, 38, 20);
-          ctx.restore();
-        }
       }
 
-      // TIER 3 (Lv.20+ · Koi Aquarium Bar): Glowing recessed blue Koi Aquarium Tank + ambient water glow!
-      if (shopTier >= 3 && imgs.koiTank) {
+      // TIER 3 (Lv.12+ · Neon Sushi Bar): Glowing kanji neon sign + warm amber halo!
+      if (shopTier >= 3 && imgs.neonSign) {
+        const glow = 0.86 + Math.sin(sim.time * 3.5) * 0.14;
+        ctx.save();
+        const ng = ctx.createRadialGradient(140, 14, 4, 140, 14, 34);
+        ng.addColorStop(0, "rgba(251, 146, 60, 0.36)");
+        ng.addColorStop(1, "rgba(251, 146, 60, 0)");
+        ctx.fillStyle = ng;
+        ctx.fillRect(102, 0, 76, 36);
+
+        ctx.fillStyle = "#2b160c";
+        ctx.fillRect(114, 3, 52, 20);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(114.5, 3.5, 51, 19);
+        ctx.globalAlpha = glow;
+        ctx.drawImage(imgs.neonSign, 121, 3, 38, 20);
+        ctx.restore();
+      }
+
+      // TIER 4 (Lv.20+ · Koi Aquarium Bar): Glowing recessed blue Koi Aquarium Tank + bubbles!
+      if (shopTier >= 4 && imgs.koiTank) {
         const kg = ctx.createRadialGradient(60, 48, 6, 60, 48, 38);
         kg.addColorStop(0, "rgba(56, 189, 248, 0.34)");
         kg.addColorStop(1, "rgba(56, 189, 248, 0)");
@@ -654,28 +654,17 @@ export default function KaitenCanvas({
         ctx.fillRect(22, 16, 78, 62);
 
         ctx.drawImage(imgs.koiTank, 30, 30, 60, 34);
-        // Animated swimming shimmer & rising bubbles inside tank
         const bubbleY = 58 - ((sim.time * 12) % 20);
         ctx.fillStyle = "rgba(224, 242, 254, 0.85)";
         ctx.fillRect(44, Math.round(bubbleY), 2, 2);
         ctx.fillRect(74, Math.round(59 - ((sim.time * 10 + 9) % 20)), 1, 1);
       }
 
-      // TIER 4 (Lv.35+ · Golden Omakase): Gold shoji frame + 3 Michelin Gold Stars + sakura vase!
-      if (shopTier >= 4) {
-        // Ornate golden frame around the shoji window
+      // TIER 5 (Lv.30+ · Ginza Flagship): Blooming sakura branch vase + gold shoji window trim!
+      if (shopTier >= 5) {
         ctx.strokeStyle = "#fbbf24";
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.5;
         ctx.strokeRect(100, 24, 80, 49);
-        ctx.strokeStyle = "#fef08a";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(98.5, 22.5, 83, 52);
-        // 3 Michelin Gold Stars crest on the right cedar wall
-        for (const sx of [190, 199, 208]) {
-          ctx.fillStyle = "#fde047";
-          ctx.fillRect(sx - 1, 20, 2, 5);
-          ctx.fillRect(sx - 2, 22, 4, 1);
-        }
         // Blooming pink cherry-blossom branch vase on right counter shelf!
         ctx.fillStyle = "#1e3a8a";
         ctx.fillRect(202, 56, 7, 10);
@@ -690,6 +679,18 @@ export default function KaitenCanvas({
         ctx.fillStyle = "#fdf2f8";
         ctx.fillRect(200, 43, 2, 2);
         ctx.fillRect(206, 39, 2, 2);
+      }
+
+      // TIER 6 (Lv.42+ · Three-Star Omakase): Double ornate gold frame + 3 Michelin Gold Stars!
+      if (shopTier >= 6) {
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(98.5, 22.5, 83, 52);
+        for (const sx of [190, 199, 208]) {
+          ctx.fillStyle = "#fde047";
+          ctx.fillRect(sx - 1, 20, 2, 5);
+          ctx.fillRect(sx - 2, 22, 4, 1);
+        }
       }
 
       // LAYER 2: Transparent Bancho Chef standing BEHIND the hinoki counter!
@@ -763,7 +764,7 @@ export default function KaitenCanvas({
       }
 
       // Animated conveyor belt track inside the recessed channel (y: 88..100, x: 0..198)
-      const goldenTrack = hasGoldBelt || isFever || shopTier >= 3;
+      const goldenTrack = hasGoldBelt || isFever || shopTier >= 4;
       ctx.fillStyle = goldenTrack ? "#451a03" : "#1e293b";
       ctx.fillRect(0, 88, 198, 11);
       ctx.fillStyle = goldenTrack ? "#d97706" : "#475569";
@@ -862,8 +863,8 @@ export default function KaitenCanvas({
         ctx.restore();
       }
 
-      // Tier 4 (Lv.35+) Crimson Velvet Stool Cushions + Gold Counter Trim!
-      if (shopTier >= 4) {
+      // Tier 6 (Lv.42+) Crimson Velvet Stool Cushions + Gold Counter Trim!
+      if (shopTier >= 6) {
         ctx.fillStyle = "#fbbf24";
         ctx.fillRect(0, 114, 218, 2);
         for (const s of SEATS) {

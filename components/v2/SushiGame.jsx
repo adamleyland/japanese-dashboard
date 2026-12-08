@@ -53,8 +53,11 @@ import { speakCharacterLine, stopCharacterVoice } from "@/lib/kaitenVoice";
 import {
   playBakedVoice,
   playBoostSfx,
+  playBountyClaimSfx,
+  playComboMilestoneSfx,
   playCustomerReactionVoice,
   playFeverFanfare,
+  playHeartUpSfx,
   playImpatientSfx,
   playKeyTapSfx,
   playLevelUpSfx,
@@ -284,8 +287,10 @@ export default function SushiGame({
 
   // Feedback & Mic Recording
   const [feedback, setFeedback] = useState(null);
+  const [milestoneBanner, setMilestoneBanner] = useState("");
   const [voiceState, setVoiceState] = useState("idle"); // "idle" | "recording" | "transcribing"
   const [voiceHeard, setVoiceHeard] = useState("");
+  const milestoneTimerRef = useRef(null);
 
   const inputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -597,17 +602,30 @@ export default function SushiGame({
     [inputMode, persistSave, pickNextOrder, sfxOff],
   );
 
+  const triggerBanner = useCallback((msg) => {
+    setMilestoneBanner(msg);
+    window.clearTimeout(milestoneTimerRef.current);
+    milestoneTimerRef.current = window.setTimeout(() => setMilestoneBanner(""), 2200);
+  }, []);
+
   const handleServe = useCallback(
     (order) => {
       if (!order) return;
       const nextCombo = combo + 1;
-      playServeChime(nextCombo, order.isVip);
+      const isFast = orderProgress >= 72;
+      const isComboMilestone = nextCombo > 0 && nextCombo % 5 === 0;
+      playServeChime(nextCombo, order.isVip, isFast);
+      if (isComboMilestone) {
+        window.setTimeout(() => playComboMilestoneSfx(nextCombo), 90);
+      }
 
       const knifeLv = Number(upgradesRef.current?.knife || 0);
       const beltLv = Number(upgradesRef.current?.belt || 0);
       const catLv = Number(upgradesRef.current?.cat || 0);
       const charId = order.character?.id || "shiba";
-      const heartLv = getHeartLevel(saveRef.current?.friendship?.[charId] || 0);
+      const prevHeartPts = Number(saveRef.current?.friendship?.[charId] || 0);
+      const heartLv = getHeartLevel(prevHeartPts);
+      const nextHeartLv = getHeartLevel(prevHeartPts + (order.isVip ? 2 : 1));
       const heartMult = 1 + (heartLv - 1) * 0.1;
 
       const baseYen = 160 + Math.min(360, combo * 45);
@@ -615,20 +633,29 @@ export default function SushiGame({
       const feverMult = feverActive ? 2 : 1;
       const lastOrderMult = lastOrderActive ? 2 : 1;
       const wasabiMult = wasabiCharges > 0 ? 2 : 1;
+      const fastMult = isFast ? 1.35 : 1;
       const knifeMult = 1 + knifeLv * 0.18;
       const beltMult = 1 + beltLv * 0.15;
 
-      const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * knifeMult * heartMult);
-      const earnedXp = Math.round((22 + Math.min(30, combo * 3)) * vipMult * feverMult * lastOrderMult * beltMult);
+      const milestoneYen = isComboMilestone ? 200 + nextCombo * 20 : 0;
+      const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * fastMult * knifeMult * heartMult) + milestoneYen;
+      const earnedXp = Math.round((22 + Math.min(30, combo * 3)) * vipMult * feverMult * lastOrderMult * fastMult * beltMult);
 
       if (wasabiCharges > 0) setWasabiCharges((c) => Math.max(0, c - 1));
+
+      if (isComboMilestone) {
+        triggerBanner(`🔥 ${nextCombo}× COMBO! +¥${milestoneYen}`);
+      } else if (nextHeartLv > heartLv) {
+        playHeartUpSfx();
+        triggerBanner(`♥ ${order.character?.jpName || "Regular"} Lv.${nextHeartLv}! +10% tips`);
+      }
 
       setCanvasEvent({
         id: `ev_${Date.now()}`,
         type: "serve",
         sushiIndex: order.sushiIndex,
-        isVip: order.isVip,
-        text: `${order.isVip ? "VIP " : ""}+¥${earnedYen}`,
+        isVip: order.isVip || isComboMilestone,
+        text: `${order.isVip ? "VIP " : isFast ? "⚡ " : ""}+¥${earnedYen}`,
       });
 
       setPortraitEating(true);
@@ -706,19 +733,22 @@ export default function SushiGame({
           nextClaimed.serve10 = true;
           bountyYen += 500;
           bountyXp += 80;
-          onNotify?.("Daily Bounty! +¥500 & +80 XP");
+          playBountyClaimSfx();
+          triggerBanner("Bounty Clear! +¥500");
         }
         if (nextDailyCombo >= 5 && !nextClaimed.combo5) {
           nextClaimed.combo5 = true;
           bountyYen += 600;
           bountyXp += 100;
-          onNotify?.("Combo Bounty! +¥600 & +100 XP");
+          playBountyClaimSfx();
+          triggerBanner("Combo Bounty! +¥600");
         }
         if (nextDailyVip >= 1 && !nextClaimed.vip1) {
           nextClaimed.vip1 = true;
           bountyYen += 800;
           bountyXp += 120;
-          onNotify?.("VIP Bounty! +¥800 & +120 XP");
+          playBountyClaimSfx();
+          triggerBanner("VIP Bounty! +¥800");
         }
 
         const nextMissed = { ...(prev.missed || {}) };
@@ -774,12 +804,13 @@ export default function SushiGame({
       gameMode,
       inputMode,
       lastOrderActive,
-      onNotify,
+      orderProgress,
       persistSave,
       pickNextOrder,
       score,
       servedCount,
       sfxOff,
+      triggerBanner,
       useSystemKeyboard,
       wasabiCharges,
     ],
@@ -1143,6 +1174,7 @@ export default function SushiGame({
       stopBakedVoices();
       stopRecording(true);
       window.clearTimeout(feverTimerRef.current);
+      window.clearTimeout(milestoneTimerRef.current);
     },
     [stopRecording],
   );
@@ -1474,54 +1506,35 @@ export default function SushiGame({
         </div>
       </section>
 
-      {/* CLEAN KAITENKOTOBA CAREER & LEVELING STATS */}
+      {/* CLEAN VISUAL KAITENKOTOBA CAREER & LEVELING STATS */}
       {showCareerStats && (
         <>
           <section className={styles.card} style={{ display: "grid", gap: "14px" }}>
-            {/* Chef Identity Header + Art Board Link */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "11px", minWidth: 0 }}>
-                <div
-                  style={{
-                    width: "54px",
-                    height: "54px",
-                    borderRadius: "15px",
-                    border: "2px solid rgba(245,158,11,0.5)",
-                    background: "linear-gradient(145deg, #2b1a26, #140e16)",
-                    overflow: "hidden",
-                    flexShrink: 0,
-                  }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={chefPortrait.src}
-                    alt={rankInfo.current.title}
-                    onError={(e) => {
-                      e.currentTarget.src = "/sprites/kaiten/chef-idle.png";
-                    }}
-                    style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
-                  />
-                </div>
-                <div style={{ minWidth: 0, display: "grid", gap: "2px" }}>
-                  <div className={styles.eyebrow}>Chef Lv.{rankInfo.current.level} / 50</div>
-                  <div style={{ fontSize: "16px", fontWeight: 900, lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {rankInfo.current.title}{" "}
-                    <span style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-                      {rankInfo.current.jp}
-                    </span>
-                  </div>
-                </div>
+            {/* Top Row: Visual Career Counters + Art Link */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                <span className={styles.badge} style={{ gap: "5px", fontVariantNumeric: "tabular-nums" }}>
+                  <PixelTrophyIcon size={12} /> {masteredCount} Mastered
+                </span>
+                <span className={styles.badge} style={{ gap: "5px", fontVariantNumeric: "tabular-nums" }}>
+                  <PixelPlateStackIcon size={12} /> {(save?.totalServed || 0).toLocaleString()}
+                </span>
+                <span className={styles.badge} style={{ gap: "5px", color: "#d97706", fontVariantNumeric: "tabular-nums" }}>
+                  <PixelCoinIcon size={12} /> ¥{(save?.bestScore || 0).toLocaleString()}
+                </span>
               </div>
               <Link
                 href="/kaiten-gallery"
-                className={styles.secondaryBtn}
-                style={{ padding: "6px 10px", fontSize: "11px", flexShrink: 0, textDecoration: "none" }}
+                className={styles.iconBtn}
+                style={{ width: "32px", height: "32px", textDecoration: "none" }}
+                title="Art & Audio Board"
+                aria-label="Open Art Board"
               >
-                <Images size={13} /> Art
+                <Images size={14} />
               </Link>
             </div>
 
-            {/* Clean Leveling Progress Bars: Chef Rank Evolution + Restaurant Tier */}
+            {/* Visual Leveling Cards: Chef Evolution (Current Portrait → Next Portrait) + 6-Tier Shop Strip */}
             {(() => {
               const curLv = rankInfo.current.level;
               const chefFormSpan = nextChefEvolutionLevel
@@ -1541,47 +1554,119 @@ export default function SushiGame({
 
               return (
                 <div style={{ display: "grid", gap: "10px" }}>
-                  {/* Chef Level & Outfit Evolution Progress */}
+                  {/* VISUAL CHEF EVOLUTION TRACK */}
                   <div
                     style={{
-                      padding: "11px 12px",
-                      borderRadius: "14px",
+                      padding: "10px 12px",
+                      borderRadius: "15px",
                       background: "var(--k-surface-soft)",
                       border: "1px solid var(--k-border)",
                       display: "grid",
-                      gap: "7px",
+                      gridTemplateColumns: chefPortrait.nextSrc ? "44px minmax(0, 1fr) 44px" : "44px minmax(0, 1fr)",
+                      alignItems: "center",
+                      gap: "10px",
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                      <span style={{ fontSize: "12px", fontWeight: 800 }}>
-                        Chef Form {chefPortrait.tier}/{CHEF_FORMS.length} · {chefPortrait.badge}
-                      </span>
-                      <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
-                        {nextChefEvolutionLevel ? `Next: ${chefPortrait.nextBadge} (Lv.${nextChefEvolutionLevel})` : "Final Form"}
-                      </span>
-                    </div>
-                    <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
-                      <div
-                        style={{
-                          height: "100%",
-                          width: `${Math.max(4, chefFormPct)}%`,
-                          background: "linear-gradient(90deg, #e11d48, #f59e0b)",
-                          borderRadius: "999px",
-                          transition: "width 320ms ease",
-                        }}
+                    {/* Current Chef Portrait */}
+                    <div
+                      style={{
+                        width: "44px",
+                        height: "44px",
+                        borderRadius: "12px",
+                        border: "2px solid rgba(245,158,11,0.55)",
+                        background: "linear-gradient(145deg, #2b1a26, #140e16)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={chefPortrait.src}
+                        alt={chefPortrait.badge}
+                        style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
                       />
                     </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
-                      <span>{xpIntoLevel.toLocaleString()} / {xpSpan.toLocaleString()} XP to Lv.{rankInfo.next?.level || 50}</span>
-                      <span>Vocab Tier {unlockedTier}/6</span>
+
+                    {/* Center Visual Progress Bar */}
+                    <div style={{ minWidth: 0, display: "grid", gap: "5px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "6px" }}>
+                        <span style={{ fontSize: "12.5px", fontWeight: 900, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {rankInfo.current.title}
+                        </span>
+                        <span style={{ fontSize: "10.5px", fontWeight: 800, color: "#d97706", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
+                          Lv.{curLv}/{nextChefEvolutionLevel || 50}
+                        </span>
+                      </div>
+                      <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                        <div
+                          style={{
+                            height: "100%",
+                            width: `${Math.max(6, chefFormPct)}%`,
+                            background: "linear-gradient(90deg, #e11d48, #f59e0b)",
+                            borderRadius: "999px",
+                            transition: "width 320ms ease",
+                          }}
+                        />
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                        <span>Form {chefPortrait.tier}/{CHEF_FORMS.length}</span>
+                        <span>N{Math.max(1, 6 - unlockedTier)} Vocab</span>
+                      </div>
                     </div>
+
+                    {/* Next Chef Evolution Preview */}
+                    {chefPortrait.nextSrc && (
+                      <div
+                        title={`Unlocks at Lv.${nextChefEvolutionLevel}: ${chefPortrait.nextBadge}`}
+                        style={{
+                          position: "relative",
+                          width: "44px",
+                          height: "44px",
+                          borderRadius: "12px",
+                          border: "1.5px dashed var(--k-border-strong)",
+                          background: "linear-gradient(145deg, #1e1824, #0f0d14)",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={chefPortrait.nextSrc}
+                          alt={chefPortrait.nextBadge || "Next form"}
+                          style={{
+                            ...PIXEL_IMG_STYLE,
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "cover",
+                            opacity: 0.45,
+                            filter: "grayscale(0.6)",
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: "absolute",
+                            left: "2px",
+                            right: "2px",
+                            bottom: "2px",
+                            borderRadius: "6px",
+                            background: "rgba(15,23,42,0.86)",
+                            color: "#fde047",
+                            fontSize: "8.5px",
+                            fontWeight: 900,
+                            textAlign: "center",
+                            lineHeight: 1.25,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          Lv.{nextChefEvolutionLevel}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Restaurant Tier Leveling Progress */}
+                  {/* VISUAL 6-TIER RESTAURANT LEVEL TRACK */}
                   <div
                     style={{
-                      padding: "11px 12px",
-                      borderRadius: "14px",
+                      padding: "10px 12px",
+                      borderRadius: "15px",
                       background: "var(--k-surface-soft)",
                       border: "1px solid var(--k-border)",
                       display: "grid",
@@ -1589,45 +1674,56 @@ export default function SushiGame({
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                      <span style={{ fontSize: "12px", fontWeight: 800 }}>
-                        Shop Tier {restaurantTier.current.tier}/{RESTAURANT_TIERS.length} · {restaurantTier.current.name}
+                      <span style={{ fontSize: "12px", fontWeight: 900, display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                        <PixelShopIcon size={14} /> {restaurantTier.current.name}
                       </span>
-                      <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
-                        {nextShop ? `Next: ${nextShop.name} (Lv.${nextShop.minLevel})` : "Max Shop"}
+                      <span style={{ fontSize: "10.5px", fontWeight: 800, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                        {nextShop ? `Lv.${curLv}/${nextShop.minLevel}` : "MAX"}
                       </span>
                     </div>
-                    <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
+                    <div style={{ height: "6px", borderRadius: "999px", background: "var(--k-border)", overflow: "hidden" }}>
                       <div
                         style={{
                           height: "100%",
-                          width: `${Math.max(4, shopPct)}%`,
+                          width: `${Math.max(5, shopPct)}%`,
                           background: "linear-gradient(90deg, #f59e0b, #10b981)",
                           borderRadius: "999px",
                           transition: "width 320ms ease",
                         }}
                       />
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "5px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "4px" }}>
                       {RESTAURANT_TIERS.map((rt) => {
                         const unlocked = curLv >= rt.minLevel;
                         const active = restaurantTier.current.tier === rt.tier;
                         return (
                           <div
                             key={rt.tier}
+                            title={`Tier ${rt.tier} (Lv.${rt.minLevel}): ${rt.name} — ${rt.perk}`}
                             style={{
-                              padding: "4px 4px",
+                              padding: "4px 2px",
                               borderRadius: "8px",
                               textAlign: "center",
-                              fontSize: "10px",
-                              fontWeight: 800,
-                              background: active ? "rgba(245,158,11,0.16)" : "var(--k-surface)",
-                              border: `1px solid ${active ? "rgba(245,158,11,0.45)" : unlocked ? "rgba(5,150,105,0.28)" : "var(--k-border)"}`,
+                              fontSize: "9.5px",
+                              fontWeight: 900,
+                              background: active
+                                ? "rgba(245,158,11,0.18)"
+                                : unlocked
+                                  ? "var(--k-emerald-soft)"
+                                  : "var(--k-surface)",
+                              border: `1px solid ${
+                                active
+                                  ? "rgba(245,158,11,0.5)"
+                                  : unlocked
+                                    ? "rgba(5,150,105,0.3)"
+                                    : "var(--k-border)"
+                              }`,
                               color: active ? "#d97706" : unlocked ? "var(--k-emerald)" : "var(--k-text-muted)",
-                              opacity: unlocked ? 1 : 0.6,
+                              opacity: unlocked ? 1 : 0.55,
                               fontVariantNumeric: "tabular-nums",
                             }}
                           >
-                            Lv.{rt.minLevel}
+                            {rt.minLevel}
                           </div>
                         );
                       })}
@@ -1637,33 +1733,7 @@ export default function SushiGame({
               );
             })()}
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "7px" }}>
-              {[
-                { label: "Mastered", val: masteredCount.toLocaleString(), color: "var(--k-emerald)" },
-                { label: "Served", val: (save?.totalServed || 0).toLocaleString(), color: "var(--k-text)" },
-                { label: "Best ¥", val: `¥${(save?.bestScore || 0).toLocaleString()}`, color: "#d97706" },
-                { label: "Shifts", val: (save?.shiftsCompleted || 0).toLocaleString(), color: "var(--k-indigo)" },
-              ].map((s) => (
-                <div
-                  key={s.label}
-                  style={{
-                    padding: "9px 6px",
-                    borderRadius: "13px",
-                    background: "var(--k-surface-soft)",
-                    textAlign: "center",
-                    display: "grid",
-                    gap: "2px",
-                  }}
-                >
-                  <strong style={{ fontSize: "14px", fontWeight: 900, color: s.color, fontVariantNumeric: "tabular-nums" }}>
-                    {s.val}
-                  </strong>
-                  <span style={{ fontSize: "10px", fontWeight: 700, color: "var(--k-text-muted)" }}>{s.label}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Kitchen Equipment Preview */}
+            {/* Kitchen Equipment Sprite Tiles */}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "7px" }}>
               {KAITEN_UPGRADES.map((upg) => {
                 const lv = Number(save?.upgrades?.[upg.key] || 0);
@@ -1696,7 +1766,9 @@ export default function SushiGame({
                         opacity: lv > 0 ? 1 : 0.45,
                       }}
                     />
-                    <span style={{ fontSize: "10px", fontWeight: 800 }}>Lv.{lv}/{upg.maxLevel}</span>
+                    <span style={{ fontSize: "10px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+                      Lv.{lv}/{upg.maxLevel}
+                    </span>
                   </button>
                 );
               })}
@@ -1897,6 +1969,39 @@ export default function SushiGame({
                 typingPulse={typingPulse}
                 eventSignal={canvasEvent}
               />
+
+              {/* Celebratory Combo Milestone / Heart-Up / Bounty Banner */}
+              <AnimatePresence>
+                {milestoneBanner && status === "playing" && (
+                  <motion.div
+                    key={milestoneBanner}
+                    initial={{ opacity: 0, y: -10, scale: 0.9 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -8, scale: 0.92 }}
+                    transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                    style={{
+                      position: "absolute",
+                      top: lastOrderActive ? "74px" : "48px",
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      padding: "4px 12px",
+                      borderRadius: "999px",
+                      background: "linear-gradient(90deg, rgba(245,158,11,0.95), rgba(225,29,72,0.95))",
+                      border: "1.5px solid #fef08a",
+                      color: "#ffffff",
+                      fontSize: "11px",
+                      fontWeight: 900,
+                      letterSpacing: "0.03em",
+                      whiteSpace: "nowrap",
+                      zIndex: 7,
+                      boxShadow: "0 6px 18px rgba(0,0,0,0.45)",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {milestoneBanner}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {/* LAST ORDER! Final 10s Banner */}
               {lastOrderActive && status === "playing" && (

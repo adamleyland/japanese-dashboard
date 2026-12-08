@@ -2,35 +2,50 @@
 
 import { useEffect, useRef } from "react";
 
-// Cohesive Day/Night Animated Tokyo Sushi Shop Exterior (224x192 native pixel art)
-// Uses pixel-matched exterior-day.png & exterior-night.png so Day & Night are the EXACT same restaurant,
-// with real pixel-aligned sliding shoji doors, noren breeze, real-lantern glow pulses,
-// visual progression upgrades, lively pedestrians, and seasonal weather particles.
+// Pixel-Locked 4-Season Day/Night Animated Tokyo Sushi Shop Diorama (224x192 native pixel art)
+// All 8 seasonal/time exteriors share identical static building geometry so switching seasons
+// or day/night NEVER shifts or resizes the shop.
+// Includes: real sliding shoji doors, noren breeze, 6 visual shop tiers + purchased gear on display,
+// lively pedestrians who inspect the menu, buy drinks from the vending machine, pet the shop cat,
+// speak in crisp Japanese dialogue bubbles, plus a Tokyo cyclist riding past!
 
 const LOGICAL_W = 224;
 const LOGICAL_H = 192;
 const FRAME_SIZE = 48;
 
-// Exact pixel bounds of the sliding shoji doors under the おし寿司 noren (224x192 native coords)
+// Exact locked pixel bounds on the 224x192 exterior geometry
 const DOOR_X = 72;
 const DOOR_Y = 131;
 const DOOR_W = 58;
 const DOOR_H = 38;
 const DOOR_CENTER_X = DOOR_X + DOOR_W / 2; // 101
 
+const MENU_SPOT = { x: 58, y: 179 };
+const VENDING_SPOT = { x: 171, y: 179 };
+const CAT_SPOT = { x: 204, y: 181 };
+
 const CHAR_IDS = ["salaryman", "shiba", "gamer", "granny", "sumo", "vip"];
 
-// Real lantern centers painted on both exterior-day.png and exterior-night.png
+const MENU_LINES = ["マグロ食べたい", "今日のネタは？", "おいしそう！", "特上あるかな", "お腹すいた…"];
+const VENDING_LINES = ["お茶買おう", "ガチャン！", "冷たくてうまい", "よし、一息！"];
+const ENTER_LINES = ["おじゃまします", "大将〜！", "一杯いこう", "楽しみ！"];
+const CAT_LINES = ["かわいい〜", "いい子だね"];
+
+// Real lantern centers painted on all 8 pixel-locked exteriors
 const REAL_LANTERNS = [
-  { x: 163, y: 60, r: 22, color: "251, 191, 36" }, // Upper balcony すし lantern
-  { x: 147, y: 121, r: 24, color: "249, 115, 22" }, // Big front red すし lantern
-  { x: 55, y: 118, r: 16, color: "239, 68, 68" }, // Left front lantern
-  { x: 33, y: 118, r: 14, color: "239, 68, 68" }, // Far left lantern
-  { x: 198, y: 118, r: 14, color: "239, 68, 68" }, // Far right lantern
+  { x: 163, y: 60, r: 22, color: "251, 191, 36" },
+  { x: 147, y: 121, r: 24, color: "249, 115, 22" },
+  { x: 55, y: 118, r: 16, color: "239, 68, 68" },
+  { x: 33, y: 118, r: 14, color: "239, 68, 68" },
+  { x: 198, y: 118, r: 14, color: "239, 68, 68" },
 ];
 
+function pick(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
 export function getCurrentSeason(date = new Date()) {
-  const m = date.getMonth(); // 0=Jan .. 11=Dec
+  const m = date.getMonth();
   if (m === 11 || m === 0 || m === 1) return "winter";
   if (m >= 2 && m <= 4) return "spring";
   if (m >= 5 && m <= 7) return "summer";
@@ -49,6 +64,15 @@ function loadImage(src) {
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+function getShopTier(lv = 1) {
+  if (lv >= 42) return 6;
+  if (lv >= 30) return 5;
+  if (lv >= 20) return 4;
+  if (lv >= 12) return 3;
+  if (lv >= 6) return 2;
+  return 1;
 }
 
 export default function KaitenExterior({
@@ -98,6 +122,8 @@ export default function KaitenExterior({
       },
       neonSign: null,
       shopCat: null,
+      shopKettle: null,
+      shopKnife: null,
       chars: {},
     };
 
@@ -112,12 +138,14 @@ export default function KaitenExterior({
       loadImage("/sprites/kaiten/exterior-winter-night.png").then((i) => { imgs.seasons.winter.night = i; }),
       loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
       loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
+      loadImage("/sprites/kaiten/shop-kettle.png").then((i) => { imgs.shopKettle = i; }),
+      loadImage("/sprites/kaiten/shop-knife.png").then((i) => { imgs.shopKnife = i; }),
       ...CHAR_IDS.map((id) =>
         loadImage(`/sprites/kaiten/chibi/${id}-sheet.png`).then((i) => { imgs.chars[id] = i; }),
       ),
     ]).catch(() => {});
 
-    // Seasonal weather particles (dynamically adapt to active season!)
+    // Seasonal weather particles
     const particles = Array.from({ length: 24 }, (_, i) => ({
       x: (i * 23) % LOGICAL_W,
       y: (i * 19) % LOGICAL_H,
@@ -127,17 +155,187 @@ export default function KaitenExterior({
       phase: Math.random() * Math.PI * 2,
     }));
 
-    // Pedestrians already strolling along the cobblestone street & walking into the sliding door!
-    const walkers = [
-      { charId: "salaryman", x: 34, y: 181, state: "walkIn", targetX: DOOR_CENTER_X, walkTimer: 0, alpha: 1 },
-      { charId: "shiba", x: 182, y: 185, state: "stroll", dir: -1, walkTimer: 1.5, alpha: 1 },
-      { charId: "gamer", x: 84, y: 188, state: "stroll", dir: 1, walkTimer: 0.7, alpha: 1 },
+    // Subtle kitchen steam wisps drifting above the roof
+    const chimneySteam = [
+      { x: 138, y: 14, life: 0.4 },
+      { x: 140, y: 8, life: 0.9 },
     ];
 
+    // Lively street cast with rich mini-behaviors right on load!
+    const walkers = [
+      {
+        charId: "salaryman",
+        x: 30,
+        y: 180,
+        state: "toMenu",
+        targetX: MENU_SPOT.x,
+        dir: 1,
+        walkTimer: 0,
+        pauseTimer: 0,
+        bubble: "",
+        bubbleTimer: 0,
+        alpha: 1,
+      },
+      {
+        charId: "gamer",
+        x: 196,
+        y: 180,
+        state: "toVending",
+        targetX: VENDING_SPOT.x,
+        dir: -1,
+        walkTimer: 1.4,
+        pauseTimer: 0,
+        bubble: "",
+        bubbleTimer: 0,
+        alpha: 1,
+      },
+      {
+        charId: "shiba",
+        x: 82,
+        y: 185,
+        state: "walkIn",
+        targetX: DOOR_CENTER_X,
+        dir: 1,
+        walkTimer: 0.7,
+        pauseTimer: 0,
+        bubble: "",
+        bubbleTimer: 0,
+        alpha: 1,
+      },
+    ];
+
+    // Passing Tokyo mamachari cyclist!
+    const cyclist = {
+      active: false,
+      x: -28,
+      y: 189,
+      dir: 1,
+      speed: 54,
+      wheelPhase: 0,
+      jacketColor: "#e11d48",
+      bikeColor: "#38bdf8",
+      cooldown: 4.5,
+    };
+
+    let vendingFlashTimer = 0;
+    let catHeartTimer = 0;
     let time = 0;
     let doorOpenAmt = 0;
     let lastTs = performance.now();
-    let spawnCooldown = 2.1;
+    let spawnCooldown = 2.6;
+
+    function drawSpeechBubble(x, y, text) {
+      if (!text) return;
+      ctx.save();
+      ctx.font = "bold 7.5px -apple-system, BlinkMacSystemFont, sans-serif";
+      const metrics = ctx.measureText(text);
+      const padX = 4;
+      const bw = Math.min(82, Math.max(24, Math.ceil(metrics.width) + padX * 2));
+      const bh = 12;
+      const bx = Math.max(3, Math.min(LOGICAL_W - bw - 3, Math.round(x - bw / 2)));
+      const by = Math.max(6, Math.round(y - bh - 3));
+
+      // Crisp cream-white pixel speech bubble with dark outline
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.fillRect(bx - 1, by, bw + 2, bh);
+      ctx.fillRect(bx, by - 1, bw, bh + 2);
+      ctx.fillStyle = "#fffbeb";
+      ctx.fillRect(bx, by, bw, bh);
+
+      // Tiny downward pointer tail
+      const tailX = Math.max(bx + 4, Math.min(bx + bw - 5, Math.round(x)));
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.fillRect(tailX - 1, by + bh, 3, 3);
+      ctx.fillStyle = "#fffbeb";
+      ctx.fillRect(tailX, by + bh, 1, 2);
+
+      // Text
+      ctx.fillStyle = "#1e1b2e";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, bx + bw / 2, by + bh / 2 + 0.5);
+      ctx.restore();
+    }
+
+    function drawCyclist(c, night) {
+      if (!c.active) return;
+      const cx = Math.round(c.x);
+      const cy = Math.round(c.y);
+      const dir = c.dir;
+      const bob = Math.sin(c.wheelPhase * 2) > 0 ? -1 : 0;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (dir < 0) ctx.scale(-1, 1);
+
+      // Ground shadow
+      ctx.fillStyle = "rgba(15, 23, 42, 0.38)";
+      ctx.fillRect(-11, -1, 22, 3);
+
+      // Night headlamp cone!
+      if (night) {
+        const beam = ctx.createLinearGradient(8, -10, 32, -6);
+        beam.addColorStop(0, "rgba(254, 240, 138, 0.5)");
+        beam.addColorStop(1, "rgba(254, 240, 138, 0)");
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(8, -11);
+        ctx.lineTo(32, -16);
+        ctx.lineTo(32, -2);
+        ctx.lineTo(8, -9);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Rear & front wheels with spinning spokes
+      const spoke = Math.floor(c.wheelPhase) % 2;
+      for (const wx of [-7, 7]) {
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(wx - 3, -7, 7, 7);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(wx - 2, -6, 5, 5);
+        ctx.fillStyle = "#334155";
+        if (spoke === 0) {
+          ctx.fillRect(wx, -6, 1, 5);
+          ctx.fillRect(wx - 2, -4, 5, 1);
+        } else {
+          ctx.fillRect(wx - 1, -5, 1, 1);
+          ctx.fillRect(wx + 1, -3, 1, 1);
+          ctx.fillRect(wx + 1, -5, 1, 1);
+          ctx.fillRect(wx - 1, -3, 1, 1);
+        }
+      }
+
+      // Mamachari bicycle frame + front basket
+      ctx.fillStyle = c.bikeColor;
+      ctx.fillRect(-7, -8, 12, 2);
+      ctx.fillRect(-2, -12, 2, 5);
+      ctx.fillRect(4, -13, 2, 7);
+      // Handlebars & basket
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(3, -14, 4, 1);
+      ctx.fillStyle = "#b45309";
+      ctx.fillRect(7, -12, 4, 4);
+      ctx.fillStyle = "#fde68a";
+      ctx.fillRect(8, -11, 2, 2); // Grocery baguette/bag in basket!
+
+      // Rider body, head & fluttering scarf
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(-4, -12 + bob, 4, 5); // Legs
+      ctx.fillStyle = c.jacketColor;
+      ctx.fillRect(-5, -18 + bob, 6, 7); // Jacket
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(-9, -17 + bob + (spoke ? 1 : 0), 4, 2); // Fluttering scarf!
+      ctx.fillStyle = "#fed7aa";
+      ctx.fillRect(-4, -22 + bob, 5, 4); // Face
+      ctx.fillStyle = "#1e1b2e";
+      ctx.fillRect(-5, -23 + bob, 6, 2); // Hair / helmet
+      // Arm reaching to handlebars
+      ctx.fillStyle = c.jacketColor;
+      ctx.fillRect(0, -16 + bob, 4, 2);
+
+      ctx.restore();
+    }
 
     function step(now) {
       if (cancelled) return;
@@ -145,11 +343,14 @@ export default function KaitenExterior({
       lastTs = now;
       time += dt;
 
+      if (vendingFlashTimer > 0) vendingFlashTimer = Math.max(0, vendingFlashTimer - dt);
+      if (catHeartTimer > 0) catHeartTimer = Math.max(0, catHeartTimer - dt);
+
       const { chefLevel: lv, upgrades: upg } = metaRef.current;
       const night = modeRef.current ? modeRef.current === "night" : false;
       const season = seasonRef.current || getCurrentSeason();
 
-      // Slide shoji doors open when user taps Start Shift OR when a street guest walks up to enter!
+      // Slide shoji doors open when tapping to play OR when a street guest enters
       const guestAtDoor = walkers.some(
         (w) => w.state === "entering" || (w.state === "walkIn" && Math.abs(w.x - DOOR_CENTER_X) < 16),
       );
@@ -159,43 +360,147 @@ export default function KaitenExterior({
         doorOpenAmt = Math.max(0, doorOpenAmt - dt * 2.4);
       }
 
-      // Periodically spawn new street guests
+      // Periodically spawn new street characters with varied behaviors!
       spawnCooldown -= dt;
       if (spawnCooldown <= 0 && walkers.length < 4) {
-        spawnCooldown = 3.0 + Math.random() * 2.2;
+        spawnCooldown = 2.8 + Math.random() * 2.4;
         const fromLeft = Math.random() > 0.5;
-        const willEnter = Math.random() < 0.65;
+        const roll = Math.random();
+        let state = "stroll";
+        let targetX = DOOR_CENTER_X;
+        if (roll < 0.30) {
+          state = "toMenu";
+          targetX = MENU_SPOT.x + (Math.random() - 0.5) * 4;
+        } else if (roll < 0.56) {
+          state = "toVending";
+          targetX = VENDING_SPOT.x + (Math.random() - 0.5) * 4;
+        } else if (roll < 0.72) {
+          state = "walkIn";
+          targetX = DOOR_CENTER_X + (Math.random() - 0.5) * 6;
+        } else if (roll < 0.84) {
+          state = "toCat";
+          targetX = CAT_SPOT.x - 4;
+        }
         walkers.push({
-          charId: CHAR_IDS[Math.floor(Math.random() * CHAR_IDS.length)],
+          charId: pick(CHAR_IDS),
           x: fromLeft ? -14 : LOGICAL_W + 14,
-          y: 179 + Math.random() * 9,
-          state: willEnter ? "walkIn" : "stroll",
+          y: 179 + Math.random() * 6,
+          state,
           dir: fromLeft ? 1 : -1,
-          targetX: DOOR_CENTER_X + (Math.random() - 0.5) * 6,
+          targetX,
           walkTimer: 0,
+          pauseTimer: 0,
+          bubble: "",
+          bubbleTimer: 0,
           alpha: 1,
         });
       }
 
-      // Update pedestrians
+      // Update cyclist
+      if (!cyclist.active) {
+        cyclist.cooldown -= dt;
+        if (cyclist.cooldown <= 0) {
+          cyclist.active = true;
+          cyclist.dir = Math.random() > 0.5 ? 1 : -1;
+          cyclist.x = cyclist.dir > 0 ? -24 : LOGICAL_W + 24;
+          cyclist.speed = 46 + Math.random() * 18;
+          cyclist.jacketColor = pick(["#e11d48", "#2563eb", "#059669", "#d97706", "#7c3aed"]);
+          cyclist.bikeColor = pick(["#38bdf8", "#f43f5e", "#facc15", "#e2e8f0"]);
+        }
+      } else {
+        cyclist.x += cyclist.dir * cyclist.speed * dt;
+        cyclist.wheelPhase += dt * 10;
+        if (cyclist.x < -34 || cyclist.x > LOGICAL_W + 34) {
+          cyclist.active = false;
+          cyclist.cooldown = 7.5 + Math.random() * 6.5;
+        }
+      }
+
+      // Update pedestrians & mini-behaviors
       for (let i = walkers.length - 1; i >= 0; i -= 1) {
         const w = walkers[i];
-        w.walkTimer += dt * 6.5;
-        if (w.state === "walkIn") {
+        if (w.bubbleTimer > 0) {
+          w.bubbleTimer -= dt;
+          if (w.bubbleTimer <= 0) w.bubble = "";
+        }
+
+        if (w.state === "toMenu" || w.state === "toVending" || w.state === "toCat") {
+          w.walkTimer += dt * 6.2;
+          const dx = w.targetX - w.x;
+          if (Math.abs(dx) > 2.2) {
+            w.dir = Math.sign(dx);
+            w.x += w.dir * 27 * dt;
+          } else if (w.state === "toMenu") {
+            w.state = "readMenu";
+            w.pauseTimer = 2.6;
+            w.bubble = pick(MENU_LINES);
+            w.bubbleTimer = 2.4;
+          } else if (w.state === "toVending") {
+            w.state = "useVending";
+            w.pauseTimer = 2.4;
+            w.bubble = pick(VENDING_LINES);
+            w.bubbleTimer = 2.2;
+            vendingFlashTimer = 1.6;
+          } else {
+            w.state = "petCat";
+            w.pauseTimer = 2.1;
+            w.bubble = pick(CAT_LINES);
+            w.bubbleTimer = 2.0;
+            catHeartTimer = 1.8;
+          }
+        } else if (w.state === "readMenu") {
+          w.pauseTimer -= dt;
+          if (w.pauseTimer <= 0) {
+            if (Math.random() < 0.72) {
+              w.state = "walkIn";
+              w.targetX = DOOR_CENTER_X + (Math.random() - 0.5) * 6;
+            } else {
+              w.state = "stroll";
+              w.dir = Math.random() > 0.4 ? 1 : -1;
+            }
+          }
+        } else if (w.state === "useVending" || w.state === "petCat") {
+          w.pauseTimer -= dt;
+          if (w.pauseTimer <= 0) {
+            w.state = Math.random() < 0.4 ? "walkIn" : "stroll";
+            w.targetX = DOOR_CENTER_X;
+            w.dir = -1;
+          }
+        } else if (w.state === "walkIn") {
+          w.walkTimer += dt * 6.5;
           const dx = w.targetX - w.x;
           if (Math.abs(dx) > 2.5) {
-            w.x += Math.sign(dx) * 30 * dt;
+            w.dir = Math.sign(dx);
+            w.x += w.dir * 30 * dt;
           } else {
             w.state = "entering";
+            if (!w.bubble && Math.random() < 0.65) {
+              w.bubble = pick(ENTER_LINES);
+              w.bubbleTimer = 1.1;
+            }
           }
         } else if (w.state === "entering") {
+          w.walkTimer += dt * 6.5;
           w.y -= 17 * dt;
           w.alpha -= dt * 1.45;
           if (w.alpha <= 0) walkers.splice(i, 1);
         } else {
+          w.walkTimer += dt * 6.2;
           w.x += (w.dir || -1) * 24 * dt;
-          if (w.x < -18) w.x = LOGICAL_W + 18;
-          if (w.x > LOGICAL_W + 18) w.x = -18;
+          if (w.x < -20 || w.x > LOGICAL_W + 20) {
+            walkers.splice(i, 1);
+          }
+        }
+      }
+
+      // Update kitchen steam wisps
+      for (const st of chimneySteam) {
+        st.y -= dt * 6;
+        st.life -= dt * 0.42;
+        if (st.life <= 0) {
+          st.x = 136 + Math.random() * 6;
+          st.y = 16;
+          st.life = 1.0;
         }
       }
 
@@ -231,12 +536,24 @@ export default function KaitenExterior({
         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
       }
 
-      // Subtle living pixel clouds drifting across daytime sky
+      // Subtle drifting daytime clouds OR twinkling night stars
       if (!night) {
         ctx.fillStyle = "rgba(255,255,255,0.22)";
-        const cx = ((time * 5) % (LOGICAL_W + 40)) - 20;
+        const cx = ((time * 4.5) % (LOGICAL_W + 40)) - 20;
         ctx.fillRect(Math.round(cx), 10, 18, 3);
         ctx.fillRect(Math.round(cx + 3), 8, 11, 2);
+      } else {
+        for (const [sx, sy, ph] of [[24, 9, 0], [52, 6, 1.5], [174, 8, 2.7], [202, 13, 4.1]]) {
+          const a = 0.35 + Math.sin(time * 2.8 + ph) * 0.35;
+          ctx.fillStyle = `rgba(254, 249, 195, ${a})`;
+          ctx.fillRect(sx, sy, 2, 2);
+        }
+      }
+
+      // Subtle warm kitchen steam wisps rising above the roof tiles
+      for (const st of chimneySteam) {
+        ctx.fillStyle = `rgba(255,255,255,${Math.max(0, st.life * 0.32)})`;
+        ctx.fillRect(Math.round(st.x + Math.sin(time * 2 + st.y) * 2), Math.round(st.y), 3, 2);
       }
 
       // REAL PIXEL-ALIGNED SLIDING SHOJI DOORS (slices the exact door panels from bg!)
@@ -251,7 +568,6 @@ export default function KaitenExterior({
         ctx.rect(DOOR_X, DOOR_Y, DOOR_W, DOOR_H);
         ctx.clip();
 
-        // Warm glowing interior sushi counter peek behind the open shoji doors!
         const interiorGrad = ctx.createLinearGradient(DOOR_X, DOOR_Y, DOOR_X, DOOR_Y + DOOR_H);
         interiorGrad.addColorStop(0, night ? "#3b1506" : "#5c2a0c");
         interiorGrad.addColorStop(0.55, night ? "#9a3412" : "#b45309");
@@ -259,7 +575,6 @@ export default function KaitenExterior({
         ctx.fillStyle = interiorGrad;
         ctx.fillRect(DOOR_X, DOOR_Y, DOOR_W, DOOR_H);
 
-        // Warm interior counter bar + lantern glow silhouette inside
         ctx.fillStyle = "rgba(254, 240, 138, 0.35)";
         ctx.fillRect(DOOR_X + 10, DOOR_Y + 4, DOOR_W - 20, 10);
         ctx.fillStyle = "#d99b52";
@@ -267,7 +582,6 @@ export default function KaitenExterior({
         ctx.fillStyle = "#78350f";
         ctx.fillRect(DOOR_X + 4, DOOR_Y + 28, DOOR_W - 8, 10);
 
-        // Slide left real shoji door panel left
         ctx.drawImage(
           bg,
           DOOR_X * scaleX,
@@ -279,8 +593,6 @@ export default function KaitenExterior({
           halfW,
           DOOR_H,
         );
-
-        // Slide right real shoji door panel right
         ctx.drawImage(
           bg,
           (DOOR_X + halfW) * scaleX,
@@ -293,12 +605,10 @@ export default function KaitenExterior({
           DOOR_H,
         );
 
-        // Subtle wooden top track rail shadow
         ctx.fillStyle = "rgba(15, 10, 6, 0.55)";
         ctx.fillRect(DOOR_X, DOOR_Y, DOOR_W, 2);
         ctx.restore();
 
-        // Warm interior light spilling out onto the cobblestone porch as door opens!
         const spillGrad = ctx.createRadialGradient(
           DOOR_CENTER_X,
           DOOR_Y + DOOR_H,
@@ -323,24 +633,35 @@ export default function KaitenExterior({
         }
       }
 
-      // VISUAL EXTERIOR PROGRESSION UPGRADES (4 Distinct Restaurant Tiers!)
-      const shopTier = lv >= 35 ? 4 : lv >= 20 ? 3 : lv >= 10 ? 2 : 1;
+      // Vending machine active dispense LED blink + falling drink can!
+      if (vendingFlashTimer > 0) {
+        const blink = Math.floor(time * 12) % 2 === 0;
+        ctx.fillStyle = blink ? "#34d399" : "#fde047";
+        ctx.fillRect(175, 152, 4, 2);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(166, 165, 5, 3); // Chilled can in pickup tray!
+      }
 
-      // TIER 2 (Lv.10+ · Neon Izakaya): Festive eaves string bulbs + red/white festival bunting + glowing kanji neon plaque!
+      // ===== 6 DISTINCT VISUAL SHOP TIERS ON THE DISPLAY SCREEN =====
+      const shopTier = getShopTier(lv);
+
+      // TIER 2 (Lv.6+ · Lantern Izakaya): Warm eaves bulb garland + festive red/cream bunting
       if (shopTier >= 2) {
-        // Red & cream celebratory bunting under lower eaves
         for (let bx = 28; bx <= 186; bx += 12) {
           ctx.fillStyle = (bx / 12) % 2 === 0 ? "#dc2626" : "#fef3c7";
           ctx.fillRect(bx, 102, 7, 4);
           ctx.fillRect(bx + 1, 106, 5, 2);
           ctx.fillRect(bx + 2, 108, 3, 1);
         }
-        // Warm glowing eaves bulb garland
         for (let bx = 30; bx <= 192; bx += 12) {
           const glow = 0.65 + Math.sin(time * 3.8 + bx) * 0.3;
-          ctx.fillStyle = `rgba(253, 224, 71, ${night ? glow : glow * 0.7})`;
+          ctx.fillStyle = `rgba(253, 224, 71, ${night ? glow : glow * 0.72})`;
           ctx.fillRect(bx, 99, 3, 3);
         }
+      }
+
+      // TIER 3 (Lv.12+ · Neon Sushi Bar): Glowing kanji neon plaque + golden noren tassels!
+      if (shopTier >= 3) {
         if (imgs.neonSign) {
           ctx.fillStyle = "#2b160c";
           ctx.fillRect(Math.round(DOOR_CENTER_X - 24), 74, 48, 20);
@@ -349,40 +670,55 @@ export default function KaitenExterior({
           ctx.strokeRect(Math.round(DOOR_CENTER_X - 23.5), 74.5, 47, 19);
           ctx.drawImage(imgs.neonSign, Math.round(DOOR_CENTER_X - 20), 74, 40, 20);
         }
+        // Gold ornamental tassels along top of the noren rail
+        for (let tx = 74; tx <= 126; tx += 13) {
+          ctx.fillStyle = "#fbbf24";
+          ctx.fillRect(tx, 111, 2, 3);
+        }
       }
 
-      // TIER 3 (Lv.20+ · Koi Aquarium Bar): Crimson welcome carpet, golden doorway trim & blooming sakura pot!
-      if (shopTier >= 3) {
-        // Crimson & gold welcome mat in front of the sliding shoji doors
+      // TIER 4 (Lv.20+ · Koi Aquarium Bar): Crimson-gold welcome carpet & golden doorway trim!
+      if (shopTier >= 4) {
         ctx.fillStyle = "#991b1b";
         ctx.fillRect(DOOR_X + 4, 170, DOOR_W - 8, 7);
         ctx.fillStyle = "#f59e0b";
         ctx.fillRect(DOOR_X + 4, 170, DOOR_W - 8, 1);
         ctx.fillRect(DOOR_X + 4, 176, DOOR_W - 8, 1);
-        // Golden frame pillars beside doorway
-        ctx.fillStyle = "rgba(251, 191, 36, 0.78)";
+        ctx.fillStyle = "rgba(251, 191, 36, 0.82)";
         ctx.fillRect(DOOR_X - 2, DOOR_Y, 2, DOOR_H);
         ctx.fillRect(DOOR_X + DOOR_W, DOOR_Y, 2, DOOR_H);
-        // Blooming pink sakura flowers on the left potted bonsai
-        ctx.fillStyle = "#f9a8d4";
-        ctx.fillRect(24, 146, 4, 3);
-        ctx.fillRect(32, 141, 4, 3);
-        ctx.fillRect(27, 137, 4, 3);
-        ctx.fillStyle = "#fbcfe8";
-        ctx.fillRect(25, 147, 2, 1);
-        ctx.fillRect(33, 142, 2, 1);
       }
 
-      // TIER 4 (Lv.35+ · Golden Omakase): Golden roof ridge trim + 3 glowing Michelin Gold Stars + golden aura!
-      if (shopTier >= 4) {
-        // Golden roof ridge & balcony gold trim
+      // TIER 5 (Lv.30+ · Ginza Flagship): Imperial vermilion & gold balcony banners + twin glowing garden lanterns!
+      if (shopTier >= 5) {
+        // Vermilion & gold ceremonial balcony banner panels
+        ctx.fillStyle = "#991b1b";
+        ctx.fillRect(70, 74, 6, 18);
+        ctx.fillRect(126, 74, 6, 18);
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(71, 75, 4, 1);
+        ctx.fillRect(71, 90, 4, 1);
+        ctx.fillRect(127, 75, 4, 1);
+        ctx.fillRect(127, 90, 4, 1);
+        // Twin traditional wooden & glowing paper pillar lanterns flanking the porch!
+        for (const lx of [65, 133]) {
+          ctx.fillStyle = "#451a03";
+          ctx.fillRect(lx, 158, 5, 12);
+          ctx.fillStyle = "#fde68a";
+          ctx.fillRect(lx + 1, 160, 3, 5);
+          ctx.fillStyle = "#f59e0b";
+          ctx.fillRect(lx - 1, 157, 7, 2);
+        }
+      }
+
+      // TIER 6 (Lv.42+ · Three-Star Omakase): Gold roof ridge trim + 3 glowing Michelin Gold Stars + golden motes!
+      if (shopTier >= 6) {
         ctx.fillStyle = "#fbbf24";
         ctx.fillRect(60, 14, 104, 2);
         ctx.fillStyle = "#fef08a";
         ctx.fillRect(68, 13, 88, 1);
         ctx.fillStyle = "#fbbf24";
         ctx.fillRect(68, 69, 86, 2);
-        // 3 Glowing Michelin Gold Stars mounted proudly above the neon sign!
         for (const sx of [DOOR_CENTER_X - 14, DOOR_CENTER_X, DOOR_CENTER_X + 14]) {
           const sy = 64;
           ctx.fillStyle = "#92400e";
@@ -393,7 +729,6 @@ export default function KaitenExterior({
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(sx - 1, sy, 2, 1);
         }
-        // Subtle floating golden starlight motes
         for (let m = 0; m < 6; m += 1) {
           const mx = 42 + ((m * 31 + Math.floor(time * 9)) % 140);
           const my = 48 + Math.round(Math.sin(time * 2.5 + m) * 14);
@@ -402,10 +737,29 @@ export default function KaitenExterior({
         }
       }
 
-      // Lucky Cat statue perched by the entrance when purchased!
+      // ===== PURCHASED SHOP EQUIPMENT VISIBLE ON THE DISPLAY SCREEN =====
+      if (Number(upg?.belt || 0) > 0) {
+        // Golden storefront window trim
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(43.5, 127.5, 22, 26);
+      }
+      if (Number(upg?.knife || 0) > 0 && imgs.shopKnife) {
+        // Mounted master Yanagiba crest on right wooden wall plaque
+        ctx.fillStyle = "#2b160c";
+        ctx.fillRect(133, 135, 12, 12);
+        ctx.drawImage(imgs.shopKnife, 133, 135, 12, 12);
+      }
+      if (Number(upg?.kettle || 0) > 0 && imgs.shopKettle) {
+        // Steaming tea kettle on tiny wooden porch stand
+        ctx.drawImage(imgs.shopKettle, 46, 156, 13, 13);
+        const steamOff = Math.round((time * 8) % 6);
+        ctx.fillStyle = "rgba(255,255,255,0.65)";
+        ctx.fillRect(52, 155 - steamOff, 2, 2);
+      }
       if (Number(upg?.cat || 0) > 0 && imgs.shopCat) {
         const bob = Math.sin(time * 4.2) > 0 ? -1 : 0;
-        ctx.drawImage(imgs.shopCat, 134, 152 + bob, 16, 16);
+        ctx.drawImage(imgs.shopCat, 134, 153 + bob, 16, 16);
       }
 
       // Living warm pulse glow over the REAL lanterns & vending machine at night
@@ -421,7 +775,6 @@ export default function KaitenExterior({
           ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Subtle vending machine white-amber glow
         const vmG = ctx.createRadialGradient(172, 150, 4, 172, 150, 26);
         vmG.addColorStop(0, "rgba(254, 249, 195, 0.16)");
         vmG.addColorStop(1, "rgba(254, 249, 195, 0)");
@@ -431,18 +784,29 @@ export default function KaitenExterior({
         ctx.fill();
       }
 
-      // Draw Guests Walking Along the Cobblestone Street & Entering the Sliding Doors!
+      // Cute floating heart above the shop tabby cat when petted!
+      if (catHeartTimer > 0) {
+        const hy = Math.round(166 - (1.8 - catHeartTimer) * 7);
+        ctx.fillStyle = "#fb7185";
+        ctx.fillRect(204, hy, 2, 2);
+        ctx.fillRect(207, hy, 2, 2);
+        ctx.fillRect(204, hy + 2, 5, 2);
+        ctx.fillRect(205, hy + 4, 3, 1);
+      }
+
+      // Draw Guests Walking, Checking Menu, Buying Drinks & Entering!
       const sortedWalkers = [...walkers].sort((a, b) => a.y - b.y);
       for (const w of sortedWalkers) {
         const sheet = imgs.chars[w.charId];
         if (!sheet) continue;
-        const col = Math.floor(w.walkTimer) % 4;
-        let row = 1; // RIGHT
-        if (w.state === "entering") row = 0; // UP into doorway
-        else if (w.state === "walkIn") row = w.targetX > w.x ? 1 : 3;
+        const isPaused = w.state === "readMenu" || w.state === "useVending" || w.state === "petCat";
+        const col = isPaused ? 1 : Math.floor(w.walkTimer) % 4;
+        let row = 1;
+        if (w.state === "entering" || w.state === "readMenu" || w.state === "useVending") row = 0; // Facing UP
+        else if (w.state === "petCat") row = 1; // Facing RIGHT toward cat
         else row = (w.dir || -1) > 0 ? 1 : 3;
 
-        const bob = Math.abs(Math.sin(w.walkTimer * Math.PI * 0.5)) * 1.2;
+        const bob = isPaused ? 0 : Math.abs(Math.sin(w.walkTimer * Math.PI * 0.5)) * 1.2;
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, w.alpha));
         ctx.fillStyle = "rgba(15, 23, 42, 0.42)";
@@ -461,6 +825,16 @@ export default function KaitenExterior({
           32,
         );
         ctx.restore();
+      }
+
+      // Passing Tokyo cyclist in foreground cobblestone lane!
+      drawCyclist(cyclist, night);
+
+      // Draw crisp Japanese dialogue bubbles above characters (always on top of sprites!)
+      for (const w of sortedWalkers) {
+        if (w.bubble && w.alpha > 0.5) {
+          drawSpeechBubble(w.x, w.y - 31, w.bubble);
+        }
       }
 
       // Seasonal Weather Overlay

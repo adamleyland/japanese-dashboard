@@ -189,10 +189,12 @@ export function getChefPortraitForLevel(level = 1) {
 }
 
 export const RESTAURANT_TIERS = [
-  { tier: 1, minLevel: 1, name: "Alleyway Counter", jp: "路地裏の回転寿司", perk: "Humble cedar bar & classic warm lanterns" },
-  { tier: 2, minLevel: 10, name: "Neon Izakaya", jp: "ネオン看板の名店", perk: "Glowing kanji neon sign, festival eaves lights & red bunting" },
-  { tier: 3, minLevel: 20, name: "Koi Aquarium Bar", jp: "錦鯉の特等席", perk: "Recessed blue koi aquarium, golden belt rails & doorway carpet" },
-  { tier: 4, minLevel: 35, name: "Golden Omakase", jp: "三つ星・極上おまかせ", perk: "3 Michelin Gold Stars, velvet stools, sakura branch & gold trim" },
+  { tier: 1, minLevel: 1, name: "Alleyway Counter", jp: "路地裏の回転寿司", perk: "Cozy cedar counter & classic paper lanterns" },
+  { tier: 2, minLevel: 6, name: "Lantern Izakaya", jp: "提灯横丁", perk: "Warm eaves bulb garland & festive red-cream bunting" },
+  { tier: 3, minLevel: 12, name: "Neon Sushi Bar", jp: "ネオン名店", perk: "Glowing kanji neon signboard & golden noren tassels" },
+  { tier: 4, minLevel: 20, name: "Koi Aquarium Bar", jp: "錦鯉の特等席", perk: "Recessed blue koi tank, gold belt rails & welcome carpet" },
+  { tier: 5, minLevel: 30, name: "Ginza Flagship", jp: "銀座の老舗", perk: "Imperial balcony banners, stone lantern pillars & sakura vase" },
+  { tier: 6, minLevel: 42, name: "Three-Star Omakase", jp: "三つ星・極上", perk: "3 Michelin Gold Stars, gold roof trim & velvet stools" },
 ];
 
 export function getRestaurantTierForLevel(level = 1) {
