@@ -653,6 +653,7 @@ export default function CircuitFlow({
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: slideDir * -24 }}
             transition={{ duration: 0.2 }}
+            style={{ width: "100%", minWidth: 0 }}
           >
             <SushiGame
               userId={userId}

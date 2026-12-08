@@ -65,6 +65,7 @@ import {
   setBgmUrgent,
   setSfxMuted,
   startIzakayaBgm,
+  stopBakedVoices,
   stopIzakayaBgm,
   unlockAudio,
 } from "@/lib/sushiAudio";
@@ -254,7 +255,6 @@ export default function SushiGame({
   const [inputValue, setInputValue] = useState("");
   const [hintRevealed, setHintRevealed] = useState(false);
   const [portraitEating, setPortraitEating] = useState(false);
-  const [dialogueSpeech, setDialogueSpeech] = useState("");
   const [typingPulse, setTypingPulse] = useState(0);
   const [canvasEvent, setCanvasEvent] = useState(null);
 
@@ -276,6 +276,8 @@ export default function SushiGame({
   const vadRafRef = useRef(0);
   const vadCtxRef = useRef(null);
   const recordStopTimerRef = useRef(null);
+  const voiceSessionRef = useRef(0);
+  const manualVoiceRef = useRef(false);
   const sessionStartRef = useRef(0);
   const servedWordsInShiftRef = useRef(0);
   const bankedWordsInShiftRef = useRef(0);
@@ -364,7 +366,10 @@ export default function SushiGame({
     setSfxOff((prev) => {
       const next = !prev;
       setSfxMuted(next);
-      if (next) stopCharacterVoice();
+      if (next) {
+        stopCharacterVoice();
+        stopBakedVoices();
+      }
       return next;
     });
   }, []);
@@ -406,19 +411,14 @@ export default function SushiGame({
       if (nextMode === inputMode) return;
       if (nextMode === "voice") {
         stopCharacterVoice();
+        stopBakedVoices();
         stopIzakayaBgm();
         setInputValue("");
-        // Request mic synchronously inside the user's tap gesture for iOS Safari!
-        if (navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current?.active) {
-          navigator.mediaDevices
-            .getUserMedia({ audio: true })
-            .then((stream) => {
-              mediaStreamRef.current = stream;
-            })
-            .catch(() => {});
-        }
+        setVoiceHeard("");
+        setVoiceState("idle");
         setInputMode("voice");
       } else {
+        voiceSessionRef.current += 1;
         stopRecording(false);
         setVoiceState("idle");
         setVoiceHeard("");
@@ -470,7 +470,6 @@ export default function SushiGame({
       if (isVip) playVipBell();
       setPortraitEating(false);
       impatientNotifiedRef.current = false;
-      setDialogueSpeech(character.greet || "これお願い！");
 
       return {
         ...chosen,
@@ -505,9 +504,11 @@ export default function SushiGame({
   }, [onBankReadingWords]);
 
   const finishGame = useCallback(() => {
+    voiceSessionRef.current += 1;
     setStatus("gameover");
     stopIzakayaBgm();
     stopCharacterVoice();
+    stopBakedVoices();
     stopRecording(true);
     setBgmFever(false);
     setBgmUrgent(false);
@@ -527,12 +528,13 @@ export default function SushiGame({
       if (!order) return;
       playSpoilSfx();
       setPortraitEating(false);
-      setDialogueSpeech(pickRandom(order.character?.sadLines) || "えぇっ、違うよ！");
+      // Single clean non-overlapping reaction voice (alternates Chef dismay & Customer reaction)
       if (!sfxOff && inputMode !== "voice") {
-        void playBakedVoice("chef-mottainai", { volume: 0.72 });
-        window.setTimeout(() => {
+        if (Math.random() < 0.55) {
+          void playBakedVoice("chef-mottainai", { volume: 0.8 });
+        } else {
           playCustomerReactionVoice(order.character?.id || "shiba", "spoil");
-        }, 420);
+        }
       }
 
       // Queue this missed word to come back in 2-3 orders during the same shift!
@@ -614,14 +616,13 @@ export default function SushiGame({
       });
 
       setPortraitEating(true);
-      setDialogueSpeech(pickRandom(order.character?.happyLines) || "うまいっ！");
 
-      // Pre-baked lively chef & customer Japanese voice reactions!
+      // Single clean studio VOICEVOX voice reaction (playBakedVoice always interrupts previous!)
       if (!sfxOff && inputMode !== "voice") {
         if (nextCombo > 0 && nextCombo % 5 === 0) {
-          void playBakedVoice("chef-yosha", { volume: 0.8 });
+          void playBakedVoice("chef-yosha", { volume: 0.85 });
         } else if (nextCombo % 2 === 1) {
-          void playBakedVoice("chef-omachi", { volume: 0.72 });
+          void playBakedVoice("chef-omachi", { volume: 0.82 });
         } else {
           playCustomerReactionVoice(charId, "happy");
         }
@@ -768,154 +769,194 @@ export default function SushiGame({
     ],
   );
 
-  // TRUE HANDS-FREE AUTO-VOICE (Strict exact-match grading!)
-  const startAutoVoiceListen = useCallback(async (orderForListen) => {
-    if (!orderForListen || status !== "playing") return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setInputMode("type");
-      return;
-    }
-
-    stopCharacterVoice();
-    stopIzakayaBgm();
-    stopRecording(false);
-
-    try {
-      let stream = mediaStreamRef.current;
-      if (!stream || !stream.active) {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
+  // ROCK-SOLID HANDS-FREE & TAP-TO-SPEAK VOICE RECOGNITION
+  const startAutoVoiceListen = useCallback(
+    async (orderForListen, { manual = false } = {}) => {
+      if (!orderForListen || status !== "playing") return;
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        onNotify?.("Voice recording is not supported on this browser");
+        setInputMode("type");
+        return;
       }
 
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/mp4")
-          ? "audio/mp4"
-          : "";
-      const format = mimeType.includes("mp4") ? "mp4" : "webm";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
+      const sessionId = ++voiceSessionRef.current;
+      manualVoiceRef.current = Boolean(manual);
 
-      const chunks = [];
-      let heardSpeech = false;
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-      };
+      stopCharacterVoice();
+      stopBakedVoices();
+      stopIzakayaBgm();
+      stopRecording(false);
 
-      recorder.onstop = async () => {
-        window.cancelAnimationFrame(vadRafRef.current);
-        if (!chunks.length || !heardSpeech) {
-          setVoiceState("idle");
-          return;
+      try {
+        let stream = mediaStreamRef.current;
+        const hasLiveTrack = Boolean(
+          stream &&
+            stream.active &&
+            stream.getAudioTracks().some((t) => t.readyState === "live" && t.enabled),
+        );
+        if (!hasLiveTrack) {
+          if (stream) {
+            try {
+              stream.getTracks().forEach((t) => t.stop());
+            } catch {}
+            mediaStreamRef.current = null;
+          }
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (sessionId !== voiceSessionRef.current) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          mediaStreamRef.current = stream;
         }
-        setVoiceState("transcribing");
-        try {
-          const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
-          const audioBase64 = await blobToBase64(blob);
-          const res = await fetch("/api/japanese/transcribe", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              audioBase64,
-              format,
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          const heardRaw = data?.hiragana || data?.transcript || "";
-          const transcriptRaw = data?.transcript || "";
-          setVoiceHeard(heardRaw);
 
-          if (!normalizeJp(heardRaw) && !normalizeJp(transcriptRaw)) {
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
+        const format = mimeType.includes("mp4") ? "mp4" : "webm";
+        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        const chunks = [];
+        let heardSpeech = false;
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+
+        recorder.onstop = async () => {
+          window.cancelAnimationFrame(vadRafRef.current);
+          if (sessionId !== voiceSessionRef.current) return;
+          // If user manually tapped "Tap & Say" / "Stop", ALWAYS send audio if any chunks were recorded!
+          if (!chunks.length || (!heardSpeech && !manualVoiceRef.current)) {
             setVoiceState("idle");
             return;
           }
-
-          const matched =
-            isStrictJapaneseMatch(heardRaw, orderForListen.word, orderForListen.reading, {
-              allowPoliteTail: true,
-              altReadings: orderForListen.altReadings,
-            }) ||
-            isStrictJapaneseMatch(transcriptRaw, orderForListen.word, orderForListen.reading, {
-              allowPoliteTail: true,
-              altReadings: orderForListen.altReadings,
+          setVoiceState("transcribing");
+          try {
+            const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
+            const audioBase64 = await blobToBase64(blob);
+            if (sessionId !== voiceSessionRef.current) return;
+            const res = await fetch("/api/japanese/transcribe", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                audioBase64,
+                format,
+              }),
             });
+            if (sessionId !== voiceSessionRef.current) return;
+            const data = await res.json().catch(() => ({}));
+            const heardRaw = data?.hiragana || data?.transcript || "";
+            const transcriptRaw = data?.transcript || "";
+            setVoiceHeard(heardRaw);
 
-          if (matched) handleServe(orderForListen);
-          else handleSpoil(orderForListen, heardRaw || transcriptRaw);
-        } catch {
-          setVoiceState("idle");
-        } finally {
-          setVoiceState("idle");
-        }
-      };
-
-      setVoiceState("recording");
-      setVoiceHeard("");
-      recorder.start();
-
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        if (!vadCtxRef.current || vadCtxRef.current.state === "closed") {
-          vadCtxRef.current = new AudioCtx();
-        }
-        const ctx = vadCtxRef.current;
-        if (ctx.state === "suspended") await ctx.resume().catch(() => {});
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        src.connect(analyser);
-
-        const buf = new Uint8Array(analyser.fftSize);
-        let speechFrames = 0;
-        let silenceStart = 0;
-
-        const monitor = () => {
-          if (mediaRecorderRef.current !== recorder || recorder.state !== "recording") return;
-          analyser.getByteTimeDomainData(buf);
-          let sum = 0;
-          for (let i = 0; i < buf.length; i += 1) {
-            const v = (buf[i] - 128) / 128;
-            sum += v * v;
-          }
-          const rms = Math.sqrt(sum / buf.length);
-          if (rms > 0.038) {
-            speechFrames += 1;
-            if (speechFrames >= 4) heardSpeech = true;
-            silenceStart = 0;
-          } else if (heardSpeech) {
-            if (!silenceStart) silenceStart = performance.now();
-            else if (performance.now() - silenceStart > 680) {
-              stopRecording(false);
+            if (!normalizeJp(heardRaw) && !normalizeJp(transcriptRaw)) {
+              setVoiceState("idle");
               return;
             }
-          }
-          vadRafRef.current = window.requestAnimationFrame(monitor);
-        };
-        vadRafRef.current = window.requestAnimationFrame(monitor);
-      }
 
-      recordStopTimerRef.current = window.setTimeout(() => {
-        stopRecording(false);
-      }, 5500);
-    } catch {
-      setVoiceState("idle");
-      onNotify?.("Allow microphone access for hands-free voice");
-    }
-  }, [handleServe, handleSpoil, onNotify, status, stopRecording]);
+            const matched =
+              isStrictJapaneseMatch(heardRaw, orderForListen.word, orderForListen.reading, {
+                allowPoliteTail: true,
+                altReadings: orderForListen.altReadings,
+              }) ||
+              isStrictJapaneseMatch(transcriptRaw, orderForListen.word, orderForListen.reading, {
+                allowPoliteTail: true,
+                altReadings: orderForListen.altReadings,
+              });
+
+            if (matched) handleServe(orderForListen);
+            else handleSpoil(orderForListen, heardRaw || transcriptRaw);
+          } catch {
+            if (sessionId === voiceSessionRef.current) setVoiceState("idle");
+          } finally {
+            if (sessionId === voiceSessionRef.current) setVoiceState("idle");
+          }
+        };
+
+        setVoiceState("recording");
+        setVoiceHeard("");
+        // 250ms timeslice guarantees chunks are captured even on quick taps on iOS Safari!
+        recorder.start(250);
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          if (!vadCtxRef.current || vadCtxRef.current.state === "closed") {
+            vadCtxRef.current = new AudioCtx();
+          }
+          const ctx = vadCtxRef.current;
+          if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          src.connect(analyser);
+
+          const buf = new Uint8Array(analyser.fftSize);
+          let speechFrames = 0;
+          let silenceStart = 0;
+
+          const monitor = () => {
+            if (
+              sessionId !== voiceSessionRef.current ||
+              mediaRecorderRef.current !== recorder ||
+              recorder.state !== "recording"
+            ) {
+              return;
+            }
+            analyser.getByteTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i += 1) {
+              const v = (buf[i] - 128) / 128;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / buf.length);
+            if (rms > 0.015) {
+              speechFrames += 1;
+              if (speechFrames >= 2) heardSpeech = true;
+              silenceStart = 0;
+            } else if (heardSpeech) {
+              if (!silenceStart) silenceStart = performance.now();
+              else if (performance.now() - silenceStart > 650) {
+                stopRecording(false);
+                return;
+              }
+            }
+            vadRafRef.current = window.requestAnimationFrame(monitor);
+          };
+          vadRafRef.current = window.requestAnimationFrame(monitor);
+        }
+
+        recordStopTimerRef.current = window.setTimeout(() => {
+          stopRecording(false);
+        }, 5500);
+      } catch {
+        if (sessionId === voiceSessionRef.current) {
+          setVoiceState("idle");
+          onNotify?.("Tap again and allow microphone access to speak");
+        }
+      }
+    },
+    [handleServe, handleSpoil, onNotify, status, stopRecording],
+  );
 
   useEffect(() => {
     if (status !== "playing" || inputMode !== "voice" || !currentOrder) return undefined;
     const t = window.setTimeout(() => {
-      void startAutoVoiceListen(currentOrder);
-    }, 550);
+      void startAutoVoiceListen(currentOrder, { manual: false });
+    }, 450);
     return () => window.clearTimeout(t);
   }, [currentOrder, inputMode, startAutoVoiceListen, status]);
 
   const handleToggleVoiceRecord = useCallback(() => {
+    if (!currentOrder) return;
     if (voiceState === "recording") {
+      // User tapped to send right away!
+      manualVoiceRef.current = true;
       stopRecording(false);
-    } else if (voiceState === "idle" && currentOrder) {
-      void startAutoVoiceListen(currentOrder);
+    } else {
+      // Works from BOTH "idle" AND stuck "transcribing" — always reconnects immediately on tap!
+      void startAutoVoiceListen(currentOrder, { manual: true });
     }
   }, [currentOrder, startAutoVoiceListen, stopRecording, voiceState]);
 
@@ -1020,9 +1061,11 @@ export default function SushiGame({
   }
 
   function exitFullscreen() {
+    voiceSessionRef.current += 1;
     flushReadingWords();
     stopIzakayaBgm();
     stopCharacterVoice();
+    stopBakedVoices();
     stopRecording(true);
     setBgmFever(false);
     setBgmUrgent(false);
@@ -1066,7 +1109,6 @@ export default function SushiGame({
       if (pct < 30 && !impatientNotifiedRef.current) {
         impatientNotifiedRef.current = true;
         playImpatientSfx();
-        setDialogueSpeech("まだかなあ…？");
         if (!sfxOff && inputMode !== "voice") {
           playCustomerReactionVoice(currentOrder.character?.id || "shiba", "impatient");
         }
@@ -1082,6 +1124,7 @@ export default function SushiGame({
     () => () => {
       stopIzakayaBgm();
       stopCharacterVoice();
+      stopBakedVoices();
       stopRecording(true);
       window.clearTimeout(feverTimerRef.current);
     },
@@ -1162,16 +1205,28 @@ export default function SushiGame({
 
   return (
     <>
-      {/* STANDBY SCREEN: SEASONAL TOKYO SUSHI SHOP EXTERIOR (DAY BY DEFAULT) */}
-      <section className={styles.card} style={{ display: "grid", gap: "11px", padding: "13px" }}>
-        {/* Evolved Chef Rank + Controls Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
+      {/* STANDBY SCREEN: CLEAN, BALANCED TOKYO SUSHI SHOP EXTERIOR */}
+      <section
+        className={styles.card}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gap: "11px",
+          padding: "13px",
+          width: "100%",
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          overflow: "hidden",
+        }}
+      >
+        {/* Clean, Uncluttered Top Bar */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0, flex: 1 }}>
             <div
               style={{
-                width: "44px",
-                height: "44px",
-                borderRadius: "13px",
+                width: "40px",
+                height: "40px",
+                borderRadius: "12px",
                 border: "2px solid rgba(245,158,11,0.5)",
                 background: "linear-gradient(145deg, #271a24, #140e16)",
                 overflow: "hidden",
@@ -1190,14 +1245,9 @@ export default function SushiGame({
                 style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
               />
             </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
-                <span style={{ fontSize: "13.5px", fontWeight: 900, lineHeight: 1.15 }}>
-                  Lv.{rankInfo.current.level} {rankInfo.current.title}
-                </span>
-                <span className={styles.badge} style={{ fontSize: "10px", padding: "2px 6px" }}>
-                  {rankInfo.current.jp}
-                </span>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: "13.5px", fontWeight: 900, lineHeight: 1.15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                Lv.{rankInfo.current.level} {rankInfo.current.title}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "3px", fontSize: "11.5px", fontWeight: 800 }}>
                 <span style={{ color: "#d97706", display: "inline-flex", alignItems: "center", gap: "3px" }}>
@@ -1210,7 +1260,7 @@ export default function SushiGame({
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+          <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
             <button
               type="button"
               className={styles.iconBtn}
@@ -1229,40 +1279,18 @@ export default function SushiGame({
             >
               <ShoppingBag size={14} /> Shop
             </button>
-            <button
-              type="button"
-              className={inputMode === "type" ? styles.primaryBtn : styles.iconBtn}
-              style={{ width: "32px", height: "32px", padding: 0 }}
-              onClick={() => setInputMode("type")}
-              aria-label="Keyboard mode"
-              title="Typing mode"
-            >
-              <Keyboard size={14} />
-            </button>
-            <button
-              type="button"
-              className={inputMode === "voice" ? styles.primaryBtn : styles.iconBtn}
-              style={{ width: "32px", height: "32px", padding: 0 }}
-              onClick={() => setInputMode("voice")}
-              aria-label="Voice mode"
-              title="Speaking mode"
-            >
-              <Mic size={14} />
-            </button>
           </div>
         </div>
 
-        {/* Clear XP Progress Bar with Exact XP Numbers */}
-        <div style={{ display: "grid", gap: "4px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-            <span>{(save?.xp || 0).toLocaleString()} XP total</span>
-            <span>
-              {rankInfo.next
-                ? `${xpToNext.toLocaleString()} XP to Lv.${rankInfo.next.level} (${rankInfo.next.title})`
-                : "MAX RANK"}
+        {/* Slim XP Progress Bar */}
+        <div style={{ display: "grid", gap: "3px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
+            <span>{(save?.xp || 0).toLocaleString()} XP</span>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {rankInfo.next ? `${xpToNext.toLocaleString()} XP to Lv.${rankInfo.next.level}` : "MAX RANK"}
             </span>
           </div>
-          <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
+          <div style={{ height: "5px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
             <div
               style={{
                 height: "100%",
@@ -1367,24 +1395,43 @@ export default function SushiGame({
           );
         })()}
 
-        {!circuitMode && (
+        {/* Clean Mode & Input Controls Below Storefront */}
+        <div style={{ display: "grid", gridTemplateColumns: circuitMode ? "1fr" : "minmax(0, 1.15fr) minmax(0, 0.85fr)", gap: "7px" }}>
+          {!circuitMode && (
+            <div className={styles.pillTrack}>
+              <button
+                type="button"
+                className={`${styles.pillBtn} ${gameMode === "rush" ? styles.pillBtnActive : ""}`}
+                onClick={() => setGameMode("rush")}
+              >
+                <Timer size={13} /> 75s
+              </button>
+              <button
+                type="button"
+                className={`${styles.pillBtn} ${gameMode === "endless" ? styles.pillBtnActive : ""}`}
+                onClick={() => setGameMode("endless")}
+              >
+                <Flame size={13} /> Endless
+              </button>
+            </div>
+          )}
           <div className={styles.pillTrack}>
             <button
               type="button"
-              className={`${styles.pillBtn} ${gameMode === "rush" ? styles.pillBtnActive : ""}`}
-              onClick={() => setGameMode("rush")}
+              className={`${styles.pillBtn} ${inputMode === "type" ? styles.pillBtnActive : ""}`}
+              onClick={() => setInputMode("type")}
             >
-              <Timer size={14} /> 75s Shift
+              <Keyboard size={13} /> Type
             </button>
             <button
               type="button"
-              className={`${styles.pillBtn} ${gameMode === "endless" ? styles.pillBtnActive : ""}`}
-              onClick={() => setGameMode("endless")}
+              className={`${styles.pillBtn} ${inputMode === "voice" ? styles.pillBtnActive : ""}`}
+              onClick={() => setInputMode("voice")}
             >
-              <Flame size={14} /> Endless
+              <Mic size={13} /> Voice
             </button>
           </div>
-        )}
+        </div>
       </section>
 
       {/* RICH KAITENKOTOBA CAREER & MASTERY STATS (Replaces Dictionary Lookup & Saved Words on KaitenKotoba Tab!) */}
@@ -1949,21 +1996,6 @@ export default function SushiGame({
                           <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all" }}>
                             {currentOrder.word}
                           </div>
-                          {dialogueSpeech && !hintRevealed && (
-                            <div
-                              style={{
-                                fontSize: "10.5px",
-                                fontWeight: 800,
-                                color: "#78350f",
-                                marginTop: "2px",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              「{dialogueSpeech}」
-                            </div>
-                          )}
                           {hintRevealed && (
                             <div style={{ fontSize: "12px", fontWeight: 800, color: "#e11d48", marginTop: "2px" }}>
                               {currentOrder.reading} — {currentOrder.meaning}
@@ -2280,9 +2312,9 @@ export default function SushiGame({
                           onClick={() => handleToggleVoiceRecord()}
                         >
                           {voiceState === "recording" ? (
-                            <><Mic size={17} /> Listening… Say 「{currentOrder?.word}」</>
+                            <><Mic size={17} /> Listening… Tap to Send</>
                           ) : voiceState === "transcribing" ? (
-                            <><Loader2 size={17} className="animate-spin" /> Checking…</>
+                            <><Loader2 size={17} className="animate-spin" /> Checking… (Tap to retry)</>
                           ) : (
                             <><Mic size={18} /> Tap &amp; Say 「{currentOrder?.word}」</>
                           )}

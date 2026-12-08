@@ -1,10 +1,7 @@
 /**
- * Pre-bake high-quality, character-acted Japanese voice clips for KaitenKotoba
+ * Pre-bake studio-quality, expressive Japanese anime/game character voice clips for KaitenKotoba
+ * using VOICEVOX (青山龍星 Chef, 剣崎雌雄 VIP, 玄野武宏 Salaryman, 春日部つむぎ Gamer, もち子 Granny)
  * saved as static MP3s in public/audio/kaiten/voices/.
- *
- * Engine priority:
- *   1. OpenRouter audio models (openai/gpt-audio / gpt-4o-audio-preview) when OPENROUTER_API_KEY is valid
- *   2. Studio-quality native Japanese Google Translate / Neural TTS fallback so clips always bake cleanly
  *
  * Usage:
  *   node scripts/generate-kaiten-voices.mjs
@@ -16,200 +13,49 @@ import path from "node:path";
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, "public", "audio", "kaiten", "voices");
 
-function loadEnvLocal() {
-  const envPath = path.join(ROOT, ".env.local");
-  if (!fs.existsSync(envPath)) return {};
-  const out = {};
-  for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, "");
-  }
-  return out;
-}
-
-const env = loadEnvLocal();
-const API_KEY = env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || "";
-
 export const KAITEN_VOICE_CLIPS = [
-  {
-    id: "chef-irasshaimase",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+8%",
-    pitch: "-4Hz",
-    line: "いらっしゃいませ！",
-    direction: "Energetic, warm Tokyo sushi master welcoming a customer into his cozy sushi bar.",
-  },
-  {
-    id: "chef-omachi",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+10%",
-    pitch: "-2Hz",
-    line: "へい、お待ち！",
-    direction: "Crisp, lively Japanese sushi chef sliding a fresh plate of sushi onto the counter.",
-  },
-  {
-    id: "chef-yosha",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+12%",
-    pitch: "+2Hz",
-    line: "よっしゃ！",
-    direction: "Short enthusiastic Japanese chef exclamation on a great combo.",
-  },
-  {
-    id: "chef-fever",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+12%",
-    pitch: "+4Hz",
-    line: "フィーバータイムだ！行くぞ！",
-    direction: "Hyped Tokyo sushi chef firing up the kitchen for Fever Mode!",
-  },
-  {
-    id: "chef-last-order",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+14%",
-    pitch: "+2Hz",
-    line: "ラストオーダー！急げ！",
-    direction: "Urgent but fun sushi chef calling Last Order in the final 10 seconds!",
-  },
-  {
-    id: "chef-mottainai",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+4%",
-    pitch: "-6Hz",
-    line: "しまった！もったいない！",
-    direction: "Sushi chef reacting with brief comedic dismay as spoiled sushi gets tossed in the bin.",
-  },
-  {
-    id: "chef-levelup",
-    voice: "ash",
-    edgeVoice: "ja-JP-DaichiNeural",
-    rate: "+4%",
-    pitch: "+0Hz",
-    line: "おっ、腕が上がったな！",
-    direction: "Proud sushi master praising his apprentice for leveling up.",
-  },
-  {
-    id: "cust-umai",
-    voice: "echo",
-    edgeVoice: "ja-JP-KeitaNeural",
-    rate: "+8%",
-    pitch: "+4Hz",
-    line: "うまいっ！",
-    direction: "Delighted young Japanese customer taking a bite of incredible sushi.",
-  },
-  {
-    id: "cust-oishii",
-    voice: "coral",
-    edgeVoice: "ja-JP-AoiNeural",
-    rate: "+6%",
-    pitch: "+6Hz",
-    line: "わぁ、おいしい！",
-    direction: "Cheerful, happy Japanese customer smiling after tasting fresh sushi.",
-  },
-  {
-    id: "cust-saikou",
-    voice: "ballad",
-    edgeVoice: "ja-JP-NaokiNeural",
-    rate: "+2%",
-    pitch: "-2Hz",
-    line: "最高ですね！",
-    direction: "Impressed Tokyo salaryman or VIP food critic praising top-tier sushi.",
-  },
-  {
-    id: "cust-arigatou",
-    voice: "sage",
-    edgeVoice: "ja-JP-ShioriNeural",
-    rate: "-2%",
-    pitch: "+2Hz",
-    line: "ありがとう、おいしいわ！",
-    direction: "Warm, gentle Japanese grandmother thanking the sushi chef.",
-  },
-  {
-    id: "cust-eh",
-    voice: "coral",
-    edgeVoice: "ja-JP-MayuNeural",
-    rate: "+4%",
-    pitch: "+2Hz",
-    line: "えぇっ、違うよ！",
-    direction: "Brief playful disappointed customer reaction when the wrong order arrives or spoils.",
-  },
-  {
-    id: "cust-hayaku",
-    voice: "echo",
-    edgeVoice: "ja-JP-NanamiNeural",
-    rate: "+2%",
-    pitch: "+0Hz",
-    line: "まだかなあ？",
-    direction: "Playfully impatient hungry sushi customer wondering when their plate will arrive.",
-  },
+  // Bancho Chef — 青山龍星 (Aoyama Ryusei: deep, warm, commanding Tokyo master!)
+  { id: "chef-irasshaimase", speaker: 13, line: "いらっしゃいませ！" },
+  { id: "chef-omachi", speaker: 13, line: "へい、お待ち！" },
+  { id: "chef-yosha", speaker: 81, fallbackSpeaker: 13, line: "よっしゃ！" },
+  { id: "chef-fever", speaker: 81, fallbackSpeaker: 13, line: "フィーバータイムだ！行くぞ！" },
+  { id: "chef-last-order", speaker: 81, fallbackSpeaker: 13, line: "ラストオーダー！急げ！" },
+  { id: "chef-mottainai", speaker: 82, fallbackSpeaker: 13, line: "しまった！もったいない！" },
+  { id: "chef-levelup", speaker: 13, line: "おっ、腕が上がったな！" },
+
+  // Customers — Distinct studio VOICEVOX Japanese voice actors!
+  { id: "cust-umai", speaker: 11, line: "うまいっ！" }, // 玄野武宏 (energetic male)
+  { id: "cust-oishii", speaker: 8, line: "わぁ、おいしい！" }, // 春日部つむぎ (bright & cheerful)
+  { id: "cust-saikou", speaker: 21, line: "最高ですね！" }, // 剣崎雌雄 (refined VIP / Salaryman)
+  { id: "cust-arigatou", speaker: 20, line: "ありがとう、おいしいわ！" }, // もち子さん (warm gentle)
+  { id: "cust-eh", speaker: 8, line: "えぇっ、違うよ！" }, // 春日部つむぎ (expressive dismay)
+  { id: "cust-hayaku", speaker: 2, line: "まだかなあ？" }, // 四国めたん (playful impatient)
 ];
 
-const OPENROUTER_MODELS = ["openai/gpt-audio", "openai/gpt-4o-audio-preview", "openai/gpt-audio-mini"];
-let openRouterDead = !API_KEY;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function tryOpenRouter(clip) {
-  if (openRouterDead) return null;
-  for (const model of OPENROUTER_MODELS) {
-    try {
-      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${API_KEY}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://japanese-tracker.local",
-          "X-Title": "Kotonoha KaitenKotoba Voice Baker",
-        },
-        body: JSON.stringify({
-          model,
-          modalities: ["text", "audio"],
-          audio: { voice: clip.voice, format: "mp3" },
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are a professional Japanese voice actor recording short video-game voice lines for a cozy Tokyo sushi bar game. Speak ONLY the exact Japanese line requested, with natural native Tokyo Japanese pronunciation and expressive acting.",
-            },
-            {
-              role: "user",
-              content: `Direction: ${clip.direction}\nSay ONLY this exact Japanese line: ${clip.line}`,
-            },
-          ],
-        }),
-      });
-      if (res.status === 401 || res.status === 403) {
-        openRouterDead = true;
-        console.warn("[VOICE] OpenRouter key returned 401/403 — falling back to Japanese TTS.");
-        return null;
-      }
-      if (!res.ok) continue;
-      const data = await res.json().catch(() => ({}));
-      const audioB64 = data?.choices?.[0]?.message?.audio?.data;
-      if (audioB64) {
-        return { buf: Buffer.from(audioB64, "base64"), engine: model };
-      }
-    } catch {}
+async function synthVoicevox(line, speakerId) {
+  const url = `https://api.tts.quest/v3/voicevox/synthesis?text=${encodeURIComponent(line)}&speaker=${speakerId}`;
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({}));
+  if (!data?.success || !data?.mp3DownloadUrl) {
+    throw new Error(`VOICEVOX init failed (speaker=${speakerId}): ${JSON.stringify(data).slice(0, 200)}`);
   }
-  return null;
-}
 
-async function tryGoogleJapaneseTts(clip) {
-  const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=ja&client=tw-ob&q=${encodeURIComponent(clip.line)}`;
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-      Referer: "https://translate.google.com/",
-    },
-  });
-  if (!res.ok) return null;
-  const buf = Buffer.from(await res.arrayBuffer());
-  return buf.byteLength > 200 ? { buf, engine: "google-ja-tts" } : null;
+  // Poll audioStatusUrl until ready (usually 1-3 seconds)
+  for (let i = 0; i < 20; i += 1) {
+    const stRes = await fetch(data.audioStatusUrl);
+    const st = await stRes.json().catch(() => ({}));
+    if (st?.isAudioReady) break;
+    if (st?.isAudioError) throw new Error("VOICEVOX audio synthesis error");
+    await sleep(600);
+  }
+
+  const mp3Res = await fetch(data.mp3DownloadUrl);
+  if (!mp3Res.ok) throw new Error(`MP3 download failed HTTP ${mp3Res.status}`);
+  const buf = Buffer.from(await mp3Res.arrayBuffer());
+  if (buf.byteLength < 500) throw new Error("MP3 too small");
+  return { buf, speakerName: data.speakerName || `speaker-${speakerId}` };
 }
 
 async function main() {
@@ -219,16 +65,24 @@ async function main() {
 
   for (const clip of targets) {
     const dest = path.join(OUT_DIR, `${clip.id}.mp3`);
-    console.log(`[VOICE] Baking ${clip.id} (${clip.line})...`);
-    let out = await tryOpenRouter(clip);
-    if (!out) out = await tryGoogleJapaneseTts(clip);
-    if (!out) {
-      throw new Error(`Could not synthesize ${clip.id}`);
+    console.log(`[VOICEVOX] Baking ${clip.id} (${clip.line})...`);
+    let result = null;
+    try {
+      result = await synthVoicevox(clip.line, clip.speaker);
+    } catch (err) {
+      if (clip.fallbackSpeaker) {
+        console.warn(`  Retrying ${clip.id} with fallback speaker ${clip.fallbackSpeaker}...`);
+        await sleep(1000);
+        result = await synthVoicevox(clip.line, clip.fallbackSpeaker);
+      } else {
+        throw err;
+      }
     }
-    fs.writeFileSync(dest, out.buf);
-    console.log(`[OK] ${clip.id}.mp3 (${Math.round(out.buf.length / 1024)}KB via ${out.engine})`);
+    fs.writeFileSync(dest, result.buf);
+    console.log(`[OK] ${clip.id}.mp3 (${Math.round(result.buf.length / 1024)}KB · ${result.speakerName})`);
+    await sleep(1100);
   }
-  console.log("All KaitenKotoba voice clips baked!");
+  console.log("All 13 studio VOICEVOX Japanese voice clips baked!");
 }
 
 await main();
