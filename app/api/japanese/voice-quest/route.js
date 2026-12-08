@@ -39,9 +39,9 @@ function wrapPcm16AsWav(pcmBuf, sampleRate = 24000, channels = 1, bitsPerSample 
 }
 
 async function callOpenRouterVoiceModel({ apiKey, voice, messages }) {
+  // Default to openai/gpt-audio-mini (27x cheaper audio-out & 53x cheaper audio-in than openai/gpt-audio!)
   const models = [
     process.env.OPENROUTER_VOICE_QUEST_MODEL,
-    "openai/gpt-audio",
     "openai/gpt-audio-mini",
   ].filter(Boolean);
 
@@ -59,6 +59,7 @@ async function callOpenRouterVoiceModel({ apiKey, voice, messages }) {
           model,
           modalities: ["text", "audio"],
           audio: { voice, format: "pcm16" },
+          max_tokens: 220,
           stream: true,
           temperature: 0.55,
           messages,
@@ -229,7 +230,7 @@ export async function POST(request) {
       return NextResponse.json({
         npcReply: quest.openingLine,
         npcAudioBase64: voiceRes?.audioBase64 || "",
-        model: voiceRes?.model || "openai/gpt-audio",
+        model: voiceRes?.model || "openai/gpt-audio-mini",
       });
     }
 

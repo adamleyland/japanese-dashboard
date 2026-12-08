@@ -93,7 +93,6 @@ async function fetchOpenRouterAudioWav(text, persona, apiKey, customDirection = 
   const models = [
     preferredModel,
     process.env.OPENROUTER_TTS_MODEL,
-    "openai/gpt-audio",
     "openai/gpt-audio-mini",
   ].filter(Boolean);
 
@@ -114,6 +113,7 @@ async function fetchOpenRouterAudioWav(text, persona, apiKey, customDirection = 
             voice,
             format: "pcm16",
           },
+          max_tokens: 160,
           stream: true,
           temperature: 0.4,
           messages: [
@@ -217,7 +217,9 @@ export async function POST(request) {
     }
 
     let audioResult = null;
-    if (openRouterKey) {
+    // Default single-word / shadowing lookups use FREE native Japanese MP3 (zero OpenRouter spend!).
+    // Only call OpenRouter audio model when explicitly requested (e.g. offline baking script with `model`).
+    if (openRouterKey && preferredModel) {
       audioResult = await fetchOpenRouterAudioWav(text, persona, openRouterKey, direction, preferredModel);
     }
     if (!audioResult) {

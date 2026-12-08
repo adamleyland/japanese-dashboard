@@ -77,9 +77,10 @@ async function synthViaOpenRouterDirect(clip, apiKey) {
       "X-Title": "KaitenKotoba Voice Baker",
     },
     body: JSON.stringify({
-      model: process.env.OPENROUTER_TTS_MODEL || "openai/gpt-audio",
+      model: process.env.OPENROUTER_TTS_MODEL || "openai/gpt-audio-mini",
       modalities: ["text", "audio"],
       audio: { voice: clip.voice, format: "pcm16" },
+      max_tokens: 160,
       stream: true,
       temperature: 0.4,
       messages: [
@@ -122,7 +123,7 @@ async function synthViaEndpoint(clip, endpointUrl) {
       text: clip.line,
       persona: clip.persona,
       direction: clip.direction,
-      model: "openai/gpt-audio",
+      model: process.env.OPENROUTER_TTS_MODEL || "openai/gpt-audio-mini",
     }),
   });
   if (!res.ok) throw new Error(`Endpoint HTTP ${res.status}`);
@@ -200,7 +201,7 @@ async function main() {
   for (const clip of targets) {
     console.log(`[OpenRouter Voice] Baking ${clip.id} (${clip.line})...`);
     let wavBuf = null;
-    let modelUsed = "openai/gpt-audio";
+    let modelUsed = process.env.OPENROUTER_TTS_MODEL || "openai/gpt-audio-mini";
     if (apiKey) {
       wavBuf = await synthViaOpenRouterDirect(clip, apiKey);
     } else {
