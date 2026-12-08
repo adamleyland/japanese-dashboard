@@ -76,7 +76,7 @@ export default function CircuitFlow({
   onBankShadowingSeconds,
   onLogReadingWords,
   onBankWritingWords,
-  onBankRecallSeconds,
+  onBankRecallWords,
   onNotify,
 }) {
   const initialStage = useMemo(() => {
@@ -195,6 +195,10 @@ export default function CircuitFlow({
   const [showShadowHints, setShowShadowHints] = useState(false);
   const [journalDraft, setJournalDraft] = useState("");
   const audioRef = useRef(null);
+  const audioBlobUrlRef = useRef("");
+  const ttsCacheRef = useRef(new Map());
+  const shadowRunIdRef = useRef(0);
+  const loadedShadowCardIdRef = useRef("");
   const pauseLoopTimerRef = useRef(null);
   const shadowCardsRef = useRef(shadowCards);
   const shadowRunningRef = useRef(shadowRunning);
@@ -290,13 +294,27 @@ export default function CircuitFlow({
     };
   }, [fallbackShadowCards, selectedDeckId]);
 
+  const ensureShadowAudioEl = useCallback(() => {
+    if (typeof window === "undefined") return null;
+    if (!audioRef.current) {
+      const el = new Audio();
+      el.playsInline = true;
+      el.preload = "auto";
+      audioRef.current = el;
+    }
+    return audioRef.current;
+  }, []);
+
   const stopShadowAudio = useCallback(() => {
+    shadowRunIdRef.current += 1;
     window.clearTimeout(pauseLoopTimerRef.current);
     setShadowPhase((p) => (p === "done" ? "done" : "idle"));
     if (audioRef.current) {
-      audioRef.current.pause();
       audioRef.current.onended = null;
-      audioRef.current = null;
+      audioRef.current.onerror = null;
+      try {
+        audioRef.current.pause();
+      } catch {}
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
@@ -305,7 +323,22 @@ export default function CircuitFlow({
     }
   }, []);
 
-  useEffect(() => () => stopShadowAudio(), [stopShadowAudio]);
+  useEffect(() => {
+    const cache = ttsCacheRef.current;
+    return () => {
+      stopShadowAudio();
+      if (audioBlobUrlRef.current) {
+        URL.revokeObjectURL(audioBlobUrlRef.current);
+        audioBlobUrlRef.current = "";
+      }
+      for (const url of cache.values()) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {}
+      }
+      cache.clear();
+    };
+  }, [stopShadowAudio]);
 
   useEffect(() => {
     if (stage !== "output" || outputMode !== "shadow") {
@@ -321,8 +354,31 @@ export default function CircuitFlow({
     return () => window.clearInterval(id);
   }, [shadowRunning]);
 
+  const fetchNeuralTtsUrl = useCallback(async (text) => {
+    const cleanText = String(text || "").trim();
+    if (!cleanText) return "";
+    if (ttsCacheRef.current.has(cleanText)) {
+      return ttsCacheRef.current.get(cleanText);
+    }
+    try {
+      const res = await fetch("/api/japanese/voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: cleanText, voice: "word" }),
+      });
+      if (!res.ok) return "";
+      const blob = await res.blob();
+      if (!blob.size) return "";
+      const url = URL.createObjectURL(blob);
+      ttsCacheRef.current.set(cleanText, url);
+      return url;
+    } catch {
+      return "";
+    }
+  }, []);
+
   const runShadowStep = useCallback(
-    (cardIdx, repNumber) => {
+    (cardIdx, repNumber, { autoContinue = true } = {}) => {
       const cards = shadowCardsRef.current;
       const card = cards[cardIdx];
       if (!card) {
@@ -333,24 +389,30 @@ export default function CircuitFlow({
       }
 
       stopShadowAudio();
+      const runId = shadowRunIdRef.current;
       setShadowIndex(cardIdx);
       setShadowRep(repNumber);
       setShadowPhase("listening");
       const rate = shadowRateRef.current;
 
       const scheduleNextAfterSpeaking = (durationSeconds) => {
+        if (shadowRunIdRef.current !== runId) return;
+        if (!autoContinue || !shadowRunningRef.current) {
+          setShadowPhase("idle");
+          return;
+        }
         const pauseMs = estimateSpeakingPauseMs(durationSeconds, rate, card.expression);
         setSpeakingPauseMs(pauseMs);
         setSpeakingCycle((c) => c + 1);
         setShadowPhase("speaking");
 
         pauseLoopTimerRef.current = window.setTimeout(() => {
-          if (!shadowRunningRef.current) return;
+          if (shadowRunIdRef.current !== runId || !shadowRunningRef.current) return;
           if (repNumber < SHADOW_REPEATS_PER_CARD) {
-            runShadowStep(cardIdx, repNumber + 1);
+            runShadowStep(cardIdx, repNumber + 1, { autoContinue: true });
           } else if (cardIdx + 1 < cards.length) {
             setShowShadowHints(false);
-            runShadowStep(cardIdx + 1, 1);
+            runShadowStep(cardIdx + 1, 1, { autoContinue: true });
           } else {
             setShadowRunning(false);
             shadowRunningRef.current = false;
@@ -360,31 +422,86 @@ export default function CircuitFlow({
         }, pauseMs);
       };
 
+      const audio = ensureShadowAudioEl();
+      if (!audio) {
+        speakJapanese(card.expression, rate);
+        const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
+        pauseLoopTimerRef.current = window.setTimeout(() => {
+          scheduleNextAfterSpeaking(estListenMs / 1000);
+        }, estListenMs);
+        return;
+      }
+
+      const playViaNeuralOrSpeechFallback = async () => {
+        if (shadowRunIdRef.current !== runId) return;
+        const ttsUrl = await fetchNeuralTtsUrl(card.expression);
+        if (shadowRunIdRef.current !== runId) return;
+        if (ttsUrl) {
+          loadedShadowCardIdRef.current = `tts:${card.id}`;
+          audio.onended = () => {
+            if (shadowRunIdRef.current !== runId) return;
+            scheduleNextAfterSpeaking(audio.duration);
+          };
+          audio.onerror = () => {
+            if (shadowRunIdRef.current !== runId) return;
+            speakJapanese(card.expression, rate);
+            const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
+            pauseLoopTimerRef.current = window.setTimeout(() => {
+              scheduleNextAfterSpeaking(estListenMs / 1000);
+            }, estListenMs);
+          };
+          audio.src = ttsUrl;
+          audio.playbackRate = rate;
+          audio.currentTime = 0;
+          audio.play().catch(() => {
+            if (shadowRunIdRef.current !== runId) return;
+            speakJapanese(card.expression, rate);
+            const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
+            pauseLoopTimerRef.current = window.setTimeout(() => {
+              scheduleNextAfterSpeaking(estListenMs / 1000);
+            }, estListenMs);
+          });
+          return;
+        }
+        speakJapanese(card.expression, rate);
+        const estListenMs = Math.max(1500, Math.round((card.expression.length / 5 / rate) * 1000));
+        pauseLoopTimerRef.current = window.setTimeout(() => {
+          scheduleNextAfterSpeaking(estListenMs / 1000);
+        }, estListenMs);
+      };
+
       const hasNativeAudio = Boolean(card.isAudioAvailable || card.hasSentenceAudio);
       if (hasNativeAudio) {
-        const audio = new Audio(`/api/shadowing/media/${encodeURIComponent(card.id)}?kind=sentence`);
-        audio.playbackRate = rate;
-        audioRef.current = audio;
+        const mediaUrl = `/api/shadowing/media/${encodeURIComponent(card.id)}?kind=sentence`;
+        const alreadyLoaded = loadedShadowCardIdRef.current === mediaUrl && audio.readyState >= 2;
         audio.onended = () => {
-          if (!shadowRunningRef.current) {
-            setShadowPhase("idle");
-            return;
-          }
+          if (shadowRunIdRef.current !== runId) return;
           scheduleNextAfterSpeaking(audio.duration);
         };
+        audio.onerror = () => {
+          if (shadowRunIdRef.current !== runId) return;
+          loadedShadowCardIdRef.current = "";
+          void playViaNeuralOrSpeechFallback();
+        };
+        if (!alreadyLoaded) {
+          loadedShadowCardIdRef.current = mediaUrl;
+          audio.src = mediaUrl;
+          audio.load();
+        } else {
+          try {
+            audio.currentTime = 0;
+          } catch {}
+        }
+        audio.playbackRate = rate;
         audio.play().catch(() => {
-          speakJapanese(card.expression, rate);
-          scheduleNextAfterSpeaking(0);
+          if (shadowRunIdRef.current !== runId) return;
+          void playViaNeuralOrSpeechFallback();
         });
       } else {
-        speakJapanese(card.expression, rate);
-        const estListenMs = Math.max(1200, Math.round((card.expression.length / 5.5 / rate) * 1000));
-        pauseLoopTimerRef.current = window.setTimeout(() => {
-          if (shadowRunningRef.current) scheduleNextAfterSpeaking(estListenMs / 1000);
-        }, estListenMs);
+        void playViaNeuralOrSpeechFallback();
       }
     },
-    [onNotify, stopShadowAudio],
+    [ensureShadowAudioEl, fetchNeuralTtsUrl, onNotify, stopShadowAudio],
   );
 
   function handleToggleShadowSprint() {
@@ -393,11 +510,19 @@ export default function CircuitFlow({
       shadowRunningRef.current = false;
       stopShadowAudio();
     } else {
+      // Prime & unlock the single persistent Audio element synchronously inside the user's tap!
+      const el = ensureShadowAudioEl();
+      if (el) {
+        try {
+          el.muted = false;
+          el.volume = 1;
+        } catch {}
+      }
       const startIdx = shadowPhase === "done" ? 0 : shadowIndex;
       const startRep = shadowPhase === "done" ? 1 : shadowRep;
       setShadowRunning(true);
       shadowRunningRef.current = true;
-      runShadowStep(startIdx, startRep);
+      runShadowStep(startIdx, startRep, { autoContinue: true });
     }
   }
 
@@ -534,7 +659,7 @@ export default function CircuitFlow({
               vocabDeck={vocabDeck}
               circuitMode
               onCompleteStage={() => goNext("recall")}
-              onBankSeconds={onBankRecallSeconds}
+              onBankReadingWords={onBankRecallWords}
               onNotify={onNotify}
             />
           </motion.section>
@@ -878,7 +1003,7 @@ export default function CircuitFlow({
                         type="button"
                         className={styles.iconBtn}
                         style={{ width: "46px", height: "46px" }}
-                        onClick={() => runShadowStep(shadowIndex, 1)}
+                        onClick={() => runShadowStep(shadowIndex, 1, { autoContinue: shadowRunningRef.current })}
                         aria-label="Replay"
                       >
                         <RotateCcw size={17} />

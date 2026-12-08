@@ -201,6 +201,82 @@
   letter-spacing: 0.01em;
 }
 
+/* Structured Top Dashboard Hero Card */
+.dashboardHero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  border-radius: 22px;
+  padding: 13px 14px;
+  box-shadow: var(--k-shadow);
+}
+
+.dashboardRingCol {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 12px;
+  border-right: 1px solid var(--k-border);
+}
+
+.dashboardStatsGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboardStatCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  background: var(--k-surface-soft);
+}
+
+.dashboardStatVal {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--k-text);
+}
+
+.dashboardStatLabel {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--k-text-muted);
+}
+
+.dashboardLogBtn {
+  border: 1px solid var(--k-border-strong);
+  background: var(--k-surface-soft);
+  color: var(--k-text);
+  border-radius: 13px;
+  padding: 8px 10px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.dashboardLogBtn:active {
+  transform: scale(0.95);
+}
+
 /* Compact Ring Strip */
 .ringStrip {
   display: flex;

@@ -80,14 +80,18 @@ export async function POST(request) {
     if (jsonMatch) {
       try {
         const parsed = JSON.parse(jsonMatch[0]);
-        return NextResponse.json({
-          transcript: String(parsed.transcript || "").trim(),
-          hiragana: String(parsed.hiragana || parsed.transcript || "").trim(),
-        });
+        const transcript = String(parsed.transcript || "").trim();
+        const hiragana = String(parsed.hiragana || transcript || "").trim();
+        // Reject non-Japanese chatter / English explanations
+        const hasJapanese = /[\u3040-\u30ff\u4e00-\u9faf]/.test(`${transcript}${hiragana}`);
+        if (!hasJapanese) {
+          return NextResponse.json({ transcript: "", hiragana: "" });
+        }
+        return NextResponse.json({ transcript, hiragana });
       } catch {}
     }
 
-    return NextResponse.json({ transcript: content, hiragana: content });
+    return NextResponse.json({ transcript: "", hiragana: "" });
   } catch (err) {
     console.error("[Transcribe API] error:", err);
     return NextResponse.json({ transcript: "", hiragana: "" }, { status: 200 });

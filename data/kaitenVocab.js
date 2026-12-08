@@ -95,11 +95,76 @@ export const KAITEN_RANKS = [
 ];
 
 export const KAITEN_UPGRADES = [
-  { key: "knife", name: "Yanagiba Knife", stat: "+20% ¥ / plate", baseCost: 750, maxLevel: 8, color: "#f43f5e" },
-  { key: "kettle", name: "Matcha Kettle", stat: "+1.6s patience", baseCost: 850, maxLevel: 8, color: "#10b981" },
-  { key: "cat", name: "Maneki-neko", stat: "+VIP & Fever", baseCost: 1000, maxLevel: 8, color: "#f59e0b" },
-  { key: "belt", name: "Golden Belt", stat: "+20% XP gain", baseCost: 950, maxLevel: 8, color: "#6366f1" },
+  { key: "knife", name: "Yanagiba Knife", stat: "+20% ¥ / plate", baseCost: 750, maxLevel: 8, color: "#f43f5e", sprite: "/sprites/kaiten/shop-knife.png" },
+  { key: "kettle", name: "Matcha Kettle", stat: "+1.8s patience", baseCost: 850, maxLevel: 8, color: "#10b981", sprite: "/sprites/kaiten/shop-kettle.png" },
+  { key: "cat", name: "Maneki-neko", stat: "+VIP & Fever", baseCost: 1000, maxLevel: 8, color: "#f59e0b", sprite: "/sprites/kaiten/shop-cat.png" },
+  { key: "belt", name: "Golden Belt", stat: "+20% XP gain", baseCost: 950, maxLevel: 8, color: "#6366f1", sprite: "/sprites/kaiten/shop-belt.png" },
 ];
+
+export function getChefPortraitForLevel(level = 1) {
+  if (level >= 15) return { src: "/sprites/kaiten/chef-tier4.png", tier: 4, badge: "Kaiten God" };
+  if (level >= 10) return { src: "/sprites/kaiten/chef-tier3.png", tier: 3, badge: "Master Itamae" };
+  if (level >= 5) return { src: "/sprites/kaiten/chef-tier2.png", tier: 2, badge: "Head Itamae" };
+  return { src: "/sprites/kaiten/chef-idle.png", tier: 1, badge: "Apprentice" };
+}
+
+export const RESTAURANT_TIERS = [
+  { tier: 1, minLevel: 1, name: "Cozy Counter", jp: "街角の回転寿司", perk: "Classic cedar bar & warm lanterns" },
+  { tier: 2, minLevel: 5, name: "Neon Izakaya", jp: "ネオン看板の名店", perk: "Glowing kanji neon sign & festive eaves lights" },
+  { tier: 3, minLevel: 10, name: "Koi Aquarium Bar", jp: "錦鯉の特等席", perk: "Illuminated wall koi tank & golden belt trim" },
+  { tier: 4, minLevel: 15, name: "Golden Omakase", jp: "三つ星・極上おまかせ", perk: "Michelin-gold aura, sparkles & prestige decor" },
+];
+
+export function getRestaurantTierForLevel(level = 1) {
+  let active = RESTAURANT_TIERS[0];
+  let next = RESTAURANT_TIERS[1] || null;
+  for (let i = 0; i < RESTAURANT_TIERS.length; i += 1) {
+    if (level >= RESTAURANT_TIERS[i].minLevel) {
+      active = RESTAURANT_TIERS[i];
+      next = RESTAURANT_TIERS[i + 1] || null;
+    }
+  }
+  return { current: active, next };
+}
+
+const KANJI_RE = /[\u4e00-\u9faf\u3400-\u4dbf]/;
+const INVALID_WORD_RE = /[〜～~・()（）「」『』\[\]\s…\-—\/\\.,!?0-9A-Za-z]/;
+const CLEAN_KANA_RE = /^[\u3040-\u309f\u30a0-\u30ffー]+$/;
+
+/**
+ * Sanitizes a dictionary or user-mined entry for KaitenKotoba:
+ *  - Rejects hiragana-only / katakana-only words (must contain at least one Kanji!)
+ *  - Rejects squiggle affixes / prefixes / suffixes (～円, お～, etc.)
+ *  - Cleanly splits semicolon-separated variants ("足; 脚" -> "足", "いく; ゆく" -> reading "いく", altReadings ["ゆく"])
+ */
+export function sanitizeKaitenWordEntry(raw) {
+  if (!raw || !raw.word || !raw.reading) return null;
+  const rawWord = String(raw.word).trim();
+  const rawReading = String(raw.reading).trim();
+
+  // Reject any prefix/suffix squiggle entries immediately
+  if (/[〜～~]/.test(rawWord) || /[〜～~]/.test(rawReading)) return null;
+
+  const wordCandidates = rawWord
+    .split(/[;；、,/]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const validWord = wordCandidates.find((w) => KANJI_RE.test(w) && !INVALID_WORD_RE.test(w));
+  if (!validWord) return null;
+
+  const readingCandidates = rawReading
+    .split(/[;；、,/]/)
+    .map((s) => s.trim())
+    .filter((r) => r && CLEAN_KANA_RE.test(r));
+  if (!readingCandidates.length) return null;
+
+  return {
+    ...raw,
+    word: validWord,
+    reading: readingCandidates[0],
+    altReadings: readingCandidates.slice(1),
+  };
+}
 
 // Progressive vocabulary with Japanese Clues + Cloze Sentences for rich varied sushi orders
 export const KAITEN_VOCAB = [

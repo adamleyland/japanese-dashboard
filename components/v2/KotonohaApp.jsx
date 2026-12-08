@@ -8,23 +8,20 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Compass,
   Ear,
   Film,
   Flame,
   Gamepad2,
-  Library,
   LogOut,
   Mic2,
   Moon,
   PenLine,
   Plus,
-  Search,
-  Sparkles,
   Sun,
   Target,
-  Trash2,
   TrendingUp,
   UserCircle2,
   X,
@@ -47,8 +44,6 @@ import {
   readDailyGoalMinutes,
   readLocalJson,
   readVocabDeck,
-  removeVocabCard,
-  reviewVocabCard,
   saveDailyGoalMinutes,
   upsertVocabCard,
   writeLocalJson,
@@ -57,6 +52,9 @@ import { WordLookupSheet } from "./TappableText";
 import CircuitFlow from "./CircuitFlow";
 import WatchTab from "./WatchTab";
 import SushiGame from "./SushiGame";
+import { KaitenNavIcon, KotonohaLogo } from "./KotonohaBrand";
+import KotonohaGaming from "./KotonohaGaming";
+import MetricHistorySheet from "./MetricHistorySheet";
 import styles from "./Kotonoha.module.css";
 
 const APP_UI_MODE_KEY = "jp_app_ui_mode";
@@ -91,7 +89,8 @@ export default function KotonohaApp() {
   const [authResolved, setAuthResolved] = useState(false);
   const [activeTab, setActiveTab] = useState("circuit"); // "circuit" | "watch" | "play" | "progress"
   const [accountOpen, setAccountOpen] = useState(false);
-  const [gamingSheetOpen, setGamingSheetOpen] = useState(false);
+  const [historyMetric, setHistoryMetric] = useState("");
+  const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMetric, setQuickLogMetric] = useState("listening");
   const [quickLogAmount, setQuickLogAmount] = useState("30");
@@ -105,7 +104,6 @@ export default function KotonohaApp() {
   const [completedStages, setCompletedStages] = useState(() => new Set());
 
   const [lookupState, setLookupState] = useState({ word: "", context: "" });
-  const [dictQuery, setDictQuery] = useState("");
   const [vocabDeck, setVocabDeck] = useState([]);
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef(null);
@@ -261,6 +259,7 @@ export default function KotonohaApp() {
           source,
           note,
         });
+        setHistoryRefreshToken((t) => t + 1);
       } catch (err) {
         console.error("[Kotonoha] Failed to persist tracking event", err);
       }
@@ -287,6 +286,29 @@ export default function KotonohaApp() {
     [haptic],
   );
 
+  const openHistoryFor = useCallback(
+    (metric) => {
+      haptic();
+      setHistoryMetric(metric);
+    },
+    [haptic],
+  );
+
+  const getMetricTotalDisplay = useCallback(
+    (metric) => {
+      if (metric === "listening") return `${Number(totals.listening || 0).toFixed(1)}h`;
+      if (metric === "reading") return `${(Number(totals.reading || 0) / 1000000).toFixed(2)}M words`;
+      if (metric === "shadowing") return `${Number(totals.shadowing || 0).toFixed(1)}h`;
+      if (metric === "writing") return `${Math.round(Number(totals.writing || 0)).toLocaleString()} words`;
+      if (metric === "gaming") {
+        const hrs = gamingTotals.totalHours > 0 ? gamingTotals.totalHours : Number(totals.gaming || 0);
+        return `${hrs.toFixed(1)}h`;
+      }
+      return "";
+    },
+    [gamingTotals.totalHours, totals.gaming, totals.listening, totals.reading, totals.shadowing, totals.writing],
+  );
+
   const handleOpenShorts = useCallback(() => {
     haptic();
     setShortsOpen(true);
@@ -310,15 +332,17 @@ export default function KotonohaApp() {
     return set;
   }, [vocabDeck]);
 
+  const [renderAnchorMs] = useState(() => Date.now());
+
   const heatmapDays = useMemo(() => {
     const days = [];
     for (let i = 13; i >= 0; i -= 1) {
-      const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
+      const d = new Date(renderAnchorMs - i * 24 * 60 * 60 * 1000);
       const key = getLocalDayKey(d);
       days.push({ key, mins: dailyActivity.get(key) || 0 });
     }
     return days;
-  }, [dailyActivity]);
+  }, [dailyActivity, renderAnchorMs]);
 
   const streakDays = useMemo(() => {
     let count = 0;
@@ -366,19 +390,22 @@ export default function KotonohaApp() {
   return (
     <div className={styles.shell}>
       <div className={styles.container}>
-        {/* Minimal Japanese-First Header */}
+        {/* Branded Digital-Blocky Header */}
         <header className={styles.topHeader}>
-          <div>
-            <div className={styles.eyebrow}>ことのは · {getJapaneseDateLabel()}</div>
-            <h1 className={styles.greeting}>
-              {activeTab === "circuit"
-                ? getJapaneseGreeting()
-                : activeTab === "watch"
-                  ? "観る"
-                  : activeTab === "play"
-                    ? "遊ぶ"
-                    : "記録"}
-            </h1>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+            <KotonohaLogo size={36} />
+            <div style={{ minWidth: 0 }}>
+              <div className={styles.eyebrow}>KOTONOHA · {getJapaneseDateLabel()}</div>
+              <h1 className={styles.greeting}>
+                {activeTab === "circuit"
+                  ? getJapaneseGreeting()
+                  : activeTab === "watch"
+                    ? "観る"
+                    : activeTab === "play"
+                      ? "回転ことば"
+                      : "記録"}
+              </h1>
+            </div>
           </div>
 
           <div className={styles.headerRight}>
@@ -411,8 +438,8 @@ export default function KotonohaApp() {
               transition={{ duration: 0.18 }}
               style={{ display: "grid", gap: "14px" }}
             >
-              <div className={styles.ringStrip}>
-                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <section className={styles.dashboardHero} aria-label="Today's immersion summary">
+                <div className={styles.dashboardRingCol}>
                   <div className={styles.ringMiniWrap}>
                     <svg width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
                       <circle cx="29" cy="29" r={miniRadius} fill="none" stroke="var(--k-surface-soft)" strokeWidth="6" />
@@ -421,7 +448,7 @@ export default function KotonohaApp() {
                         cy="29"
                         r={miniRadius}
                         fill="none"
-                        stroke="var(--k-accent)"
+                        stroke={goalProgress >= 1 ? "var(--k-emerald)" : "var(--k-accent)"}
                         strokeWidth="6"
                         strokeLinecap="round"
                         strokeDasharray={miniCirc}
@@ -432,27 +459,36 @@ export default function KotonohaApp() {
                     </svg>
                     <span className={styles.ringMiniValue}>{todayMinutes}m</span>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                    <span className={`${styles.badge} ${styles.badgeAccent}`}>
-                      <CheckCircle2 size={12} /> {completedStages.size}/4
-                    </span>
-                    <span className={styles.badge}>
-                      <Target size={12} /> {dailyGoalMinutes}m
-                    </span>
-                    <span className={styles.badge}>
-                      <Clock size={12} /> {totalImmersionHours.toFixed(0)}h
-                    </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div className={styles.dashboardStatLabel}>Today</div>
+                    <div style={{ fontSize: "13px", fontWeight: 800, color: "var(--k-text)" }}>
+                      {todayMinutes} / {dailyGoalMinutes}m
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  onClick={() => openQuickLogFor("listening")}
-                  aria-label="Quick log"
-                >
-                  <Plus size={18} />
-                </button>
-              </div>
+
+                <div className={styles.dashboardStatsGrid}>
+                  <div className={styles.dashboardStatCell}>
+                    <span className={styles.dashboardStatVal} style={{ color: completedStages.size === 4 ? "var(--k-emerald)" : "var(--k-accent)" }}>
+                      {completedStages.size}/4
+                    </span>
+                    <span className={styles.dashboardStatLabel}>Circuit</span>
+                  </div>
+                  <div className={styles.dashboardStatCell}>
+                    <span className={styles.dashboardStatVal}>{totalImmersionHours.toFixed(0)}h</span>
+                    <span className={styles.dashboardStatLabel}>Total</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.dashboardLogBtn}
+                    onClick={() => openQuickLogFor("listening")}
+                    aria-label="Quick log"
+                  >
+                    <Plus size={15} />
+                    <span>Log</span>
+                  </button>
+                </div>
+              </section>
 
               <CircuitFlow
                 userId={userId}
@@ -468,8 +504,8 @@ export default function KotonohaApp() {
                 onOpenShorts={handleOpenShorts}
                 onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
                 onBankShadowingSeconds={(sec) => handleBankSeconds("shadowing", sec, "kotonoha_shadowing")}
-                onBankRecallSeconds={(sec) => {
-                  handleBankSeconds("listening", sec, "sushi_recall");
+                onBankRecallWords={(words, note) => {
+                  void logMetric({ metric: "reading", amount: words, source: "sushi_recall", note });
                 }}
                 onLogReadingWords={(words, note) => {
                   void logMetric({ metric: "reading", amount: words, source: "kotonoha_reader", note });
@@ -499,7 +535,7 @@ export default function KotonohaApp() {
             </motion.div>
           )}
 
-          {/* TAB 3: 遊ぶ (SUSHI GAME + QUICK DICTIONARY & SAVED WORDS) */}
+          {/* TAB 3: 回転ことば (KAITEN KOTOBA GAME + CAREER STATS) */}
           {activeTab === "play" && (
             <motion.div
               key="tab-play"
@@ -512,81 +548,16 @@ export default function KotonohaApp() {
               <SushiGame
                 userId={userId}
                 vocabDeck={vocabDeck}
-                onBankSeconds={(sec) => handleBankSeconds("listening", sec, "sushi_game")}
+                showCareerStats
+                onBankReadingWords={(words, note) => {
+                  void logMetric({ metric: "reading", amount: words, source: "sushi_game", note });
+                }}
                 onNotify={notify}
               />
-
-              {/* Quick Dictionary Search */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const q = dictQuery.trim();
-                  if (!q) return;
-                  haptic();
-                  setLookupState({ word: q, context: "" });
-                }}
-                style={{ display: "flex", gap: "8px" }}
-              >
-                <div style={{ position: "relative", flex: 1 }}>
-                  <Search
-                    size={16}
-                    style={{
-                      position: "absolute",
-                      left: "13px",
-                      top: "50%",
-                      transform: "translateY(-50%)",
-                      color: "var(--k-text-muted)",
-                    }}
-                  />
-                  <input
-                    type="text"
-                    className={styles.input}
-                    style={{ paddingLeft: "38px" }}
-                    placeholder="Look up any Japanese or English word…"
-                    value={dictQuery}
-                    onChange={(e) => setDictQuery(e.target.value)}
-                  />
-                </div>
-                <button type="submit" className={styles.primaryBtn}>Define</button>
-              </form>
-
-              {vocabDeck.length > 0 && (
-                <section className={styles.card}>
-                  <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Saved Words ({vocabDeck.length})</h3>
-                  </div>
-                  <div className={styles.list}>
-                    {vocabDeck.slice(0, 20).map((card) => (
-                      <div key={card.id} className={styles.listRow} style={{ cursor: "default" }}>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: "15px", fontWeight: 800 }}>
-                            {card.word}{" "}
-                            {card.reading && card.reading !== card.word ? (
-                              <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--k-accent)" }}>
-                                {card.reading}
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className={styles.cardSub}>{card.meaning}</div>
-                        </div>
-                        <button
-                          type="button"
-                          className={styles.iconBtn}
-                          style={{ width: "32px", height: "32px" }}
-                          onClick={() => setVocabDeck(removeVocabCard(userId, card.id))}
-                          aria-label="削除"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
             </motion.div>
           )}
 
-          {/* TAB 4: 記録 (PROGRESS — TAP ANY CARD TO QUICK-LOG + REAL GAMING LIBRARY) */}
+          {/* TAB 4: 記録 (PROGRESS — TAP ANY CARD FOR LOG HISTORY + COVER-ART GAMING LIBRARY) */}
           {activeTab === "progress" && (
             <motion.div
               key="tab-progress"
@@ -634,116 +605,86 @@ export default function KotonohaApp() {
                 </div>
               </section>
 
-              {/* Tap-to-Quick-Log Metric Bento */}
+              {/* Tap-to-View Logs Metric Bento */}
               <section className={styles.bentoGrid}>
-                <button type="button" className={styles.bentoCard} onClick={() => openQuickLogFor("listening")}>
+                <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("listening")}>
                   <div className={styles.bentoTop}>
                     <span className={styles.bentoIcon} style={{ background: "rgba(234,179,8,0.16)", color: "#eab308" }}>
                       <Ear size={16} />
                     </span>
-                    <span className={styles.bentoLabel}>Listening</span>
+                    <span className={styles.bentoLabel} style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                      Listening <ChevronRight size={13} />
+                    </span>
                   </div>
                   <div className={styles.bentoValue}>{listeningHrs.toFixed(1)}h</div>
+                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
 
-                <button type="button" className={styles.bentoCard} onClick={() => openQuickLogFor("reading")}>
+                <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("reading")}>
                   <div className={styles.bentoTop}>
                     <span className={styles.bentoIcon} style={{ background: "rgba(59,130,246,0.16)", color: "#3b82f6" }}>
                       <BookOpen size={16} />
                     </span>
-                    <span className={styles.bentoLabel}>Reading</span>
+                    <span className={styles.bentoLabel} style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                      Reading <ChevronRight size={13} />
+                    </span>
                   </div>
                   <div className={styles.bentoValue}>{(Number(totals.reading || 0) / 1000000).toFixed(2)}M</div>
+                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
 
-                <button type="button" className={styles.bentoCard} onClick={() => openQuickLogFor("shadowing")}>
+                <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("shadowing")}>
                   <div className={styles.bentoTop}>
                     <span className={styles.bentoIcon} style={{ background: "rgba(239,68,68,0.16)", color: "#ef4444" }}>
                       <Mic2 size={16} />
                     </span>
-                    <span className={styles.bentoLabel}>Shadowing</span>
+                    <span className={styles.bentoLabel} style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                      Shadowing <ChevronRight size={13} />
+                    </span>
                   </div>
                   <div className={styles.bentoValue}>{shadowingHrs.toFixed(1)}h</div>
+                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
 
-                <button type="button" className={styles.bentoCard} onClick={() => openQuickLogFor("writing")}>
+                <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("writing")}>
                   <div className={styles.bentoTop}>
                     <span className={styles.bentoIcon} style={{ background: "rgba(16,185,129,0.16)", color: "#10b981" }}>
                       <PenLine size={16} />
                     </span>
-                    <span className={styles.bentoLabel}>Writing</span>
+                    <span className={styles.bentoLabel} style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                      Writing <ChevronRight size={13} />
+                    </span>
                   </div>
                   <div className={styles.bentoValue}>{Math.round(Number(totals.writing || 0)).toLocaleString()}w</div>
+                  <div className={styles.cardSub} style={{ fontSize: "11px" }}>Tap for history logs</div>
                 </button>
               </section>
 
-              {/* Real Gaming Card (Steam + Xbox + Local Games) */}
-              <section className={styles.card} style={{ display: "grid", gap: "10px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    <span className={styles.bentoIcon} style={{ background: "rgba(139,92,246,0.16)", color: "#8b5cf6" }}>
-                      <Gamepad2 size={17} />
-                    </span>
-                    <div>
-                      <div style={{ fontSize: "14px", fontWeight: 800 }}>Gaming · {gamingHrs.toFixed(1)}h</div>
-                      <div className={styles.cardSub}>
-                        {gamingTotals.trackableGames?.length || gamingData.games?.length || 0} games
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: "6px" }}>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      style={{ width: "34px", height: "34px" }}
-                      onClick={() => {
-                        haptic();
-                        setGamingSheetOpen(true);
-                      }}
-                      aria-label="Game Library"
-                    >
-                      <Library size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      style={{ width: "34px", height: "34px" }}
-                      onClick={() => openQuickLogFor("gaming")}
-                      aria-label="Log gaming time"
-                    >
-                      <Plus size={16} />
-                    </button>
-                  </div>
-                </div>
+              {/* Kotonoha Cover-Art Gaming Library + Achievements */}
+              <KotonohaGaming
+                gamingHrs={gamingHrs}
+                gamingData={gamingData}
+                gamingTotals={gamingTotals}
+                onOpenLogs={() => openHistoryFor("gaming")}
+                onQuickLog={() => openQuickLogFor("gaming")}
+                haptic={haptic}
+              />
 
-                {gamingTotals.topGames?.length > 0 && (
-                  <div className={styles.list}>
-                    {gamingTotals.topGames.slice(0, 3).map((game) => (
-                      <div key={game.id || game.name} className={styles.listRow} style={{ padding: "9px 12px", cursor: "default" }}>
-                        <span style={{ fontSize: "13px", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {game.name}
-                        </span>
-                        <span className={styles.badge} style={{ fontVariantNumeric: "tabular-nums" }}>
-                          {((Number(game.playtimeMinutes || game.playtime_forever || 0)) / 60).toFixed(1)}h
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Immersion Balance (tap any bar row to quick-log!) */}
+              {/* Immersion Balance (tap any bar row to view history logs!) */}
               <section className={styles.card} style={{ display: "grid", gap: "12px" }}>
-                <h3 className={styles.cardTitle}>
-                  <TrendingUp size={16} color="var(--k-indigo)" /> Immersion Balance
-                </h3>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h3 className={styles.cardTitle}>
+                    <TrendingUp size={16} color="var(--k-indigo)" /> Immersion Balance
+                  </h3>
+                  <span className={styles.cardSub} style={{ fontSize: "11px" }}>Tap row for logs</span>
+                </div>
 
                 <div style={{ display: "grid", gap: "10px" }}>
                   {breakdown.map((item) => (
                     <button
                       key={item.key}
                       type="button"
-                      onClick={() => openQuickLogFor(item.key)}
+                      onClick={() => openHistoryFor(item.key)}
                       style={{
                         border: "none",
                         background: "transparent",
@@ -791,59 +732,18 @@ export default function KotonohaApp() {
         onClose={() => setLookupState({ word: "", context: "" })}
       />
 
-      {/* Gaming Library Sheet */}
-      <AnimatePresence>
-        {gamingSheetOpen ? (
-          <motion.div
-            key="gaming-backdrop"
-            className={styles.sheetBackdrop}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={() => setGamingSheetOpen(false)}
-          >
-            <motion.div
-              key="gaming-sheet"
-              className={styles.sheet}
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", stiffness: 420, damping: 36 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className={styles.sheetHandle} />
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={styles.cardTitle}>
-                  <Gamepad2 size={17} color="#8b5cf6" /> Game Library ({gamingHrs.toFixed(1)}h)
-                </h3>
-                <button type="button" className={styles.iconBtn} onClick={() => setGamingSheetOpen(false)}>
-                  <X size={18} />
-                </button>
-              </div>
-              <div className={styles.list}>
-                {(gamingTotals.trackableGames?.length ? gamingTotals.trackableGames : gamingData.games || [])
-                  .slice()
-                  .sort((a, b) => Number(b.playtimeMinutes || 0) - Number(a.playtimeMinutes || 0))
-                  .slice(0, 40)
-                  .map((game) => (
-                    <div key={game.id || game.name} className={styles.listRow} style={{ cursor: "default" }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: "14px", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {game.name}
-                        </div>
-                        <div className={styles.cardSub}>{game.platform || game.source || "Game"}</div>
-                      </div>
-                      <span className={styles.badge} style={{ fontVariantNumeric: "tabular-nums" }}>
-                        {(Number(game.playtimeMinutes || 0) / 60).toFixed(1)}h
-                      </span>
-                    </div>
-                  ))}
-              </div>
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {/* Stat Session Log History Sheet */}
+      <MetricHistorySheet
+        metric={historyMetric}
+        totalDisplay={getMetricTotalDisplay(historyMetric)}
+        userId={userId}
+        refreshToken={historyRefreshToken}
+        onQuickLog={(metric) => {
+          setHistoryMetric("");
+          openQuickLogFor(metric);
+        }}
+        onClose={() => setHistoryMetric("")}
+      />
 
       {/* Spring-Animated Quick-Log Sheet */}
       <AnimatePresence>
@@ -1075,7 +975,7 @@ export default function KotonohaApp() {
         {[
           { key: "circuit", label: "Circuit", icon: Compass },
           { key: "watch", label: "Watch", icon: Film },
-          { key: "play", label: "Sushi", icon: Sparkles },
+          { key: "play", label: "KaitenKotoba", customIcon: true },
           { key: "progress", label: "Progress", icon: BarChart3 },
         ].map((item) => {
           const Icon = item.icon;
@@ -1091,7 +991,11 @@ export default function KotonohaApp() {
               }}
               aria-current={active ? "page" : undefined}
             >
-              <Icon size={22} strokeWidth={active ? 2.4 : 1.85} />
+              {item.customIcon ? (
+                <KaitenNavIcon size={22} active={active} />
+              ) : (
+                <Icon size={22} strokeWidth={active ? 2.4 : 1.85} />
+              )}
               <span className={styles.navLabel}>{item.label}</span>
             </button>
           );

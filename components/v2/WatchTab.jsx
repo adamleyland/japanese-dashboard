@@ -298,6 +298,11 @@ export default function WatchTab({
 
   const targetSec = targetMinutes * 60;
   const targetPct = targetSec > 0 ? Math.min(100, (stopwatchSec / targetSec) * 100) : 0;
+  const targetMet = targetSec > 0 && stopwatchSec >= targetSec;
+  const hasUnbanked = stopwatchSec >= 10;
+  const bankedLabel = stopwatchSec >= 60
+    ? `${Math.max(1, Math.round(stopwatchSec / 60))}m`
+    : `${stopwatchSec}s`;
 
   return (
     <div style={{ display: "grid", gap: "12px" }}>
@@ -329,15 +334,20 @@ export default function WatchTab({
           </div>
 
           {targetSec > 0 && (
-            <div style={{ height: "4px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
+            <div style={{ height: "5px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
               <div
                 style={{
                   height: "100%",
                   width: `${targetPct}%`,
-                  background: targetPct >= 100 ? "var(--k-emerald)" : "var(--k-accent)",
+                  background: targetMet ? "var(--k-emerald)" : "var(--k-accent)",
                   transition: "width 400ms ease",
                 }}
               />
+            </div>
+          )}
+          {targetMet && (
+            <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--k-emerald)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+              <span>Goal reached! Tap Bank &amp; Next to log your time and continue.</span>
             </div>
           )}
         </div>
@@ -445,21 +455,21 @@ export default function WatchTab({
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+        <div style={{ display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" }}>
           <button
             type="button"
             className={styles.secondaryBtn}
-            style={{ flex: 1 }}
+            style={{ flex: "1 1 110px" }}
             onClick={() => setSheet("channels")}
             aria-label="Channels"
           >
-            <SlidersHorizontal size={16} /> {subscribedChannels.filter((c) => c.enabled !== false).length}
+            <SlidersHorizontal size={16} /> {subscribedChannels.filter((c) => c.enabled !== false).length} Channels
           </button>
           {!youtubeConnected ? (
             <button
               type="button"
               className={styles.primaryBtn}
-              style={{ flex: 1 }}
+              style={{ flex: "1 1 110px" }}
               onClick={() => void forceReconnectYoutube?.()}
             >
               Connect
@@ -468,25 +478,43 @@ export default function WatchTab({
             <button
               type="button"
               className={styles.secondaryBtn}
-              style={{ flex: 1 }}
+              style={{ flex: "1 1 110px" }}
               onClick={onOpenShorts}
               aria-label="Shorts"
             >
               <Film size={16} /> Shorts
             </button>
           )}
-          {circuitMode && (
-            <button
-              type="button"
-              className={styles.primaryBtn}
-              style={{ padding: "0 16px" }}
-              onClick={() => handleBank(true)}
-              aria-label="Next stage"
-            >
-              <ArrowRight size={17} />
-            </button>
-          )}
         </div>
+
+        {circuitMode && (
+          <button
+            type="button"
+            className={styles.primaryBtn}
+            style={{
+              width: "100%",
+              marginTop: "10px",
+              padding: "13px 16px",
+              background: targetMet ? "var(--k-emerald)" : "var(--k-accent)",
+            }}
+            onClick={() => handleBank(true)}
+            aria-label={hasUnbanked ? `Bank ${bankedLabel} and go to next stage` : "Next stage"}
+          >
+            {targetMet ? (
+              <>
+                <Check size={16} /> Goal Hit · Bank {bankedLabel} &amp; Next <ArrowRight size={16} />
+              </>
+            ) : hasUnbanked ? (
+              <>
+                <Check size={16} /> Bank {bankedLabel} &amp; Next <ArrowRight size={16} />
+              </>
+            ) : (
+              <>
+                Next Stage <ArrowRight size={16} />
+              </>
+            )}
+          </button>
+        )}
       </section>
 
       {/* Animated Queue / Channels Bottom Sheet */}

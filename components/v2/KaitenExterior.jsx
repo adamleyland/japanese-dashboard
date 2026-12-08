@@ -2,15 +2,32 @@
 
 import { useEffect, useRef } from "react";
 
-// Seasonal + Day/Night Animated Tokyo Sushi Shop Exterior Standby Screen
-// Automatically matches the real season (Winter snow, Spring sakura, Summer fireflies, Autumn leaves)
-// and real time of day (Day 6am-6pm vs Night 6pm-6am), with chibi guests walking inside!
+// Cohesive Day/Night Animated Tokyo Sushi Shop Exterior (224x192 native pixel art)
+// Uses pixel-matched exterior-day.png & exterior-night.png so Day & Night are the EXACT same restaurant,
+// with real pixel-aligned sliding shoji doors, noren breeze, real-lantern glow pulses,
+// visual progression upgrades, lively pedestrians, and seasonal weather particles.
 
-const LOGICAL_W = 256;
+const LOGICAL_W = 224;
 const LOGICAL_H = 192;
 const FRAME_SIZE = 48;
 
+// Exact pixel bounds of the sliding shoji doors under the おし寿司 noren (224x192 native coords)
+const DOOR_X = 72;
+const DOOR_Y = 131;
+const DOOR_W = 58;
+const DOOR_H = 38;
+const DOOR_CENTER_X = DOOR_X + DOOR_W / 2; // 101
+
 const CHAR_IDS = ["salaryman", "shiba", "gamer", "granny", "sumo", "vip"];
+
+// Real lantern centers painted on both exterior-day.png and exterior-night.png
+const REAL_LANTERNS = [
+  { x: 163, y: 60, r: 22, color: "251, 191, 36" }, // Upper balcony すし lantern
+  { x: 147, y: 121, r: 24, color: "249, 115, 22" }, // Big front red すし lantern
+  { x: 55, y: 118, r: 16, color: "239, 68, 68" }, // Left front lantern
+  { x: 33, y: 118, r: 14, color: "239, 68, 68" }, // Far left lantern
+  { x: 198, y: 118, r: 14, color: "239, 68, 68" }, // Far right lantern
+];
 
 export function getCurrentSeason(date = new Date()) {
   const m = date.getMonth(); // 0=Jan .. 11=Dec
@@ -34,10 +51,16 @@ function loadImage(src) {
   });
 }
 
-export default function KaitenExterior({ forceMode = null, opening = false }) {
+export default function KaitenExterior({
+  forceMode = null,
+  opening = false,
+  chefLevel = 1,
+  upgrades = {},
+}) {
   const canvasRef = useRef(null);
   const modeRef = useRef(forceMode);
   const openingRef = useRef(opening);
+  const metaRef = useRef({ chefLevel, upgrades });
 
   useEffect(() => {
     modeRef.current = forceMode;
@@ -46,6 +69,10 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
   useEffect(() => {
     openingRef.current = opening;
   }, [opening]);
+
+  useEffect(() => {
+    metaRef.current = { chefLevel, upgrades };
+  }, [chefLevel, upgrades]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -60,41 +87,42 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
     const imgs = {
       day: null,
       night: null,
-      logo: null,
-      lantern: null,
+      neonSign: null,
+      shopCat: null,
       chars: {},
     };
 
     Promise.all([
       loadImage("/sprites/kaiten/exterior-day.png").then((i) => { imgs.day = i; }),
       loadImage("/sprites/kaiten/exterior-night.png").then((i) => { imgs.night = i; }),
-      loadImage("/sprites/kaiten/logo-bilingual.png").then((i) => { imgs.logo = i; }),
-      loadImage("/sprites/kaiten/lantern.png").then((i) => { imgs.lantern = i; }),
+      loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
+      loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
       ...CHAR_IDS.map((id) =>
         loadImage(`/sprites/kaiten/chibi/${id}-sheet.png`).then((i) => { imgs.chars[id] = i; }),
       ),
     ]).catch(() => {});
 
-    // Seasonal weather particles (Winter snow, Spring sakura, Summer fireflies, Autumn leaves)
+    // Seasonal weather particles
     const particles = Array.from({ length: 24 }, (_, i) => ({
       x: (i * 23) % LOGICAL_W,
       y: (i * 19) % LOGICAL_H,
-      vx: season === "summer" ? (Math.random() - 0.5) * 10 : -8 - Math.random() * 8,
-      vy: season === "summer" ? (Math.random() - 0.5) * 8 : 14 + Math.random() * 14,
+      vx: season === "summer" ? (Math.random() - 0.5) * 9 : -7 - Math.random() * 8,
+      vy: season === "summer" ? (Math.random() - 0.5) * 7 : 12 + Math.random() * 14,
       size: season === "winter" ? (i % 2 === 0 ? 2 : 3) : 3,
       phase: Math.random() * Math.PI * 2,
     }));
 
-    // Walking pedestrians who stroll down the street and step inside the sushi doors!
+    // Pedestrians already strolling along the cobblestone street & walking into the sliding door!
     const walkers = [
-      { charId: "salaryman", x: -16, y: 176, state: "walkIn", targetX: 126, walkTimer: 0, alpha: 1 },
-      { charId: "shiba", x: 274, y: 180, state: "stroll", dir: -1, walkTimer: 1.5, alpha: 1 },
+      { charId: "salaryman", x: 34, y: 181, state: "walkIn", targetX: DOOR_CENTER_X, walkTimer: 0, alpha: 1 },
+      { charId: "shiba", x: 182, y: 185, state: "stroll", dir: -1, walkTimer: 1.5, alpha: 1 },
+      { charId: "gamer", x: 84, y: 188, state: "stroll", dir: 1, walkTimer: 0.7, alpha: 1 },
     ];
 
     let time = 0;
     let doorOpenAmt = 0;
     let lastTs = performance.now();
-    let spawnCooldown = 2.5;
+    let spawnCooldown = 2.1;
 
     function step(now) {
       if (cancelled) return;
@@ -102,60 +130,63 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
       lastTs = now;
       time += dt;
 
-      // Slide wooden door open when user clicks Play OR when a street guest walks up to enter!
+      const { chefLevel: lv, upgrades: upg } = metaRef.current;
+      const night = modeRef.current ? modeRef.current === "night" : false;
+
+      // Slide shoji doors open when user taps Start Shift OR when a street guest walks up to enter!
       const guestAtDoor = walkers.some(
-        (w) => (w.state === "entering") || (w.state === "walkIn" && Math.abs(w.x - 128) < 18),
+        (w) => w.state === "entering" || (w.state === "walkIn" && Math.abs(w.x - DOOR_CENTER_X) < 16),
       );
       if (openingRef.current || guestAtDoor) {
-        doorOpenAmt = Math.min(1, doorOpenAmt + dt * (openingRef.current ? 4.2 : 2.8));
+        doorOpenAmt = Math.min(1, doorOpenAmt + dt * (openingRef.current ? 4.4 : 2.9));
       } else {
         doorOpenAmt = Math.max(0, doorOpenAmt - dt * 2.4);
       }
 
-      const night = modeRef.current ? modeRef.current === "night" : isNightTime();
-
-      // Spawn a new guest entering the shop periodically
+      // Periodically spawn new street guests
       spawnCooldown -= dt;
-      if (spawnCooldown <= 0 && walkers.length < 3) {
-        spawnCooldown = 4.2 + Math.random() * 2.5;
+      if (spawnCooldown <= 0 && walkers.length < 4) {
+        spawnCooldown = 3.0 + Math.random() * 2.2;
         const fromLeft = Math.random() > 0.5;
+        const willEnter = Math.random() < 0.65;
         walkers.push({
           charId: CHAR_IDS[Math.floor(Math.random() * CHAR_IDS.length)],
           x: fromLeft ? -14 : LOGICAL_W + 14,
-          y: 175 + Math.random() * 6,
-          state: "walkIn",
-          targetX: 122 + Math.random() * 12,
+          y: 179 + Math.random() * 9,
+          state: willEnter ? "walkIn" : "stroll",
+          dir: fromLeft ? 1 : -1,
+          targetX: DOOR_CENTER_X + (Math.random() - 0.5) * 6,
           walkTimer: 0,
           alpha: 1,
         });
       }
 
-      // Update walkers
+      // Update pedestrians
       for (let i = walkers.length - 1; i >= 0; i -= 1) {
         const w = walkers[i];
         w.walkTimer += dt * 6.5;
         if (w.state === "walkIn") {
           const dx = w.targetX - w.x;
-          if (Math.abs(dx) > 3) {
-            w.x += Math.sign(dx) * 32 * dt;
+          if (Math.abs(dx) > 2.5) {
+            w.x += Math.sign(dx) * 30 * dt;
           } else {
             w.state = "entering";
           }
         } else if (w.state === "entering") {
-          w.y -= 18 * dt;
-          w.alpha -= dt * 1.4;
+          w.y -= 17 * dt;
+          w.alpha -= dt * 1.45;
           if (w.alpha <= 0) walkers.splice(i, 1);
         } else {
-          w.x += (w.dir || -1) * 26 * dt;
-          if (w.x < -20) w.x = LOGICAL_W + 20;
-          if (w.x > LOGICAL_W + 20) w.x = -20;
+          w.x += (w.dir || -1) * 24 * dt;
+          if (w.x < -18) w.x = LOGICAL_W + 18;
+          if (w.x > LOGICAL_W + 18) w.x = -18;
         }
       }
 
       // Update seasonal weather particles
       for (const p of particles) {
         p.phase += dt * 2.4;
-        p.x += (p.vx + Math.sin(p.phase) * 7) * dt;
+        p.x += (p.vx + Math.sin(p.phase) * 6) * dt;
         p.y += p.vy * dt;
         if (p.y > LOGICAL_H + 4) {
           p.y = -4;
@@ -167,104 +198,156 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
 
       // ===== RENDER =====
       ctx.imageSmoothingEnabled = false;
-      // Crop 12px off left/right edges so baked-in Retro Diffusion side bars never appear!
       const bg = night ? imgs.night : imgs.day;
       if (bg) {
-        const cropX = 12;
-        ctx.drawImage(bg, cropX, 0, bg.width - cropX * 2, bg.height, 0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.drawImage(bg, 0, 0, bg.width, bg.height, 0, 0, LOGICAL_W, LOGICAL_H);
       } else {
-        ctx.fillStyle = night ? "#141022" : "#bae6fd";
+        ctx.fillStyle = night ? "#141022" : "#7dd3fc";
         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
       }
 
-      // Warm glowing doorway light spill at night (and bright flood when sliding doors open!)
-      if (night || doorOpenAmt > 0.02) {
-        const pulse = 0.2 + Math.sin(time * 2.4) * 0.05 + doorOpenAmt * 0.45;
-        const grad = ctx.createRadialGradient(128, 152, 6, 128, 156, 54 + doorOpenAmt * 30);
-        grad.addColorStop(0, `rgba(254,240,138,${Math.min(0.95, pulse + 0.14)})`);
-        grad.addColorStop(1, "rgba(251,191,36,0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(128, 156, 54 + doorOpenAmt * 30, 0, Math.PI * 2);
-        ctx.fill();
+      // Subtle living pixel clouds drifting across daytime sky
+      if (!night) {
+        ctx.fillStyle = "rgba(255,255,255,0.22)";
+        const cx = ((time * 5) % (LOGICAL_W + 40)) - 20;
+        ctx.fillRect(Math.round(cx), 10, 18, 3);
+        ctx.fillRect(Math.round(cx + 3), 8, 11, 2);
       }
 
-      // REAL PIXEL-ART SLIDING DOORS: slice the actual left & right door halves directly out of `bg`
-      // and slide those real pixel-art panels apart over the warm lit interior cutout!
+      // REAL PIXEL-ALIGNED SLIDING SHOJI DOORS (slices the exact door panels from bg!)
       if (bg && doorOpenAmt > 0.01) {
-        const cropX = 12;
-        const srcW = bg.width - cropX * 2;
-        const scaleX = srcW / LOGICAL_W;
+        const scaleX = bg.width / LOGICAL_W;
         const scaleY = bg.height / LOGICAL_H;
-
-        const doorX = 98;
-        const doorY = 128;
-        const doorW = 60;
-        const doorH = 44;
-        const halfW = doorW / 2;
-        const slidePx = Math.round(doorOpenAmt * 22);
+        const halfW = DOOR_W / 2;
+        const slidePx = Math.round(doorOpenAmt * (halfW - 6));
 
         ctx.save();
         ctx.beginPath();
-        ctx.rect(doorX, doorY, doorW, doorH);
+        ctx.rect(DOOR_X, DOOR_Y, DOOR_W, DOOR_H);
         ctx.clip();
 
-        // Warm lit interior doorway behind the real sliding doors
-        const interiorGrad = ctx.createLinearGradient(doorX, doorY, doorX, doorY + doorH);
-        interiorGrad.addColorStop(0, "#451a03");
-        interiorGrad.addColorStop(0.5, "#92400e");
-        interiorGrad.addColorStop(1, "#291408");
+        // Warm glowing interior sushi counter peek behind the open shoji doors!
+        const interiorGrad = ctx.createLinearGradient(DOOR_X, DOOR_Y, DOOR_X, DOOR_Y + DOOR_H);
+        interiorGrad.addColorStop(0, night ? "#3b1506" : "#5c2a0c");
+        interiorGrad.addColorStop(0.55, night ? "#9a3412" : "#b45309");
+        interiorGrad.addColorStop(1, "#271206");
         ctx.fillStyle = interiorGrad;
-        ctx.fillRect(doorX, doorY, doorW, doorH);
-        ctx.fillStyle = "rgba(254,240,138,0.28)";
-        ctx.fillRect(doorX + 12, doorY + 4, doorW - 24, doorH - 8);
+        ctx.fillRect(DOOR_X, DOOR_Y, DOOR_W, DOOR_H);
 
-        // Slide the ACTUAL left pixel-art door panel left!
+        // Warm interior counter bar + lantern glow silhouette inside
+        ctx.fillStyle = "rgba(254, 240, 138, 0.35)";
+        ctx.fillRect(DOOR_X + 10, DOOR_Y + 4, DOOR_W - 20, 10);
+        ctx.fillStyle = "#d99b52";
+        ctx.fillRect(DOOR_X + 4, DOOR_Y + 24, DOOR_W - 8, 4);
+        ctx.fillStyle = "#78350f";
+        ctx.fillRect(DOOR_X + 4, DOOR_Y + 28, DOOR_W - 8, 10);
+
+        // Slide left real shoji door panel left
         ctx.drawImage(
           bg,
-          cropX + doorX * scaleX,
-          doorY * scaleY,
+          DOOR_X * scaleX,
+          DOOR_Y * scaleY,
           halfW * scaleX,
-          doorH * scaleY,
-          doorX - slidePx,
-          doorY,
+          DOOR_H * scaleY,
+          DOOR_X - slidePx,
+          DOOR_Y,
           halfW,
-          doorH,
+          DOOR_H,
         );
 
-        // Slide the ACTUAL right pixel-art door panel right!
+        // Slide right real shoji door panel right
         ctx.drawImage(
           bg,
-          cropX + (doorX + halfW) * scaleX,
-          doorY * scaleY,
+          (DOOR_X + halfW) * scaleX,
+          DOOR_Y * scaleY,
           halfW * scaleX,
-          doorH * scaleY,
-          doorX + halfW + slidePx,
-          doorY,
+          DOOR_H * scaleY,
+          DOOR_X + halfW + slidePx,
+          DOOR_Y,
           halfW,
-          doorH,
+          DOOR_H,
         );
 
+        // Subtle wooden top track rail shadow
+        ctx.fillStyle = "rgba(15, 10, 6, 0.55)";
+        ctx.fillRect(DOOR_X, DOOR_Y, DOOR_W, 2);
         ctx.restore();
+
+        // Warm interior light spilling out onto the cobblestone porch as door opens!
+        const spillGrad = ctx.createRadialGradient(
+          DOOR_CENTER_X,
+          DOOR_Y + DOOR_H,
+          4,
+          DOOR_CENTER_X,
+          DOOR_Y + DOOR_H + 8,
+          36 + doorOpenAmt * 22,
+        );
+        spillGrad.addColorStop(0, `rgba(254, 240, 138, ${0.42 * doorOpenAmt})`);
+        spillGrad.addColorStop(1, "rgba(251, 191, 36, 0)");
+        ctx.fillStyle = spillGrad;
+        ctx.fillRect(DOOR_X - 24, DOOR_Y + DOOR_H - 6, DOOR_W + 48, 30);
       }
 
-      // Swaying Doorway Noren & Glowing Red Chochin Lantern
-      const sway = Math.sin(time * 2.1) * 0.09;
-      ctx.save();
-      ctx.translate(168, 122);
-      ctx.rotate(sway);
-      if (imgs.lantern) ctx.drawImage(imgs.lantern, -9, 0, 18, 27);
-      ctx.restore();
-
-      // Our Carved Bilingual KAITEN KOTOBA Wooden Signboard mounted on the roof eaves!
-      if (imgs.logo) {
-        const logoW = 132;
-        const logoH = 66;
-        ctx.drawImage(imgs.logo, Math.round((LOGICAL_W - logoW) / 2), 62, logoW, logoH);
+      // Subtle living breeze rustle on the bottom edge of the real おし寿司 noren curtains
+      if (bg) {
+        const rustle = Math.round(Math.sin(time * 2.6) * (doorOpenAmt > 0.2 ? 2 : 1));
+        if (rustle !== 0) {
+          const sx = bg.width / LOGICAL_W;
+          const sy = bg.height / LOGICAL_H;
+          ctx.drawImage(bg, 70 * sx, 125 * sy, 62 * sx, 7 * sy, 70 + rustle, 125, 62, 7);
+        }
       }
 
-      // Draw Guests Walking Along the Street & Entering the Sliding Doors!
-      for (const w of walkers) {
+      // VISUAL EXTERIOR PROGRESSION UPGRADES
+      // Lv.5+ : Festive warm string bulbs along eaves + custom glowing neon sign under balcony
+      if (lv >= 5 || Number(upg?.belt || 0) > 0) {
+        for (let bx = 36; bx <= 188; bx += 14) {
+          const glow = 0.55 + Math.sin(time * 3.4 + bx) * 0.25;
+          ctx.fillStyle = `rgba(253, 224, 71, ${night ? glow : glow * 0.45})`;
+          ctx.fillRect(bx, 102, 2, 2);
+        }
+        if (imgs.neonSign) {
+          ctx.fillStyle = "#2b160c";
+          ctx.fillRect(Math.round(DOOR_CENTER_X - 22), 77, 44, 18);
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(Math.round(DOOR_CENTER_X - 21.5), 77.5, 43, 17);
+          ctx.drawImage(imgs.neonSign, Math.round(DOOR_CENTER_X - 18), 76, 36, 20);
+        }
+      }
+
+      // Lucky Cat statue perched by the entrance when purchased!
+      if (Number(upg?.cat || 0) > 0 && imgs.shopCat) {
+        const bob = Math.sin(time * 4.2) > 0 ? -1 : 0;
+        ctx.drawImage(imgs.shopCat, 134, 152 + bob, 16, 16);
+      }
+
+      // Living warm pulse glow over the REAL lanterns & vending machine at night
+      if (night) {
+        for (let i = 0; i < REAL_LANTERNS.length; i += 1) {
+          const l = REAL_LANTERNS[i];
+          const pulse = 0.16 + Math.sin(time * 2.5 + i * 1.1) * 0.05;
+          const g = ctx.createRadialGradient(l.x, l.y, 2, l.x, l.y, l.r);
+          g.addColorStop(0, `rgba(${l.color}, ${pulse})`);
+          g.addColorStop(1, `rgba(${l.color}, 0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Subtle vending machine white-amber glow
+        const vmG = ctx.createRadialGradient(172, 150, 4, 172, 150, 26);
+        vmG.addColorStop(0, "rgba(254, 249, 195, 0.16)");
+        vmG.addColorStop(1, "rgba(254, 249, 195, 0)");
+        ctx.fillStyle = vmG;
+        ctx.beginPath();
+        ctx.arc(172, 150, 26, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw Guests Walking Along the Cobblestone Street & Entering the Sliding Doors!
+      const sortedWalkers = [...walkers].sort((a, b) => a.y - b.y);
+      for (const w of sortedWalkers) {
         const sheet = imgs.chars[w.charId];
         if (!sheet) continue;
         const col = Math.floor(w.walkTimer) % 4;
@@ -273,8 +356,13 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
         else if (w.state === "walkIn") row = w.targetX > w.x ? 1 : 3;
         else row = (w.dir || -1) > 0 ? 1 : 3;
 
+        const bob = Math.abs(Math.sin(w.walkTimer * Math.PI * 0.5)) * 1.2;
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, w.alpha));
+        ctx.fillStyle = "rgba(15, 23, 42, 0.42)";
+        ctx.beginPath();
+        ctx.ellipse(Math.round(w.x), Math.round(w.y - 1), 7, 2.6, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.drawImage(
           sheet,
           col * FRAME_SIZE,
@@ -282,25 +370,31 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
           FRAME_SIZE,
           FRAME_SIZE,
           Math.round(w.x - 16),
-          Math.round(w.y - 30),
+          Math.round(w.y - 31 - bob),
           32,
           32,
         );
         ctx.restore();
       }
 
-      // Draw Seasonal Weather Particles (Snow / Sakura / Fireflies / Autumn Leaves)
+      // Seasonal Weather Overlay
       for (const p of particles) {
         if (season === "winter") {
-          ctx.fillStyle = "rgba(241,245,249,0.85)";
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
         } else if (season === "spring") {
           ctx.fillStyle = "rgba(251,182,206,0.9)";
+          ctx.fillRect(Math.round(p.x), Math.round(p.y), 3, 2);
+          ctx.fillStyle = "rgba(253,230,238,0.95)";
+          ctx.fillRect(Math.round(p.x) + 1, Math.round(p.y) + 1, 2, 1);
         } else if (season === "summer") {
-          ctx.fillStyle = `rgba(253,224,71,${0.4 + Math.abs(Math.sin(p.phase)) * 0.55})`;
+          const glow = 0.4 + Math.sin(p.phase * 1.5) * 0.4;
+          ctx.fillStyle = `rgba(253,224,71,${glow})`;
+          ctx.fillRect(Math.round(p.x), Math.round(p.y), 2, 2);
         } else {
-          ctx.fillStyle = p.phase % 2 > 1 ? "rgba(249,115,22,0.88)" : "rgba(220,38,38,0.88)";
+          ctx.fillStyle = p.phase > 3 ? "rgba(234,88,12,0.88)" : "rgba(217,119,6,0.88)";
+          ctx.fillRect(Math.round(p.x), Math.round(p.y), 3, 2);
         }
-        ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
       }
 
       rafId = window.requestAnimationFrame(step);
@@ -321,9 +415,11 @@ export default function KaitenExterior({ forceMode = null, opening = false }) {
       style={{
         width: "100%",
         height: "100%",
-        objectFit: "cover",
-        imageRendering: "pixelated",
         display: "block",
+        imageRendering: "pixelated",
+        objectFit: "cover",
+        objectPosition: "center bottom",
+        background: "#0f172a",
       }}
     />
   );

@@ -2,27 +2,40 @@
 
 import { useEffect, useRef } from "react";
 
-// 60fps Pixel-Art Interior Sushi Bar Simulation (Stardew Valley × Dave the Diver)
-// Logical canvas: 320 x 200 (16:10) rendered with objectFit: "contain" so ZERO cropping ever happens!
-// - Uses real Retro Diffusion izakaya-bg.png interior art (no flat ugly wall boxes)
-// - Guests sit FACING THE CAMERA (row 2) so you see their faces, expressions & eating joy
-// - Conveyor belt stays clean until YOUR correct answers spawn real sushi plates that zoom to guests
-//   and grow a visible stack of eaten plates at each seat!
+// 60fps Cohesive Pixel-Art Sushi Bar Simulation (256x160 native 1:1 match to interior-day/night-bg.png)
+// True 5-layer depth:
+//   1. Back wall + shoji window + Lv.5 Neon Sign + Lv.10 Koi Aquarium + lantern glow
+//   2. Transparent 16-frame Chef standing BEHIND the hinoki counter (action-synced: chop / roll / serve / toss)
+//   3. Real hinoki counter lip + live moving conveyor belt + grounded counter props & bouncing trash bin
+//   4. Sliding right-hand entrance door + 4 wooden bar stools + chibi guests walking in, facing counter & reacting
+//   5. Flying served sushi plates, parabolic spoiled-sushi bin tosses, knife slashes, coin arcs & pixel hearts
 
-const LOGICAL_W = 320;
-const LOGICAL_H = 200;
-const FRAME_SIZE = 48;
+const LOGICAL_W = 256;
+const LOGICAL_H = 160;
+const CHIBI_FRAME = 48;
+const CHEF_FRAME = 64;
 
+// Exact x-centers of the 4 painted wooden bar stools in interior-day-bg.png & interior-night-bg.png
 const SEATS = [
-  { id: 0, x: 64, y: 170, beltX: 64 },
-  { id: 1, x: 128, y: 170, beltX: 128 },
-  { id: 2, x: 192, y: 170, beltX: 192 },
-  { id: 3, x: 256, y: 170, beltX: 256 },
+  { id: 0, x: 25, y: 145, seatY: 133, beltX: 25 },
+  { id: 1, x: 80, y: 145, seatY: 133, beltX: 80 },
+  { id: 2, x: 132, y: 145, seatY: 133, beltX: 132 },
+  { id: 3, x: 187, y: 145, seatY: 133, beltX: 187 },
 ];
 
-const DOOR_POS = { x: 308, y: 192 };
-const CHEF_HOME = { x: 160, y: 126 };
+// Right-hand wooden shoji entrance door bounds in interior-day/night-bg.png
+const DOOR_RECT = { x: 223, y: 28, w: 33, h: 100 };
+const DOOR_ENTRY = { x: 238, y: 148 };
+const TRASH_POS = { x: 15, y: 78 };
+const CHEF_HOME = { x: 132, y: 80 };
 const CHAR_IDS = ["salaryman", "shiba", "gamer", "granny", "sumo", "vip"];
+
+const INTERIOR_LANTERNS = [
+  { x: 3, y: 20, r: 22, color: "249, 115, 22" },
+  { x: 70, y: 20, r: 24, color: "251, 191, 36" },
+  { x: 128, y: 20, r: 24, color: "239, 68, 68" },
+  { x: 190, y: 20, r: 24, color: "251, 191, 36" },
+];
 
 function loadImage(src) {
   return new Promise((resolve) => {
@@ -33,24 +46,71 @@ function loadImage(src) {
   });
 }
 
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
 export default function KaitenCanvas({
   activeCharId = "shiba",
   orderProgress = 100,
   feverActive = false,
+  lastOrderActive = false,
+  timeMode = "day",
   isPlaying = false,
+  chefLevel = 1,
   upgrades = {},
-  activeOrder = null, // { word, orderType, promptLine, isVip, hintRevealed, reading, meaning }
+  typingPulse = 0,
+  activeOrder = null,
   eventSignal = null,
 }) {
   const canvasRef = useRef(null);
-  const propsRef = useRef({ activeCharId, orderProgress, feverActive, isPlaying, upgrades, activeOrder });
+  const propsRef = useRef({
+    activeCharId,
+    orderProgress,
+    feverActive,
+    lastOrderActive,
+    timeMode,
+    isPlaying,
+    chefLevel,
+    upgrades,
+    typingPulse,
+    activeOrder,
+  });
   const lastSignalIdRef = useRef(null);
+  const lastTypingPulseRef = useRef(0);
+  const simRef = useRef(null);
 
   useEffect(() => {
-    propsRef.current = { activeCharId, orderProgress, feverActive, isPlaying, upgrades, activeOrder };
-  }, [activeCharId, orderProgress, feverActive, isPlaying, upgrades, activeOrder]);
-
-  const simRef = useRef(null);
+    propsRef.current = {
+      activeCharId,
+      orderProgress,
+      feverActive,
+      lastOrderActive,
+      timeMode,
+      isPlaying,
+      chefLevel,
+      upgrades,
+      typingPulse,
+      activeOrder,
+    };
+    const sim = simRef.current;
+    if (sim && typingPulse !== lastTypingPulseRef.current) {
+      lastTypingPulseRef.current = typingPulse;
+      // Boost chef's chopping speed briefly every time player enters kana!
+      sim.chef.chopBoost = 0.45;
+    }
+  }, [
+    activeCharId,
+    orderProgress,
+    feverActive,
+    lastOrderActive,
+    timeMode,
+    isPlaying,
+    chefLevel,
+    upgrades,
+    typingPulse,
+    activeOrder,
+  ]);
 
   useEffect(() => {
     if (!eventSignal || eventSignal.id === lastSignalIdRef.current) return;
@@ -59,22 +119,27 @@ export default function KaitenCanvas({
     if (!sim) return;
 
     const targetSeat = sim.activeSeatIndex ?? 1;
-    const seat = SEATS[targetSeat];
+    const seat = SEATS[targetSeat] || SEATS[1];
 
     if (eventSignal.type === "serve") {
       sim.chef.state = "serving";
       sim.chef.stateTimer = 0.72;
-      sim.chef.targetX = Math.max(82, Math.min(238, seat.x));
+      sim.chef.targetX = Math.max(54, Math.min(176, seat.x));
+      if (eventSignal.isVip || propsRef.current.feverActive) {
+        sim.shakeTimer = 0.24;
+        sim.hitStopTimer = 0.045; // crisp 45ms indie-game hit-stop!
+      }
 
-      // Crisp chopping slash + sparks right on Chef's hinoki cutting board!
-      sim.slashes.push({ x: sim.chef.x, y: 112, life: 0.34 });
+      // Twin crisp knife-slash flashes on Chef's cutting board
+      sim.slashes.push({ x: sim.chef.x, y: 74, life: 0.34, angle: -0.35 });
+      sim.slashes.push({ x: sim.chef.x + 5, y: 78, life: 0.26, angle: 0.25 });
 
-      // Launch YOUR earned sushi plate down the conveyor track straight to the guest's stool!
+      // Launch freshly made sushi plate from Chef's board onto the belt right to the guest!
       sim.deliveryPlates.push({
-        x: sim.chef.x,
-        y: 126,
+        startX: sim.chef.x,
+        startY: 79,
         targetX: seat.beltX,
-        targetY: 142,
+        targetY: 94,
         progress: 0,
         sushiIndex: eventSignal.sushiIndex || 0,
         isVip: Boolean(eventSignal.isVip),
@@ -85,21 +150,23 @@ export default function KaitenCanvas({
       if (eventSignal.text) {
         sim.popups.push({
           x: seat.x,
-          y: seat.y - 38,
+          y: seat.seatY - 26,
           text: eventSignal.text,
           color: eventSignal.isVip || propsRef.current.feverActive ? "#fde047" : "#34d399",
-          life: 1.2,
+          life: 1.35,
         });
       }
     } else if (eventSignal.type === "spoil") {
       sim.chef.state = "shock";
-      sim.chef.stateTimer = 0.85;
+      sim.chef.stateTimer = 0.9;
+      sim.shakeTimer = 0.26;
 
+      // Chef literally hurls the spoiled green sushi in a high parabolic arc into the left Trash Bin!
       sim.deliveryPlates.push({
-        x: sim.chef.x,
-        y: 126,
-        targetX: 24,
-        targetY: 138,
+        startX: sim.chef.x,
+        startY: 76,
+        targetX: TRASH_POS.x + 2,
+        targetY: TRASH_POS.y - 2,
         progress: 0,
         sushiIndex: 0,
         isVip: false,
@@ -107,18 +174,19 @@ export default function KaitenCanvas({
         spoiled: true,
       });
 
-      const guest = sim.guests.find((g) => g.seatIndex === targetSeat && g.state === "seated");
+      const guest = sim.guests.find((g) => g.seatIndex === targetSeat && g.state !== "leaving");
       if (guest) {
-        guest.mood = "sad";
-        guest.moodTimer = 1.0;
+        guest.mood = "angry";
+        guest.moodTimer = 1.45;
+        guest.spoilsHere = (guest.spoilsHere || 0) + 1;
       }
 
       sim.popups.push({
         x: seat.x,
-        y: seat.y - 36,
-        text: "MISS",
+        y: seat.seatY - 24,
+        text: "MISS!",
         color: "#fb7185",
-        life: 0.9,
+        life: 1.0,
       });
     }
   }, [eventSignal]);
@@ -130,7 +198,7 @@ export default function KaitenCanvas({
     const existing = sim.guests.find((g) => g.charId === activeCharId && g.state !== "leaving");
     if (existing) {
       sim.activeSeatIndex = existing.seatIndex;
-      sim.chef.targetX = Math.max(82, Math.min(238, SEATS[existing.seatIndex].x));
+      sim.chef.targetX = Math.max(54, Math.min(176, SEATS[existing.seatIndex].x));
       return;
     }
 
@@ -139,20 +207,21 @@ export default function KaitenCanvas({
     if (occupant) occupant.state = "leaving";
 
     sim.activeSeatIndex = nextSeat;
-    sim.chef.targetX = Math.max(82, Math.min(238, SEATS[nextSeat].x));
+    sim.chef.targetX = Math.max(54, Math.min(176, SEATS[nextSeat].x));
     sim.guests.push({
       id: `g_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       charId: activeCharId,
       seatIndex: nextSeat,
-      x: DOOR_POS.x,
-      y: DOOR_POS.y,
-      dirRow: 3,
+      x: DOOR_ENTRY.x,
+      y: DOOR_ENTRY.y,
+      dirRow: 3, // walking LEFT from right-hand entrance door
       walkTimer: 0,
       state: "entering",
       mood: "idle",
       moodTimer: 0,
       eatTimer: 0,
       platesEaten: 0,
+      spoilsHere: 0,
     });
   }, [activeCharId]);
 
@@ -167,44 +236,66 @@ export default function KaitenCanvas({
 
     const sim = {
       time: 0,
+      shakeTimer: 0,
+      hitStopTimer: 0,
+      doorOpenAmt: 0,
+      binBounce: 0,
       activeSeatIndex: 1,
       beltOffset: 0,
+      steamTimer: 0,
+      sparkleTimer: 0,
       chef: {
         x: CHEF_HOME.x,
         y: CHEF_HOME.y,
         targetX: CHEF_HOME.x,
-        dirRow: 2,
-        walkTimer: 0,
         state: "chopping",
         stateTimer: 0,
         chopPhase: 0,
+        chopBoost: 0,
       },
       guests: [
-        { id: "g0", charId: "salaryman", seatIndex: 0, x: SEATS[0].x, y: SEATS[0].y, dirRow: 2, walkTimer: 0, state: "seated", mood: "idle", moodTimer: 0, eatTimer: 0, platesEaten: 0 },
-        { id: "g1", charId: propsRef.current.activeCharId || "shiba", seatIndex: 1, x: SEATS[1].x, y: SEATS[1].y, dirRow: 2, walkTimer: 0, state: "seated", mood: "idle", moodTimer: 0, eatTimer: 0, platesEaten: 0 },
-        { id: "g2", charId: "gamer", seatIndex: 2, x: SEATS[2].x, y: SEATS[2].y, dirRow: 2, walkTimer: 0, state: "seated", mood: "idle", moodTimer: 0, eatTimer: 0, platesEaten: 0 },
+        { id: "g0", charId: "salaryman", seatIndex: 0, x: SEATS[0].x, y: SEATS[0].seatY, dirRow: 0, walkTimer: 0, state: "seated", mood: "idle", moodTimer: 0, eatTimer: 0, platesEaten: 1, spoilsHere: 0 },
+        { id: "g1", charId: propsRef.current.activeCharId || "shiba", seatIndex: 1, x: SEATS[1].x, y: SEATS[1].seatY, dirRow: 0, walkTimer: 0, state: "seated", mood: "idle", moodTimer: 0, eatTimer: 0, platesEaten: 0, spoilsHere: 0 },
+        { id: "g2", charId: "gamer", seatIndex: 2, x: SEATS[2].x, y: SEATS[2].seatY, dirRow: 0, walkTimer: 0, state: "seated", mood: "idle", moodTimer: 0, eatTimer: 0, platesEaten: 2, spoilsHere: 0 },
+      ],
+      ambientPlates: [
+        { x: 18, sushiIndex: 0 },
+        { x: 64, sushiIndex: 2 },
+        { x: 112, sushiIndex: 4 },
+        { x: 158, sushiIndex: 1 },
       ],
       deliveryPlates: [],
       particles: [],
+      coins: [],
+      hearts: [],
+      steam: [],
       slashes: [],
       popups: [],
     };
     simRef.current = sim;
 
     const imgs = {
-      bg: null,
+      bgNight: null,
+      bgDay: null,
       chefCook: null,
+      chefFail: null,
       chars: {},
       sushi: [],
       sushiVip: null,
       sushiSpoiled: null,
-      lantern: null,
       bin: null,
+      shopCat: null,
+      shopKettle: null,
+      shopKnife: null,
+      koiTank: null,
+      neonSign: null,
     };
 
     Promise.all([
-      loadImage("/sprites/kaiten/izakaya-bg.png").then((i) => { imgs.bg = i; }),
-      loadImage("/sprites/kaiten/chibi/chef-cook-sheet.png").then((i) => { imgs.chefCook = i; }),
+      loadImage("/sprites/kaiten/interior-night-bg.png").then((i) => { imgs.bgNight = i; }),
+      loadImage("/sprites/kaiten/interior-day-bg.png").then((i) => { imgs.bgDay = i; }),
+      loadImage("/sprites/kaiten/chibi/chef-cook-alpha.png").then((i) => { imgs.chefCook = i; }),
+      loadImage("/sprites/kaiten/chibi/chef-fail-alpha.png").then((i) => { imgs.chefFail = i; }),
       ...CHAR_IDS.map((id) =>
         loadImage(`/sprites/kaiten/chibi/${id}-sheet.png`).then((i) => { imgs.chars[id] = i; }),
       ),
@@ -213,8 +304,12 @@ export default function KaitenCanvas({
       ),
       loadImage("/sprites/kaiten/sushi-vip.png").then((i) => { imgs.sushiVip = i; }),
       loadImage("/sprites/kaiten/sushi-spoiled.png").then((i) => { imgs.sushiSpoiled = i; }),
-      loadImage("/sprites/kaiten/lantern.png").then((i) => { imgs.lantern = i; }),
       loadImage("/sprites/kaiten/trash-bin.png").then((i) => { imgs.bin = i; }),
+      loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
+      loadImage("/sprites/kaiten/shop-kettle.png").then((i) => { imgs.shopKettle = i; }),
+      loadImage("/sprites/kaiten/shop-knife.png").then((i) => { imgs.shopKnife = i; }),
+      loadImage("/sprites/kaiten/upgrade-koi-tank.png").then((i) => { imgs.koiTank = i; }),
+      loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
     ]).catch(() => {});
 
     let lastTs = performance.now();
@@ -222,354 +317,652 @@ export default function KaitenCanvas({
     function spawnParticles(x, y, color, count = 8) {
       for (let i = 0; i < count; i += 1) {
         const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
-        const speed = 22 + Math.random() * 34;
+        const speed = 18 + Math.random() * 34;
         sim.particles.push({
           x,
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed - 18,
           color,
-          size: Math.random() > 0.5 ? 3 : 2,
+          size: Math.random() > 0.5 ? 2 : 1.5,
           life: 0.6 + Math.random() * 0.35,
         });
       }
     }
 
-    function drawSpriteFrame(sheet, col, row, x, y, drawSize = 44, clipBottomY = null) {
+    function drawPixelHeart(x, y, alpha) {
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.fillStyle = "#fb7185";
+      ctx.fillRect(rx - 3, ry - 2, 2, 2);
+      ctx.fillRect(rx + 1, ry - 2, 2, 2);
+      ctx.fillRect(rx - 3, ry, 6, 2);
+      ctx.fillRect(rx - 2, ry + 2, 4, 1);
+      ctx.fillRect(rx - 1, ry + 3, 2, 1);
+      ctx.fillStyle = "#fecdd3";
+      ctx.fillRect(rx - 2, ry - 1, 1, 1);
+      ctx.restore();
+    }
+
+    function drawChibiFrame(sheet, col, row, x, y, drawSize = 34) {
       if (!sheet) return;
       const dx = Math.round(x - drawSize / 2);
-      const dy = Math.round(y - drawSize + 8);
-      if (clipBottomY !== null) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, 0, LOGICAL_W, clipBottomY);
-        ctx.clip();
-        ctx.drawImage(sheet, col * FRAME_SIZE, row * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE, dx, dy, drawSize, drawSize);
-        ctx.restore();
-      } else {
-        ctx.drawImage(sheet, col * FRAME_SIZE, row * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE, dx, dy, drawSize, drawSize);
-      }
+      const dy = Math.round(y - drawSize + 6);
+      ctx.drawImage(sheet, col * CHIBI_FRAME, row * CHIBI_FRAME, CHIBI_FRAME, CHIBI_FRAME, dx, dy, drawSize, drawSize);
     }
 
     function step(now) {
       if (cancelled) return;
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      const rawDt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
-      sim.time += dt;
 
-      const { feverActive: isFever, orderProgress: progress, isPlaying: playing, upgrades: upg } = propsRef.current;
+      // Crisp hit-stop freeze frame on VIP/Fever hits!
+      if (sim.hitStopTimer > 0) {
+        sim.hitStopTimer = Math.max(0, sim.hitStopTimer - rawDt);
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+
+      const dt = rawDt;
+      sim.time += dt;
+      if (sim.shakeTimer > 0) sim.shakeTimer = Math.max(0, sim.shakeTimer - dt);
+      if (sim.binBounce > 0) sim.binBounce = Math.max(0, sim.binBounce - dt * 3.5);
+
+      const {
+        feverActive: isFever,
+        lastOrderActive: isLastOrder,
+        orderProgress: progress,
+        timeMode: mode,
+        isPlaying: playing,
+        chefLevel: lv,
+        upgrades: upg,
+      } = propsRef.current;
+      const isNight = mode === "night";
       const hasCat = Number(upg?.cat || 0) > 0;
       const hasKettle = Number(upg?.kettle || 0) > 0;
+      const hasKnife = Number(upg?.knife || 0) > 0;
       const hasGoldBelt = Number(upg?.belt || 0) > 0;
 
-      sim.beltOffset = (sim.beltOffset + (isFever ? 42 : 24) * dt) % 24;
+      const beltSpeed = isLastOrder ? 48 : isFever ? 38 : 20;
+      sim.beltOffset = (sim.beltOffset + beltSpeed * dt) % 16;
 
-      // Chef AI: stands behind counter chopping, only walks laterally to serve!
+      // Glide ambient conveyor sushi plates continuously along the track
+      for (const ap of sim.ambientPlates) {
+        ap.x += beltSpeed * dt;
+        if (ap.x > 196) {
+          ap.x = -8;
+          ap.sushiIndex = (ap.sushiIndex + 1) % 6;
+        }
+      }
+
+      // Slide the right-hand entrance door open whenever a guest is near it!
+      const guestNearDoor = sim.guests.some((g) => (g.state === "entering" || g.state === "leaving") && g.x > 200);
+      if (guestNearDoor) {
+        sim.doorOpenAmt = Math.min(1, sim.doorOpenAmt + dt * 4.5);
+      } else {
+        sim.doorOpenAmt = Math.max(0, sim.doorOpenAmt - dt * 3.0);
+      }
+
+      // Ambient steam puffs from Matcha Kettle
+      if (hasKettle) {
+        sim.steamTimer -= dt;
+        if (sim.steamTimer <= 0) {
+          sim.steamTimer = 0.5;
+          sim.steam.push({
+            x: 185 + (Math.random() - 0.5) * 3,
+            y: 72,
+            vy: -12 - Math.random() * 6,
+            life: 1.0,
+          });
+        }
+      }
+
+      // Ambient golden sparkles during Fever or Lv.15+ Golden Omakase
+      if (isFever || lv >= 15) {
+        sim.sparkleTimer -= dt;
+        if (sim.sparkleTimer <= 0) {
+          sim.sparkleTimer = isFever ? 0.14 : 0.42;
+          sim.particles.push({
+            x: 40 + Math.random() * 170,
+            y: 86,
+            vx: (Math.random() - 0.5) * 12,
+            vy: -22 - Math.random() * 14,
+            color: "#fde047",
+            size: 2,
+            life: 0.85,
+          });
+        }
+      }
+
+      // Chef animation & lateral glide behind the counter
       const chef = sim.chef;
-      chef.chopPhase += dt * (isFever ? 12 : 8);
+      if (chef.chopBoost > 0) chef.chopBoost = Math.max(0, chef.chopBoost - dt);
+      const chopRate = (isFever ? 13 : isLastOrder ? 12 : 6.5) + (chef.chopBoost > 0 ? 7.5 : 0);
+      chef.chopPhase += dt * chopRate;
       if (chef.stateTimer > 0) {
         chef.stateTimer -= dt;
         if (chef.stateTimer <= 0) chef.state = "chopping";
       }
 
       const dxChef = chef.targetX - chef.x;
-      const chefIsWalking = Math.abs(dxChef) > 3;
-      if (chefIsWalking) {
-        chef.x += Math.sign(dxChef) * Math.min(Math.abs(dxChef), 90 * dt);
-        chef.dirRow = dxChef > 0 ? 1 : 3;
-        chef.walkTimer += dt * 8;
-      } else {
-        chef.dirRow = 2; // Face camera & cutting board!
+      if (Math.abs(dxChef) > 2) {
+        chef.x += Math.sign(dxChef) * Math.min(Math.abs(dxChef), 88 * dt);
       }
 
-      // Earned sushi plates gliding along the belt to the guest!
+      // Delivery & spoiled-toss plates
       for (let i = sim.deliveryPlates.length - 1; i >= 0; i -= 1) {
         const dp = sim.deliveryPlates[i];
-        dp.progress += dt * (dp.spoiled ? 1.9 : 2.1);
+        dp.progress += dt * (dp.spoiled ? 1.85 : 2.35);
         if (dp.progress >= 1) {
           if (!dp.spoiled) {
             const guest = sim.guests.find((g) => g.seatIndex === dp.seatIndex && g.state !== "leaving");
             if (guest) {
               guest.state = "eating";
-              guest.eatTimer = 1.3;
+              guest.eatTimer = 1.5;
               guest.mood = "happy";
-              guest.platesEaten = Math.min(6, (guest.platesEaten || 0) + 1);
-              spawnParticles(guest.x, guest.y - 24, "#fde047", 9);
-              spawnParticles(guest.x, guest.y - 26, "#fb7185", 5);
+              guest.platesEaten = Math.min(7, (guest.platesEaten || 0) + 1);
+              spawnParticles(guest.x, guest.seatY - 18, "#fde047", 9);
+              spawnParticles(guest.x, guest.seatY - 20, "#fb7185", 5);
+              sim.hearts.push({ x: guest.x - 6, y: guest.seatY - 26, vy: -15, life: 1.1 });
+              sim.hearts.push({ x: guest.x + 6, y: guest.seatY - 23, vy: -19, life: 1.0 });
+
+              // Launch gold coins arcing up toward the HUD ¥ counter!
+              const coinCount = dp.isVip ? 6 : 3;
+              for (let c = 0; c < coinCount; c += 1) {
+                sim.coins.push({
+                  startX: guest.x + (Math.random() - 0.5) * 10,
+                  startY: guest.seatY - 16,
+                  targetX: 224 + (Math.random() - 0.5) * 12,
+                  targetY: 8,
+                  progress: -c * 0.08,
+                });
+              }
             }
           } else {
-            spawnParticles(24, 136, "#84cc16", 8);
+            // Splashed into the trash bin!
+            sim.binBounce = 1.0;
+            spawnParticles(TRASH_POS.x + 2, TRASH_POS.y - 4, "#84cc16", 10);
+            spawnParticles(TRASH_POS.x + 2, TRASH_POS.y - 6, "#a3e635", 5);
           }
           sim.deliveryPlates.splice(i, 1);
         }
       }
 
-      // Guests walking in, sitting FACING CAMERA (dirRow = 2), eating, walking out!
+      // Update guests walking in from right-hand shoji door, sitting facing bar, reacting, and leaving
       for (let i = sim.guests.length - 1; i >= 0; i -= 1) {
         const g = sim.guests[i];
-        const seat = SEATS[g.seatIndex];
+        const seat = SEATS[g.seatIndex] || SEATS[1];
 
         if (g.state === "entering") {
           g.walkTimer += dt * 7.5;
           const dx = seat.x - g.x;
-          const dy = seat.y - g.y;
-          if (Math.abs(dx) > 3) {
-            g.x += Math.sign(dx) * Math.min(Math.abs(dx), 94 * dt);
+          const dy = seat.seatY - g.y;
+          if (Math.abs(dx) > 2.5) {
+            g.x += Math.sign(dx) * Math.min(Math.abs(dx), 84 * dt);
             g.dirRow = dx > 0 ? 1 : 3;
-          } else if (Math.abs(dy) > 3) {
-            g.y += Math.sign(dy) * Math.min(Math.abs(dy), 84 * dt);
+          } else if (Math.abs(dy) > 2.5) {
+            g.y += Math.sign(dy) * Math.min(Math.abs(dy), 72 * dt);
             g.dirRow = dy > 0 ? 2 : 0;
           } else {
             g.x = seat.x;
-            g.y = seat.y;
-            g.dirRow = 2; // FACE CAMERA!
+            g.y = seat.seatY;
+            g.dirRow = 0; // Face UP toward the sushi belt & chef!
             g.state = "seated";
           }
         } else if (g.state === "eating") {
           g.eatTimer -= dt;
-          g.dirRow = 2; // FACE CAMERA while happily eating!
+          g.dirRow = 0;
           if (g.eatTimer <= 0) {
             g.state = "seated";
             g.mood = "idle";
           }
         } else if (g.state === "leaving") {
           g.walkTimer += dt * 7.5;
-          const dx = DOOR_POS.x - g.x;
-          const dy = DOOR_POS.y - g.y;
-          if (Math.abs(dy) > 3) {
-            g.y += Math.sign(dy) * Math.min(Math.abs(dy), 86 * dt);
+          const dx = DOOR_ENTRY.x - g.x;
+          const dy = DOOR_ENTRY.y - g.y;
+          if (Math.abs(dy) > 2.5) {
+            g.y += Math.sign(dy) * Math.min(Math.abs(dy), 74 * dt);
             g.dirRow = dy > 0 ? 2 : 0;
-          } else if (Math.abs(dx) > 3) {
-            g.x += Math.sign(dx) * Math.min(Math.abs(dx), 98 * dt);
+          } else if (Math.abs(dx) > 2.5) {
+            g.x += Math.sign(dx) * Math.min(Math.abs(dx), 88 * dt);
             g.dirRow = dx > 0 ? 1 : 3;
           } else {
             sim.guests.splice(i, 1);
+            continue;
           }
-        } else if (g.moodTimer > 0) {
+        } else {
+          g.dirRow = 0; // Seated facing the conveyor belt
+        }
+
+        if (g.moodTimer > 0) {
           g.moodTimer -= dt;
-          if (g.moodTimer <= 0) g.mood = "idle";
+          if (g.moodTimer <= 0 && g.state === "seated") g.mood = "idle";
         }
       }
 
+      // Update FX arrays
       for (let i = sim.particles.length - 1; i >= 0; i -= 1) {
-        const pt = sim.particles[i];
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
-        pt.vy += 85 * dt;
-        pt.life -= dt;
-        if (pt.life <= 0) sim.particles.splice(i, 1);
+        const p = sim.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 46 * dt;
+        p.life -= dt;
+        if (p.life <= 0) sim.particles.splice(i, 1);
+      }
+      for (let i = sim.coins.length - 1; i >= 0; i -= 1) {
+        sim.coins[i].progress += dt * 2.2;
+        if (sim.coins[i].progress >= 1) sim.coins.splice(i, 1);
+      }
+      for (let i = sim.hearts.length - 1; i >= 0; i -= 1) {
+        const h = sim.hearts[i];
+        h.y += h.vy * dt;
+        h.x += Math.sin(sim.time * 6 + i) * 6 * dt;
+        h.life -= dt;
+        if (h.life <= 0) sim.hearts.splice(i, 1);
+      }
+      for (let i = sim.steam.length - 1; i >= 0; i -= 1) {
+        const s = sim.steam[i];
+        s.y += s.vy * dt;
+        s.x += Math.sin(sim.time * 4 + i) * 4 * dt;
+        s.life -= dt;
+        if (s.life <= 0) sim.steam.splice(i, 1);
       }
       for (let i = sim.slashes.length - 1; i >= 0; i -= 1) {
         sim.slashes[i].life -= dt;
         if (sim.slashes[i].life <= 0) sim.slashes.splice(i, 1);
       }
       for (let i = sim.popups.length - 1; i >= 0; i -= 1) {
-        sim.popups[i].y -= 24 * dt;
+        sim.popups[i].y -= 18 * dt;
         sim.popups[i].life -= dt;
         if (sim.popups[i].life <= 0) sim.popups.splice(i, 1);
       }
 
-      // ===== RENDER REAL RETRO DIFFUSION INTERIOR + ANIMATED SPRITES =====
+      // ================== 5-LAYER COHESIVE RENDER ==================
       ctx.imageSmoothingEnabled = false;
-
-      // 1. Real Retro Diffusion Izakaya Interior Art (top 65%) + Warm Wood Floor (bottom 35%)
-      if (imgs.bg) {
-        ctx.drawImage(imgs.bg, 0, 0, LOGICAL_W, 148);
-        // Subtle warm darkening so characters & sushi pop cleanly!
-        ctx.fillStyle = isFever ? "rgba(60,20,10,0.22)" : "rgba(12,8,16,0.24)";
-        ctx.fillRect(0, 0, LOGICAL_W, 148);
-      } else {
-        ctx.fillStyle = "#1d141c";
-        ctx.fillRect(0, 0, LOGICAL_W, 148);
+      ctx.save();
+      if (sim.shakeTimer > 0) {
+        const mag = sim.shakeTimer * 8;
+        ctx.translate(Math.round((Math.random() - 0.5) * mag), Math.round((Math.random() - 0.5) * mag));
       }
 
-      // Cozy Tatami/Cedar Floor
-      ctx.fillStyle = "#261812";
-      ctx.fillRect(0, 148, LOGICAL_W, LOGICAL_H - 148);
-      ctx.fillStyle = "rgba(0,0,0,0.22)";
-      for (let y = 156; y < LOGICAL_H; y += 12) ctx.fillRect(0, y, LOGICAL_W, 1);
+      const bg = isNight ? imgs.bgNight || imgs.bgDay : imgs.bgDay || imgs.bgNight;
 
-      // 2. REAL 16-FRAME RETRO DIFFUSION CHEF SUSHI-MAKING ANIMATION (4x4 grid of 64x64 frames!)
-      // Slices tuna -> shapes rice -> presses nigiri -> ta-da presents!
-      if (imgs.chefCook) {
-        const totalFrames = 16;
-        // On serve, jump straight to Frame 13 (ta-da presentation!); otherwise play smooth 6fps sushi-making loop!
-        const frameIdx =
-          chef.state === "serving"
-            ? 13
-            : Math.floor(sim.time * (isFever ? 9 : 5.5)) % totalFrames;
-        const col = frameIdx % 4;
-        const row = Math.floor(frameIdx / 4);
-        const shakeX = chef.state === "shock" ? Math.sin(sim.time * 42) * 3 : 0;
+      // LAYER 1: Back Wall + Shoji Window (y: 0..84)
+      if (bg) {
+        ctx.drawImage(bg, 0, 0, bg.width, bg.height, 0, 0, LOGICAL_W, LOGICAL_H);
+      } else {
+        ctx.fillStyle = isNight ? "#1a1210" : "#3a2518";
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      }
 
-        // Seamless framed sushi prep counter window centered behind the conveyor belt
-        const drawW = 104;
-        const drawH = 104;
-        const drawX = Math.round(LOGICAL_W / 2 - drawW / 2 + shakeX);
-        const drawY = 22;
+      // Living Lantern Glow Pulses on the REAL painted lanterns (night & fever)
+      if (isNight || isFever) {
+        for (let i = 0; i < INTERIOR_LANTERNS.length; i += 1) {
+          const l = INTERIOR_LANTERNS[i];
+          const pulse = (isFever ? 0.28 : 0.16) + Math.sin(sim.time * 2.8 + i * 1.2) * 0.05;
+          const g = ctx.createRadialGradient(l.x, l.y, 2, l.x, l.y, l.r);
+          g.addColorStop(0, `rgba(${l.color}, ${pulse})`);
+          g.addColorStop(1, `rgba(${l.color}, 0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(l.x, l.y, l.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
-        // Warm wood counter frame seamlessly blending Chef's kitchen bay into the izakaya
-        ctx.fillStyle = "#3b2010";
-        ctx.fillRect(drawX - 3, drawY - 3, drawW + 6, drawH + 5);
+      // VISUAL RESTAURANT UPGRADES (mounted natively onto the back wall!)
+      // Lv.5+ : Neon Izakaya Sign mounted cleanly above the shoji window
+      if (lv >= 5 && imgs.neonSign) {
+        const glow = 0.85 + Math.sin(sim.time * 3.5) * 0.14;
+        ctx.save();
+        ctx.fillStyle = "#2b160c";
+        ctx.fillRect(114, 3, 52, 20);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(114.5, 3.5, 51, 19);
+        ctx.globalAlpha = glow;
+        ctx.drawImage(imgs.neonSign, 121, 3, 38, 20);
+        ctx.restore();
+      }
+
+      // Lv.10+ : Glowing Recessed Koi Aquarium Tank on the left cedar wall!
+      if (lv >= 10 && imgs.koiTank) {
+        ctx.drawImage(imgs.koiTank, 34, 34, 54, 28);
+        // Subtle animated water shimmer & rising bubbles inside tank
+        const bubbleY = 56 - ((sim.time * 12) % 16);
+        ctx.fillStyle = "rgba(186, 230, 253, 0.7)";
+        ctx.fillRect(46, Math.round(bubbleY), 1, 1);
+        ctx.fillRect(72, Math.round(58 - ((sim.time * 10 + 7) % 16)), 1, 1);
+      }
+
+      // LAYER 2: Transparent Bancho Chef standing BEHIND the hinoki counter!
+      const chefDrawSize = 52;
+      const chefX = Math.round(chef.x - chefDrawSize / 2);
+      const chefY = Math.round(chef.y - chefDrawSize + 15);
+      const chefBounce =
+        chef.state === "shock"
+          ? Math.round(Math.sin(sim.time * 36) * 2)
+          : chef.state === "serving"
+            ? -2
+            : 0;
+
+      if (chef.state === "shock" && imgs.chefFail && imgs.chefFail.width >= 64) {
+        const failCols = Math.max(1, Math.floor(imgs.chefFail.width / 64));
+        const failRows = Math.max(1, Math.floor(imgs.chefFail.height / 64));
+        const totalFailFrames = failCols * failRows;
+        const failProgress = Math.min(0.99, Math.max(0, 1 - chef.stateTimer / 0.9));
+        const failIdx = Math.floor(failProgress * totalFailFrames);
+        const fc = failIdx % failCols;
+        const fr = Math.floor(failIdx / failCols);
+        ctx.drawImage(
+          imgs.chefFail,
+          fc * 64,
+          fr * 64,
+          64,
+          64,
+          chefX,
+          chefY + chefBounce,
+          chefDrawSize,
+          chefDrawSize,
+        );
+      } else if (imgs.chefCook) {
+        let frameIdx = Math.floor(chef.chopPhase) % 12; // Frames 0..11: real chopping, slicing, shaping rice, rolling!
+        if (chef.state === "serving") {
+          frameIdx = chef.stateTimer > 0.35 ? 12 : 13; // Proud hands-up nigiri presentation!
+        } else if (chef.state === "shock") {
+          frameIdx = 15; // Startled knife-up!
+        }
+        const fCol = frameIdx % 4;
+        const fRow = Math.floor(frameIdx / 4);
         ctx.drawImage(
           imgs.chefCook,
-          col * 64,
-          row * 64,
-          64,
-          64,
-          drawX,
-          drawY,
-          drawW,
-          drawH,
+          fCol * CHEF_FRAME,
+          fRow * CHEF_FRAME,
+          CHEF_FRAME,
+          CHEF_FRAME,
+          chefX,
+          chefY + chefBounce,
+          chefDrawSize,
+          chefDrawSize,
         );
-        ctx.strokeStyle = isFever ? "#fbbf24" : "#78350f";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(drawX - 2, drawY - 2, drawW + 4, drawH + 3);
       }
 
-      // Upgraded Waving Maneki-Neko & Steaming Matcha Kettle flanking the Chef's counter!
-      if (hasKettle) {
-        ctx.fillStyle = "#065f46";
-        ctx.fillRect(236, 108, 14, 11);
-        ctx.fillStyle = "#34d399";
-        ctx.fillRect(238, 110, 10, 3);
-      }
-      if (hasCat) {
-        const pawY = Math.sin(sim.time * 6) > 0 ? 104 : 107;
-        ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(256, 106, 13, 14);
-        ctx.fillStyle = "#e11d48";
-        ctx.fillRect(257, 113, 11, 2);
-        ctx.fillStyle = "#fef08a";
-        ctx.fillRect(268, pawY, 4, 5);
+      // Chef reaction emote badge on shock!
+      if (chef.state === "shock") {
+        ctx.fillStyle = "#ef4444";
+        ctx.fillRect(Math.round(chef.x + 12), chefY + 2, 7, 9);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(Math.round(chef.x + 15), chefY + 4, 2, 3);
+        ctx.fillRect(Math.round(chef.x + 15), chefY + 8, 2, 2);
       }
 
-      // 3. Clean Kaiten Conveyor Belt Track (Empty until YOU earn sushi!)
-      ctx.fillStyle = "#261812";
-      ctx.fillRect(14, 124, 292, 24);
-      ctx.fillStyle = isFever || hasGoldBelt ? "#fde047" : "#f59e0b";
-      ctx.fillRect(14, 124, 292, 2);
-      ctx.fillRect(14, 146, 292, 2);
-
-      // Subtle moving conveyor slats
-      ctx.fillStyle = "rgba(251,191,36,0.16)";
-      for (let x = 14 + sim.beltOffset; x < 304; x += 24) {
-        ctx.fillRect(Math.round(x), 127, 8, 18);
+      // LAYER 3: Real Hinoki Counter Ledge + Animated Conveyor Belt + Grounded Props (y: 80..116)
+      // Redraw the real hinoki counter lip OVER the chef's lower waist so he's genuinely BEHIND the bar!
+      if (bg) {
+        const sy = bg.height / LOGICAL_H;
+        const sx = bg.width / LOGICAL_W;
+        // Upper hinoki prep counter rail (y: 80..88)
+        ctx.drawImage(bg, 0, 80 * sy, 204 * sx, 8 * sy, 0, 80, 204, 8);
       }
 
-      // Kitchen Trash Bin on left edge
-      if (imgs.bin) ctx.drawImage(imgs.bin, 10, 122, 24, 24);
+      // Animated conveyor belt track inside the recessed channel (y: 88..100, x: 0..198)
+      ctx.fillStyle = hasGoldBelt || isFever ? "#451a03" : "#1e293b";
+      ctx.fillRect(0, 88, 198, 11);
+      ctx.fillStyle = hasGoldBelt || isFever ? "#d97706" : "#475569";
+      ctx.fillRect(0, 88, 198, 1);
+      ctx.fillRect(0, 98, 198, 1);
+      ctx.fillStyle = hasGoldBelt || isFever ? "#fbbf24" : "#64748b";
+      for (let x = -16 + Math.floor(sim.beltOffset); x < 198; x += 16) {
+        ctx.fillRect(x, 91, 8, 2);
+        ctx.fillRect(x + 2, 95, 4, 1);
+      }
 
-      // Earned Delivery / Spoiled Plates Zipping Down the Belt!
+      // Ambient sushi plates gliding continuously along the conveyor belt!
+      for (const ap of sim.ambientPlates) {
+        const sp = imgs.sushi[ap.sushiIndex];
+        if (sp) {
+          ctx.drawImage(sp, Math.round(ap.x - 8), 84, 16, 16);
+        }
+      }
+
+      // Redraw real dining counter front + soy sauce bottles IN FRONT of conveyor track (y: 99..117)
+      if (bg) {
+        const sy = bg.height / LOGICAL_H;
+        const sx = bg.width / LOGICAL_W;
+        ctx.drawImage(bg, 0, 99 * sy, 218 * sx, 18 * sy, 0, 99, 218, 18);
+      }
+
+      // Grounded Trash Bin on far-left behind counter (bounces open when spoiled sushi lands!)
+      if (imgs.bin) {
+        const binTilt = sim.binBounce > 0 ? Math.sin(sim.binBounce * Math.PI * 3) * 0.18 : 0;
+        const binJump = sim.binBounce > 0 ? Math.sin(sim.binBounce * Math.PI) * 3 : 0;
+        ctx.save();
+        ctx.translate(TRASH_POS.x, TRASH_POS.y - binJump);
+        ctx.rotate(binTilt);
+        ctx.drawImage(imgs.bin, -10, -10, 20, 20);
+        ctx.restore();
+      }
+
+      // Grounded Shop Props on the counter!
+      if (hasKnife && imgs.shopKnife) {
+        ctx.drawImage(imgs.shopKnife, 42, 68, 18, 18);
+      }
+      if (hasKettle && imgs.shopKettle) {
+        ctx.drawImage(imgs.shopKettle, 174, 67, 18, 18);
+        for (const s of sim.steam) {
+          ctx.fillStyle = `rgba(255,255,255,${Math.max(0, s.life * 0.55)})`;
+          ctx.fillRect(Math.round(s.x), Math.round(s.y), 2, 2);
+        }
+      }
+      if (hasCat && imgs.shopCat) {
+        const catBob = Math.sin(sim.time * 4.5) > 0 ? -1 : 0;
+        ctx.drawImage(imgs.shopCat, 196, 80 + catBob, 18, 18);
+      }
+
+      // Stacked eaten plates neatly sitting on the dining counter in front of happy guests!
+      const plateColors = ["#ef4444", "#3b82f6", "#f59e0b", "#10b981", "#a855f7"];
+      for (const g of sim.guests) {
+        if (g.state === "leaving" || !g.platesEaten) continue;
+        const seat = SEATS[g.seatIndex];
+        if (!seat) continue;
+        const px = seat.x + 15;
+        for (let p = 0; p < Math.min(6, g.platesEaten); p += 1) {
+          const py = 109 - p * 2;
+          ctx.fillStyle = plateColors[p % plateColors.length];
+          ctx.fillRect(px - 4, py, 8, 2);
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillRect(px - 3, py, 6, 1);
+        }
+      }
+
+      // LAYER 4: Sliding Right-Hand Entrance Door + Foreground Guests Seated on the 4 Bar Stools!
+      if (bg && sim.doorOpenAmt > 0.01) {
+        const sx = bg.width / LOGICAL_W;
+        const sy = bg.height / LOGICAL_H;
+        const slidePx = Math.round(sim.doorOpenAmt * 20);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(DOOR_RECT.x, DOOR_RECT.y, DOOR_RECT.w, DOOR_RECT.h);
+        ctx.clip();
+        // Outside street peek behind open door
+        ctx.fillStyle = isNight ? "#0f172a" : "#7dd3fc";
+        ctx.fillRect(DOOR_RECT.x, DOOR_RECT.y, DOOR_RECT.w, DOOR_RECT.h);
+        ctx.fillStyle = isNight ? "#1e293b" : "#bae6fd";
+        ctx.fillRect(DOOR_RECT.x + 2, DOOR_RECT.y + 4, DOOR_RECT.w - 4, 42);
+        // Slide the real shoji door panel right
+        ctx.drawImage(
+          bg,
+          DOOR_RECT.x * sx,
+          DOOR_RECT.y * sy,
+          DOOR_RECT.w * sx,
+          DOOR_RECT.h * sy,
+          DOOR_RECT.x + slidePx,
+          DOOR_RECT.y,
+          DOOR_RECT.w,
+          DOOR_RECT.h,
+        );
+        ctx.restore();
+      }
+
+      // Active ordering guest subtle warm floor spotlight
+      const activeSeat = SEATS[sim.activeSeatIndex];
+      if (activeSeat && playing) {
+        ctx.fillStyle = isFever ? "rgba(250, 204, 21, 0.24)" : "rgba(251, 191, 36, 0.16)";
+        ctx.beginPath();
+        ctx.ellipse(activeSeat.x, 148, 18, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw Guests (sorted back-to-front by Y)
+      const sortedGuests = [...sim.guests].sort((a, b) => a.y - b.y);
+      for (const g of sortedGuests) {
+        const sheet = imgs.chars[g.charId];
+        if (!sheet) continue;
+        const isWalking = g.state === "entering" || g.state === "leaving";
+        const isActiveSeated = g.seatIndex === sim.activeSeatIndex && g.state === "seated" && playing;
+        const isImpatient = isActiveSeated && progress < 32;
+        const col = isWalking ? Math.floor(g.walkTimer) % 4 : 1;
+        const hopY =
+          g.state === "eating"
+            ? Math.abs(Math.sin(sim.time * 13)) * 3.5
+            : isImpatient
+              ? Math.abs(Math.sin(sim.time * 11)) * 1.4
+              : 0;
+        const angryShakeX = g.mood === "angry" ? Math.round(Math.sin(sim.time * 42) * 1.6) : 0;
+
+        // Ground shadow on wooden floor when walking
+        if (isWalking) {
+          ctx.fillStyle = "rgba(10, 6, 4, 0.42)";
+          ctx.beginPath();
+          ctx.ellipse(Math.round(g.x), Math.round(g.y + 2), 8, 3, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        drawChibiFrame(sheet, col, g.dirRow, g.x + angryShakeX, g.y - hopY, 34);
+
+        // Mini sushi plate sitting in front of eating guest!
+        if (g.state === "eating") {
+          const sp = imgs.sushi[0];
+          if (sp) ctx.drawImage(sp, Math.round(g.x - 8), 99, 16, 16);
+        }
+
+        // Emote Bubbles above Guest Head!
+        const headY = Math.round(g.y - 31 - hopY);
+        if (g.mood === "angry") {
+          // Red pixel anger mark 💢
+          ctx.fillStyle = "#ef4444";
+          ctx.fillRect(Math.round(g.x + 8), headY, 6, 6);
+          ctx.fillStyle = "#fef2f2";
+          ctx.fillRect(Math.round(g.x + 10), headY + 1, 2, 4);
+          ctx.fillRect(Math.round(g.x + 9), headY + 2, 4, 2);
+        } else if (isImpatient) {
+          // Blue pixel sweat drop 💧
+          const dropOff = Math.round((sim.time * 14) % 4);
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(Math.round(g.x + 10), headY + dropOff, 3, 4);
+          ctx.fillStyle = "#e0f2fe";
+          ctx.fillRect(Math.round(g.x + 11), headY + 1 + dropOff, 1, 1);
+        } else if (isActiveSeated && g.mood === "idle") {
+          // Crisp tiny golden pointer arrow showing who's currently ordering!
+          const bob = Math.round(Math.sin(sim.time * 6) * 1.5);
+          ctx.fillStyle = "#fde047";
+          ctx.fillRect(Math.round(g.x - 3), headY - 4 + bob, 6, 2);
+          ctx.fillRect(Math.round(g.x - 2), headY - 2 + bob, 4, 1);
+          ctx.fillRect(Math.round(g.x - 1), headY - 1 + bob, 2, 1);
+        }
+      }
+
+      // LAYER 5: Flying Delivery Plates, Spoiled Bin Tosses, Knife Slashes, Coins & Popups!
       for (const dp of sim.deliveryPlates) {
-        const t = Math.min(1, dp.progress);
-        const curX = dp.x + (dp.targetX - dp.x) * t;
-        const arcY = dp.spoiled ? -Math.sin(t * Math.PI) * 34 : -Math.sin(t * Math.PI) * 6;
-        const curY = dp.y + (dp.targetY - dp.y) * t + arcY;
+        const t = easeOutCubic(Math.min(1, dp.progress));
+        const arcHeight = dp.spoiled ? 36 : 16;
+        const px = dp.startX + (dp.targetX - dp.startX) * t;
+        const py = dp.startY + (dp.targetY - dp.startY) * t - Math.sin(t * Math.PI) * arcHeight;
         const sprite = dp.spoiled
           ? imgs.sushiSpoiled
           : dp.isVip
             ? imgs.sushiVip
-            : imgs.sushi[dp.sushiIndex % imgs.sushi.length];
-        if (sprite) ctx.drawImage(sprite, Math.round(curX - 15), Math.round(curY - 15), 30, 30);
-      }
-
-      // 4. Bar Stools & Front-Facing Guests (row 2 = looking right at the camera!)
-      for (const seat of SEATS) {
-        const isActive = playing && seat.id === sim.activeSeatIndex;
-        if (isActive) {
-          ctx.strokeStyle = isFever ? "#fde047" : "#fb7185";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.ellipse(seat.x, seat.y + 4, 16, 6, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.fillStyle = "#5c3317";
-        ctx.beginPath();
-        ctx.ellipse(seat.x, seat.y + 2, 11, 4, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      const sortedGuests = [...sim.guests].sort((a, b) => a.y - b.y);
-      for (const g of sortedGuests) {
-        const sheet = imgs.chars[g.charId];
-        const col = g.state === "entering" || g.state === "leaving" ? Math.floor(g.walkTimer) % 4 : 1;
-        const eatBounce = g.state === "eating" ? -Math.abs(Math.sin(sim.time * 16)) * 5 : 0;
-        const sadShake = g.mood === "sad" ? Math.sin(sim.time * 36) * 2.5 : 0;
-
-        // Visible Stack of Earned Plates beside each seated guest!
-        if (g.state !== "entering" && g.platesEaten > 0) {
-          for (let p = 0; p < g.platesEaten; p += 1) {
-            ctx.fillStyle = p % 2 === 0 ? "#38bdf8" : "#fbbf24";
-            ctx.fillRect(Math.round(g.x + 15), Math.round(g.y - 12 - p * 3), 10, 2);
-          }
-        }
-
-        drawSpriteFrame(sheet, col, g.dirRow, g.x + sadShake, g.y + eatBounce, 44);
-
-        if (g.state === "eating") {
-          ctx.fillStyle = "#fde047";
-          ctx.fillRect(Math.round(g.x - 14), Math.round(g.y - 38 + eatBounce), 3, 3);
-          ctx.fillRect(Math.round(g.x + 11), Math.round(g.y - 42 + eatBounce), 3, 3);
-        }
-
-        if (playing && g.seatIndex === sim.activeSeatIndex && g.state === "seated") {
-          const barW = 30;
-          const bx = Math.round(g.x - barW / 2);
-          const by = Math.round(g.y - 42);
-          ctx.fillStyle = "rgba(15,23,42,0.85)";
-          ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
-          ctx.fillStyle = progress > 35 ? "#10b981" : "#f43f5e";
-          ctx.fillRect(bx, by, Math.round((barW * Math.max(0, progress)) / 100), 3);
+            : imgs.sushi[dp.sushiIndex % 6];
+        if (sprite) {
+          ctx.save();
+          ctx.translate(Math.round(px), Math.round(py));
+          if (dp.spoiled) ctx.rotate(t * Math.PI * 3.5);
+          ctx.drawImage(sprite, -10, -10, 20, 20);
+          ctx.restore();
         }
       }
 
-      // 5. Swaying Glowing Lanterns
-      const sway = Math.sin(sim.time * 2.1) * 0.08;
-      for (const lx of [24, 296]) {
-        ctx.save();
-        ctx.translate(lx, 4);
-        ctx.rotate(lx < 160 ? sway : -sway);
-        const grad = ctx.createRadialGradient(0, 20, 4, 0, 20, 30);
-        grad.addColorStop(0, isFever ? "rgba(253,224,71,0.45)" : "rgba(251,146,60,0.3)");
-        grad.addColorStop(1, "rgba(251,146,60,0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 20, 30, 0, Math.PI * 2);
-        ctx.fill();
-        if (imgs.lantern) ctx.drawImage(imgs.lantern, -12, 0, 24, 36);
-        ctx.restore();
-      }
-
-      // 6. Slashes, Particles, Popups (Question speech bubble is now rendered as razor-sharp Retina HTML overlay!)
+      // Crisp knife-slash arcs
       for (const sl of sim.slashes) {
         ctx.save();
-        ctx.strokeStyle = `rgba(254,240,138,${Math.min(1, sl.life * 3.5)})`;
-        ctx.lineWidth = 3;
+        ctx.translate(sl.x, sl.y);
+        ctx.rotate(sl.angle);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(1, sl.life * 3.2)})`;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(sl.x - 22, sl.y + 6);
-        ctx.lineTo(sl.x + 24, sl.y - 8);
+        ctx.moveTo(-14, 0);
+        ctx.lineTo(14, 0);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(253, 224, 71, ${Math.min(1, sl.life * 2.4)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(-11, -2);
+        ctx.lineTo(11, -2);
         ctx.stroke();
         ctx.restore();
       }
-      for (const pt of sim.particles) {
-        ctx.fillStyle = pt.color;
-        ctx.globalAlpha = Math.max(0, Math.min(1, pt.life * 1.5));
-        ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+
+      // Pixel particles
+      for (const p of sim.particles) {
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
       }
       ctx.globalAlpha = 1;
 
-      ctx.font = "bold 11px monospace";
+      // Flying gold ¥ coins arcing up into HUD!
+      for (const c of sim.coins) {
+        if (c.progress < 0) continue;
+        const t = easeOutCubic(Math.min(1, c.progress));
+        const cx = c.startX + (c.targetX - c.startX) * t;
+        const cy = c.startY + (c.targetY - c.startY) * t - Math.sin(t * Math.PI) * 18;
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(Math.round(cx - 2), Math.round(cy - 2), 4, 4);
+        ctx.fillStyle = "#fef08a";
+        ctx.fillRect(Math.round(cx - 1), Math.round(cy - 1), 2, 2);
+      }
+
+      // Floating pixel hearts
+      for (const h of sim.hearts) {
+        drawPixelHeart(h.x, h.y, h.life);
+      }
+
+      // Floating pixel score popups
+      ctx.font = "bold 9px monospace";
       ctx.textAlign = "center";
       for (const pop of sim.popups) {
-        ctx.globalAlpha = Math.max(0, Math.min(1, pop.life * 1.5));
-        ctx.fillStyle = "#000000";
+        ctx.globalAlpha = Math.max(0, Math.min(1, pop.life));
+        ctx.fillStyle = "#090d16";
         ctx.fillText(pop.text, Math.round(pop.x) + 1, Math.round(pop.y) + 1);
         ctx.fillStyle = pop.color;
         ctx.fillText(pop.text, Math.round(pop.x), Math.round(pop.y));
       }
       ctx.globalAlpha = 1;
 
+      // Fever golden border glow OR Last Order pulsing amber-crimson border
+      if (isFever) {
+        ctx.strokeStyle = `rgba(250, 204, 21, ${0.48 + Math.sin(sim.time * 10) * 0.25})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(1.5, 1.5, LOGICAL_W - 3, LOGICAL_H - 3);
+      } else if (isLastOrder) {
+        ctx.strokeStyle = `rgba(244, 63, 94, ${0.42 + Math.sin(sim.time * 12) * 0.28})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(1.5, 1.5, LOGICAL_W - 3, LOGICAL_H - 3);
+      }
+
+      ctx.restore();
       rafId = window.requestAnimationFrame(step);
     }
 
@@ -588,10 +981,10 @@ export default function KaitenCanvas({
       style={{
         width: "100%",
         height: "100%",
-        objectFit: "contain",
-        background: "#1a1116",
-        imageRendering: "pixelated",
         display: "block",
+        imageRendering: "pixelated",
+        objectFit: "contain",
+        background: "#120d0a",
       }}
     />
   );

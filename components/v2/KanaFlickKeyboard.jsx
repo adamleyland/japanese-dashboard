@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Check, Delete } from "lucide-react";
+import { Delete, SkipForward } from "lucide-react";
 
 // Native iOS-style 3x3 (+bottom row) Japanese Flick Keyboard (12-key Kana)
 // Eliminates iOS OS keyboard viewport bugs completely — supports smooth 4-way flick (center/left/up/right/down)
@@ -144,7 +144,7 @@ function FlickButton({ keyDef, onCommit }) {
 export default function KanaFlickKeyboard({
   value = "",
   onChange,
-  onSubmit,
+  onSkip,
 }) {
   function appendChar(ch) {
     onChange?.(`${value}${ch}`);
@@ -215,31 +215,37 @@ export default function KanaFlickKeyboard({
         ー
       </button>
 
-      {/* Row 4: ゛゜小  わ  (span 2) Serve ✓ */}
+      {/* Row 4: ゛゜小  わ  ん  Skip (auto-serves as soon as the reading matches!) */}
       <button type="button" style={{ ...sideBtnStyle, background: "rgba(245,158,11,0.22)", color: "#fde047" }} onClick={handleModifyLast}>
         ゛゜小
       </button>
       <FlickButton keyDef={WA_KEY} onCommit={appendChar} />
       <button
         type="button"
-        onClick={() => onSubmit?.()}
         style={{
-          gridColumn: "span 2",
-          height: "46px",
-          borderRadius: "12px",
-          border: "none",
-          background: "#e11d48",
-          color: "#ffffff",
-          fontSize: "15px",
-          fontWeight: 900,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: "6px",
-          cursor: "pointer",
+          ...sideBtnStyle,
+          background: "rgba(255,255,255,0.09)",
+          color: "#f8fafc",
+          fontSize: "20px",
+        }}
+        onClick={() => appendChar("ん")}
+      >
+        ん
+      </button>
+      <button
+        type="button"
+        onClick={() => onSkip?.()}
+        aria-label="Pass word"
+        title="Pass this word"
+        style={{
+          ...sideBtnStyle,
+          background: "rgba(225,29,72,0.22)",
+          border: "1px solid rgba(251,113,133,0.35)",
+          color: "#fda4af",
+          gap: "4px",
         }}
       >
-        <Check size={18} /> Serve
+        <SkipForward size={15} /> Pass
       </button>
     </div>
   );
