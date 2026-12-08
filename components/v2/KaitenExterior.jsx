@@ -298,21 +298,82 @@ export default function KaitenExterior({
         }
       }
 
-      // VISUAL EXTERIOR PROGRESSION UPGRADES
-      // Lv.5+ : Festive warm string bulbs along eaves + custom glowing neon sign under balcony
-      if (lv >= 5 || Number(upg?.belt || 0) > 0) {
-        for (let bx = 36; bx <= 188; bx += 14) {
-          const glow = 0.55 + Math.sin(time * 3.4 + bx) * 0.25;
-          ctx.fillStyle = `rgba(253, 224, 71, ${night ? glow : glow * 0.45})`;
-          ctx.fillRect(bx, 102, 2, 2);
+      // VISUAL EXTERIOR PROGRESSION UPGRADES (4 Distinct Restaurant Tiers!)
+      const shopTier = lv >= 35 ? 4 : lv >= 20 ? 3 : lv >= 10 ? 2 : 1;
+
+      // TIER 2 (Lv.10+ · Neon Izakaya): Festive eaves string bulbs + red/white festival bunting + glowing kanji neon plaque!
+      if (shopTier >= 2) {
+        // Red & cream celebratory bunting under lower eaves
+        for (let bx = 28; bx <= 186; bx += 12) {
+          ctx.fillStyle = (bx / 12) % 2 === 0 ? "#dc2626" : "#fef3c7";
+          ctx.fillRect(bx, 102, 7, 4);
+          ctx.fillRect(bx + 1, 106, 5, 2);
+          ctx.fillRect(bx + 2, 108, 3, 1);
+        }
+        // Warm glowing eaves bulb garland
+        for (let bx = 30; bx <= 192; bx += 12) {
+          const glow = 0.65 + Math.sin(time * 3.8 + bx) * 0.3;
+          ctx.fillStyle = `rgba(253, 224, 71, ${night ? glow : glow * 0.7})`;
+          ctx.fillRect(bx, 99, 3, 3);
         }
         if (imgs.neonSign) {
           ctx.fillStyle = "#2b160c";
-          ctx.fillRect(Math.round(DOOR_CENTER_X - 22), 77, 44, 18);
+          ctx.fillRect(Math.round(DOOR_CENTER_X - 24), 74, 48, 20);
           ctx.strokeStyle = "#f59e0b";
           ctx.lineWidth = 1;
-          ctx.strokeRect(Math.round(DOOR_CENTER_X - 21.5), 77.5, 43, 17);
-          ctx.drawImage(imgs.neonSign, Math.round(DOOR_CENTER_X - 18), 76, 36, 20);
+          ctx.strokeRect(Math.round(DOOR_CENTER_X - 23.5), 74.5, 47, 19);
+          ctx.drawImage(imgs.neonSign, Math.round(DOOR_CENTER_X - 20), 74, 40, 20);
+        }
+      }
+
+      // TIER 3 (Lv.20+ · Koi Aquarium Bar): Crimson welcome carpet, golden doorway trim & blooming sakura pot!
+      if (shopTier >= 3) {
+        // Crimson & gold welcome mat in front of the sliding shoji doors
+        ctx.fillStyle = "#991b1b";
+        ctx.fillRect(DOOR_X + 4, 170, DOOR_W - 8, 7);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(DOOR_X + 4, 170, DOOR_W - 8, 1);
+        ctx.fillRect(DOOR_X + 4, 176, DOOR_W - 8, 1);
+        // Golden frame pillars beside doorway
+        ctx.fillStyle = "rgba(251, 191, 36, 0.78)";
+        ctx.fillRect(DOOR_X - 2, DOOR_Y, 2, DOOR_H);
+        ctx.fillRect(DOOR_X + DOOR_W, DOOR_Y, 2, DOOR_H);
+        // Blooming pink sakura flowers on the left potted bonsai
+        ctx.fillStyle = "#f9a8d4";
+        ctx.fillRect(24, 146, 4, 3);
+        ctx.fillRect(32, 141, 4, 3);
+        ctx.fillRect(27, 137, 4, 3);
+        ctx.fillStyle = "#fbcfe8";
+        ctx.fillRect(25, 147, 2, 1);
+        ctx.fillRect(33, 142, 2, 1);
+      }
+
+      // TIER 4 (Lv.35+ · Golden Omakase): Golden roof ridge trim + 3 glowing Michelin Gold Stars + golden aura!
+      if (shopTier >= 4) {
+        // Golden roof ridge & balcony gold trim
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(60, 14, 104, 2);
+        ctx.fillStyle = "#fef08a";
+        ctx.fillRect(68, 13, 88, 1);
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(68, 69, 86, 2);
+        // 3 Glowing Michelin Gold Stars mounted proudly above the neon sign!
+        for (const sx of [DOOR_CENTER_X - 14, DOOR_CENTER_X, DOOR_CENTER_X + 14]) {
+          const sy = 64;
+          ctx.fillStyle = "#92400e";
+          ctx.fillRect(sx - 4, sy - 3, 8, 7);
+          ctx.fillStyle = "#fde047";
+          ctx.fillRect(sx - 1, sy - 2, 2, 5);
+          ctx.fillRect(sx - 3, sy, 6, 1);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(sx - 1, sy, 2, 1);
+        }
+        // Subtle floating golden starlight motes
+        for (let m = 0; m < 6; m += 1) {
+          const mx = 42 + ((m * 31 + Math.floor(time * 9)) % 140);
+          const my = 48 + Math.round(Math.sin(time * 2.5 + m) * 14);
+          ctx.fillStyle = "rgba(254, 240, 138, 0.85)";
+          ctx.fillRect(mx, my, 2, 2);
         }
       }
 

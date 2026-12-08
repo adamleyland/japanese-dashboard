@@ -72,6 +72,16 @@ import {
 import KaitenCanvas from "./KaitenCanvas";
 import KaitenExterior, { getCurrentSeason } from "./KaitenExterior";
 import KanaFlickKeyboard from "./KanaFlickKeyboard";
+import {
+  PixelCoinIcon,
+  PixelComboFlameIcon,
+  PixelHeartIcon,
+  PixelPlateStackIcon,
+  PixelShopIcon,
+  PixelStarIcon,
+  PixelTrophyIcon,
+  PixelVipCrownIcon,
+} from "./KaitenPixelIcons";
 import styles from "./Kotonoha.module.css";
 
 const BASE_ORDER_TIME_MS = 18000;
@@ -237,6 +247,7 @@ export default function SushiGame({
   const [useSystemKeyboard, setUseSystemKeyboard] = useState(false);
   const [exteriorPreviewMode, setExteriorPreviewMode] = useState("day"); // Default to bright daytime shop!
   const [doorOpening, setDoorOpening] = useState(false);
+  const [curtainPhase, setCurtainPhase] = useState("idle"); // "idle" | "closing" | "opening"
 
   // Live Run State
   const [timeLeft, setTimeLeft] = useState(75);
@@ -309,8 +320,7 @@ export default function SushiGame({
   const unlockedTier = rankInfo.current.tier || 1;
   const chefPortrait = getChefPortraitForLevel(rankInfo.current.level);
   const restaurantTier = getRestaurantTierForLevel(rankInfo.current.level);
-  const nextChefEvolutionLevel =
-    rankInfo.current.level < 5 ? 5 : rankInfo.current.level < 10 ? 10 : rankInfo.current.level < 15 ? 15 : null;
+  const nextChefEvolutionLevel = chefPortrait.nextLevel;
   const xpIntoLevel = Math.max(0, (save?.xp || 0) - rankInfo.current.minXp);
   const xpSpan = rankInfo.next ? Math.max(1, rankInfo.next.minXp - rankInfo.current.minXp) : 1;
   const xpToNext = rankInfo.next ? Math.max(0, rankInfo.next.minXp - (save?.xp || 0)) : 0;
@@ -599,11 +609,11 @@ export default function SushiGame({
       const feverMult = feverActive ? 2 : 1;
       const lastOrderMult = lastOrderActive ? 2 : 1;
       const wasabiMult = wasabiCharges > 0 ? 2 : 1;
-      const knifeMult = 1 + knifeLv * 0.2;
-      const beltMult = 1 + beltLv * 0.2;
+      const knifeMult = 1 + knifeLv * 0.18;
+      const beltMult = 1 + beltLv * 0.15;
 
       const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * knifeMult * heartMult);
-      const earnedXp = Math.round((30 + Math.min(45, combo * 5)) * vipMult * feverMult * lastOrderMult * beltMult);
+      const earnedXp = Math.round((22 + Math.min(30, combo * 3)) * vipMult * feverMult * lastOrderMult * beltMult);
 
       if (wasabiCharges > 0) setWasabiCharges((c) => Math.max(0, c - 1));
 
@@ -1004,23 +1014,23 @@ export default function SushiGame({
   }
 
   function handleEnterRestaurant() {
-    if (doorOpening) return;
+    if (doorOpening || curtainPhase !== "idle") return;
     unlockAudio();
     playShojiDoorSfx();
     if (!sfxOff) void playBakedVoice("chef-irasshaimase", { volume: 0.85 });
-    if (inputMode === "voice" && navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current?.active) {
-      navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((stream) => {
-          mediaStreamRef.current = stream;
-        })
-        .catch(() => {});
-    }
     setDoorOpening(true);
+    // 1. Real shoji doors slide open on crisp exterior -> 2. Noren curtain sweeps down -> 3. Parts open onto live bar!
+    window.setTimeout(() => {
+      setCurtainPhase("closing");
+    }, 220);
     window.setTimeout(() => {
       startGame();
       setDoorOpening(false);
-    }, 520);
+      setCurtainPhase("opening");
+    }, 480);
+    window.setTimeout(() => {
+      setCurtainPhase("idle");
+    }, 900);
   }
 
   function startGame() {
@@ -1251,10 +1261,10 @@ export default function SushiGame({
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "3px", fontSize: "11.5px", fontWeight: 800 }}>
                 <span style={{ color: "#d97706", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                  <Coins size={11} /> ¥{(save?.yen || 0).toLocaleString()}
+                  <PixelCoinIcon size={13} /> ¥{(save?.yen || 0).toLocaleString()}
                 </span>
                 <span style={{ color: "#eab308", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                  <Star size={11} fill="#eab308" /> {(save?.starRating || 1.0).toFixed(1)}
+                  <PixelStarIcon size={13} /> {(save?.starRating || 1.0).toFixed(1)}
                 </span>
               </div>
             </div>
@@ -1274,18 +1284,18 @@ export default function SushiGame({
             <button
               type="button"
               className={styles.secondaryBtn}
-              style={{ padding: "0 10px", height: "32px", fontSize: "12px" }}
+              style={{ padding: "0 10px", height: "32px", fontSize: "12px", gap: "5px" }}
               onClick={() => setShopOpen(true)}
             >
-              <ShoppingBag size={14} /> Shop
+              <PixelShopIcon size={15} /> Shop
             </button>
           </div>
         </div>
 
-        {/* Slim XP Progress Bar */}
+        {/* Slim XP Progress Bar (Lv.1-50) */}
         <div style={{ display: "grid", gap: "3px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-            <span>{(save?.xp || 0).toLocaleString()} XP</span>
+            <span>Lv.{rankInfo.current.level}/50 · {(save?.xp || 0).toLocaleString()} XP</span>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {rankInfo.next ? `${xpToNext.toLocaleString()} XP to Lv.${rankInfo.next.level}` : "MAX RANK"}
             </span>
@@ -1303,12 +1313,10 @@ export default function SushiGame({
           </div>
         </div>
 
-        {/* FULL-BLEED 4:3 TOKYO EXTERIOR WITH WALKING STREET PEDESTRIANS */}
+        {/* FULL-BLEED CRISP TOKYO EXTERIOR (Zero awkward zoom — real sliding shoji doors + Noren curtain wipe!) */}
         <motion.button
           type="button"
-          whileTap={{ scale: 0.985 }}
-          animate={doorOpening ? { scale: 2.25, opacity: 0 } : { scale: 1, opacity: 1 }}
-          transition={{ duration: 0.5, ease: "easeIn" }}
+          whileTap={{ scale: 0.99 }}
           onClick={handleEnterRestaurant}
           aria-label="Enter Kaiten Kotoba"
           style={{
@@ -1323,7 +1331,6 @@ export default function SushiGame({
             margin: 0,
             display: "block",
             background: "#120c18",
-            transformOrigin: "50% 74%",
           }}
         >
           <div style={{ position: "absolute", inset: 0 }}>
@@ -1341,8 +1348,8 @@ export default function SushiGame({
               bottom: "10px",
               padding: "5px 10px",
               borderRadius: "999px",
-              background: "rgba(15,23,42,0.82)",
-              border: "1px solid rgba(251,191,36,0.5)",
+              background: "rgba(15,23,42,0.84)",
+              border: "1px solid rgba(251,191,36,0.55)",
               color: "#fef08a",
               fontSize: "11px",
               fontWeight: 900,
@@ -1350,29 +1357,29 @@ export default function SushiGame({
               pointerEvents: "none",
             }}
           >
-            Tap Door to Open · {inputMode === "voice" ? "Voice" : "Type"}
+            {doorOpening ? "いらっしゃいませ！" : `Tap Door · ${inputMode === "voice" ? "Voice" : "Type"}`}
           </div>
         </motion.button>
 
-        {/* Daily Bounties */}
+        {/* Daily Bounties with Custom 16x16 Pixel-Art Icons */}
         {(() => {
           const isToday = save?.dailyDate === getTodayIso();
           const dServed = isToday ? save?.dailyServed || 0 : 0;
           const dCombo = isToday ? save?.dailyMaxCombo || 0 : 0;
           const dVip = isToday ? save?.dailyVipServed || 0 : 0;
           const bounties = [
-            { id: "serve10", label: `Serve ${Math.min(10, dServed)}/10`, reward: "+¥500", done: dServed >= 10 },
-            { id: "combo5", label: `Combo ${Math.min(5, dCombo)}/5`, reward: "+¥600", done: dCombo >= 5 },
-            { id: "vip1", label: `VIP ${Math.min(1, dVip)}/1`, reward: "+¥800", done: dVip >= 1 },
+            { id: "serve10", icon: <PixelPlateStackIcon size={16} />, label: `Serve ${Math.min(10, dServed)}/10`, reward: "+¥500", done: dServed >= 10 },
+            { id: "combo5", icon: <PixelComboFlameIcon size={16} />, label: `Combo ${Math.min(5, dCombo)}/5`, reward: "+¥600", done: dCombo >= 5 },
+            { id: "vip1", icon: <PixelVipCrownIcon size={16} />, label: `VIP ${Math.min(1, dVip)}/1`, reward: "+¥800", done: dVip >= 1 },
           ];
           return (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
               {bounties.map((b) => (
                 <div
                   key={b.id}
                   style={{
-                    padding: "6px 6px",
-                    borderRadius: "11px",
+                    padding: "7px 5px",
+                    borderRadius: "12px",
                     background: b.done ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
                     border: `1px solid ${b.done ? "rgba(5,150,105,0.35)" : "var(--k-border)"}`,
                     fontSize: "10.5px",
@@ -1380,12 +1387,15 @@ export default function SushiGame({
                     color: b.done ? "var(--k-emerald)" : "var(--k-text-soft)",
                     textAlign: "center",
                     display: "grid",
-                    gap: "1px",
+                    justifyItems: "center",
+                    gap: "3px",
                   }}
                 >
-                  <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "3px" }}>
-                    {b.done && <Check size={11} />} {b.label}
-                  </span>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                    {b.icon}
+                    {b.done && <Check size={11} />}
+                  </div>
+                  <span style={{ lineHeight: 1.1 }}>{b.label}</span>
                   <span style={{ fontSize: "9.5px", color: b.done ? "var(--k-emerald)" : "#d97706" }}>
                     {b.done ? "Claimed" : b.reward}
                   </span>
@@ -1463,48 +1473,75 @@ export default function SushiGame({
                   />
                 </div>
                 <div style={{ display: "grid", gap: "2px" }}>
-                  <div className={styles.eyebrow}>Chef Rank · Tier {unlockedTier} Vocab</div>
+                  <div className={styles.eyebrow}>Lv.{rankInfo.current.level} / 50 · Vocab Tier {unlockedTier}/6</div>
                   <div style={{ fontSize: "17px", fontWeight: 900, lineHeight: 1.2 }}>
-                    Lv.{rankInfo.current.level} {rankInfo.current.title}
+                    {rankInfo.current.title} <span style={{ fontSize: "13px", color: "var(--k-text-muted)" }}>({rankInfo.current.jp})</span>
                   </div>
                   <div className={styles.cardSub} style={{ fontWeight: 700 }}>
-                    {xpIntoLevel.toLocaleString()} / {xpSpan.toLocaleString()} XP in level
-                    {nextChefEvolutionLevel ? ` · New look at Lv.${nextChefEvolutionLevel}` : " · Final Chef Form"}
+                    {xpIntoLevel.toLocaleString()} / {xpSpan.toLocaleString()} XP to Lv.{rankInfo.next?.level || 50}
+                    {nextChefEvolutionLevel ? ` · Chef outfit at Lv.${nextChefEvolutionLevel}` : " · Final Chef Form"}
                   </div>
                 </div>
               </div>
-              <Award size={20} color="#f59e0b" />
+              <PixelTrophyIcon size={24} />
             </div>
 
-            {/* Restaurant Visual Evolution Tier + Art & Audio Inspector Link */}
+            {/* Crystal-Clear Progression Roadmap (How XP, Shop Tiers, Chef Outfits & ¥ Work) */}
             <div
               style={{
-                padding: "10px 12px",
-                borderRadius: "13px",
+                padding: "11px 12px",
+                borderRadius: "14px",
                 background: "var(--k-surface-soft)",
                 border: "1px solid var(--k-border)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "10px",
+                display: "grid",
+                gap: "8px",
               }}
             >
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: "10.5px", fontWeight: 800, color: "#d97706", letterSpacing: "0.04em", textTransform: "uppercase" }}>
-                  Shop Tier {restaurantTier.current.tier}/{RESTAURANT_TIERS.length} · {restaurantTier.current.name}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <div style={{ fontSize: "11px", fontWeight: 900, color: "#d97706", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+                  Restaurant Progression Roadmap
                 </div>
-                <div className={styles.cardSub} style={{ fontSize: "11.5px", marginTop: "2px" }}>
-                  {restaurantTier.current.perk}
-                  {restaurantTier.next ? ` · Next at Lv.${restaurantTier.next.minLevel}: ${restaurantTier.next.name}` : ""}
-                </div>
+                <Link
+                  href="/kaiten-gallery"
+                  className={styles.secondaryBtn}
+                  style={{ padding: "5px 9px", fontSize: "11px", flexShrink: 0, textDecoration: "none" }}
+                >
+                  <Images size={12} /> Art Board
+                </Link>
               </div>
-              <Link
-                href="/kaiten-gallery"
-                className={styles.secondaryBtn}
-                style={{ padding: "6px 10px", fontSize: "11.5px", flexShrink: 0, textDecoration: "none" }}
-              >
-                <Images size={13} /> Art Board
-              </Link>
+              <div style={{ fontSize: "11px", color: "var(--k-text-muted)", lineHeight: 1.4 }}>
+                <strong style={{ color: "var(--k-text)" }}>XP</strong> raises Chef Lv.1→50 (unlocking harder Kanji, new Chef outfits &amp; visual Shop upgrades).{" "}
+                <strong style={{ color: "var(--k-text)" }}>¥</strong> buys permanent kitchen gear.{" "}
+                <strong style={{ color: "var(--k-text)" }}>♥</strong> boosts regular customer tips.
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
+                {RESTAURANT_TIERS.map((rt) => {
+                  const unlocked = rankInfo.current.level >= rt.minLevel;
+                  const isCurrent = restaurantTier.current.tier === rt.tier;
+                  return (
+                    <div
+                      key={rt.tier}
+                      style={{
+                        padding: "7px 8px",
+                        borderRadius: "10px",
+                        background: isCurrent ? "rgba(245,158,11,0.14)" : "var(--k-surface)",
+                        border: `1px solid ${isCurrent ? "rgba(245,158,11,0.5)" : unlocked ? "rgba(5,150,105,0.3)" : "var(--k-border)"}`,
+                        opacity: unlocked ? 1 : 0.6,
+                        display: "grid",
+                        gap: "2px",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "10.5px", fontWeight: 900 }}>
+                        <span>{rt.name}</span>
+                        <span style={{ color: unlocked ? "var(--k-emerald)" : "var(--k-text-muted)" }}>
+                          {unlocked ? "✓" : `Lv.${rt.minLevel}`}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "9.5px", color: "var(--k-text-muted)", lineHeight: 1.25 }}>{rt.perk}</div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "7px" }}>
@@ -1608,12 +1645,7 @@ export default function SushiGame({
                     <div style={{ fontSize: "11.5px", fontWeight: 800, lineHeight: 1.15 }}>{char.jpName}</div>
                     <div style={{ display: "flex", gap: "2px" }}>
                       {[1, 2, 3, 4, 5].map((n) => (
-                        <Heart
-                          key={n}
-                          size={9}
-                          color={n <= hearts ? "#e11d48" : "var(--k-border-strong)"}
-                          fill={n <= hearts ? "#e11d48" : "none"}
-                        />
+                        <PixelHeartIcon key={n} size={10} filled={n <= hearts} />
                       ))}
                     </div>
                   </div>
@@ -1660,6 +1692,64 @@ export default function SushiGame({
           )}
         </>
       )}
+
+      {/* THEATRICAL TOKYO NOREN CURTAIN WIPE TRANSITION (Replaces blurry zoom!) */}
+      <AnimatePresence>
+        {curtainPhase !== "idle" && (
+          <motion.div
+            key="noren-curtain-transition"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 220,
+              pointerEvents: "none",
+              overflow: "hidden",
+              display: "flex",
+            }}
+          >
+            {/* Left Noren Cloth Panel */}
+            <motion.div
+              initial={{ x: "-100%" }}
+              animate={{ x: curtainPhase === "closing" ? "0%" : "-105%" }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              style={{
+                flex: 1,
+                background: "linear-gradient(180deg, #1e1b4b 0%, #312e81 65%, #1e1b4b 100%)",
+                borderRight: "3px solid #fbbf24",
+                display: "grid",
+                placeItems: "center",
+                boxShadow: "inset -12px 0 24px rgba(0,0,0,0.4)",
+              }}
+            >
+              <div style={{ textAlign: "center", color: "#fef08a", fontWeight: 900, letterSpacing: "0.22em", fontSize: "24px", writingMode: "vertical-rl" }}>
+                回転ことば
+              </div>
+            </motion.div>
+            {/* Right Noren Cloth Panel */}
+            <motion.div
+              initial={{ x: "100%" }}
+              animate={{ x: curtainPhase === "closing" ? "0%" : "105%" }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              style={{
+                flex: 1,
+                background: "linear-gradient(180deg, #7f1d1d 0%, #991b1b 65%, #7f1d1d 100%)",
+                borderLeft: "3px solid #fbbf24",
+                display: "grid",
+                placeItems: "center",
+                boxShadow: "inset 12px 0 24px rgba(0,0,0,0.4)",
+              }}
+            >
+              <div style={{ textAlign: "center", color: "#fef08a", fontWeight: 900, letterSpacing: "0.22em", fontSize: "22px", writingMode: "vertical-rl" }}>
+                営業中
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* FULLSCREEN GAME LOCKED TO iOS visualViewport */}
       <AnimatePresence>
@@ -1787,8 +1877,14 @@ export default function SushiGame({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  <span style={{ color: "#fbbf24" }}>¥{score.toLocaleString()}</span>
-                  {combo >= 2 && <span style={{ color: "#fb7185" }}>×{combo}</span>}
+                  <span style={{ color: "#fbbf24", display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                    <PixelCoinIcon size={13} /> ¥{score.toLocaleString()}
+                  </span>
+                  {combo >= 2 && (
+                    <span style={{ color: "#fb7185", display: "inline-flex", alignItems: "center", gap: "2px" }}>
+                      <PixelComboFlameIcon size={13} /> ×{combo}
+                    </span>
+                  )}
                   <span style={{ color: "#e2e8f0" }}>
                     {gameMode === "circuit"
                       ? `${servedCount}/${CIRCUIT_GOAL_PLATES}`
@@ -1989,7 +2085,7 @@ export default function SushiGame({
                         {/* Center Kanji Order + Stardew Dialogue Line */}
                         <div style={{ textAlign: "center", minWidth: 0 }}>
                           <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10.5px", fontWeight: 900, color: "#b45309" }}>
-                            {currentOrder.isVip && <Crown size={11} />}
+                            {currentOrder.isVip && <PixelVipCrownIcon size={13} />}
                             <span>{currentOrder.character?.jpName}</span>
                             {currentOrder.isVip && <span>· VIP 3×</span>}
                           </div>

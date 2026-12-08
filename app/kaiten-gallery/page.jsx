@@ -129,7 +129,7 @@ function SpriteSheetPlayer({ src, label, cols = 4, rows = 4, frameW = 64, frameH
 export default function KaitenGalleryPage() {
   const [timeMode, setTimeMode] = useState("day");
   const [doorOpen, setDoorOpen] = useState(false);
-  const [previewLevel, setPreviewLevel] = useState(15);
+  const [previewLevel, setPreviewLevel] = useState(35);
   const [fever, setFever] = useState(false);
   const [lastOrder, setLastOrder] = useState(false);
   const [activeCharId, setActiveCharId] = useState("shiba");
@@ -140,10 +140,10 @@ export default function KaitenGalleryPage() {
   }, []);
 
   const previewUpgrades =
-    previewLevel >= 10
-      ? { knife: 3, kettle: 3, cat: 3, belt: 3 }
-      : previewLevel >= 5
-        ? { knife: 1, kettle: 1, cat: 1, belt: 1 }
+    previewLevel >= 20
+      ? { knife: 4, kettle: 4, cat: 4, belt: 4 }
+      : previewLevel >= 10
+        ? { knife: 2, kettle: 2, cat: 2, belt: 2 }
         : { knife: 0, kettle: 0, cat: 0, belt: 0 };
 
   function triggerServe(isVip = false) {
@@ -234,7 +234,12 @@ export default function KaitenGalleryPage() {
               {timeMode === "night" ? <Moon size={14} /> : <Sun size={14} />}
               {timeMode === "night" ? "Night Mode" : "Day Mode"}
             </button>
-            {[1, 5, 10, 15].map((lv) => (
+            {[
+              { lv: 1, label: "Tier 1 (Lv.1)" },
+              { lv: 10, label: "Tier 2 (Lv.10)" },
+              { lv: 20, label: "Tier 3 (Lv.20)" },
+              { lv: 35, label: "Tier 4 (Lv.35)" },
+            ].map(({ lv, label }) => (
               <button
                 key={lv}
                 type="button"
@@ -250,7 +255,7 @@ export default function KaitenGalleryPage() {
                   cursor: "pointer",
                 }}
               >
-                Lv.{lv} Shop
+                {label}
               </button>
             ))}
           </div>

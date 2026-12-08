@@ -71,48 +71,107 @@ export const KAITEN_CHARACTERS = [
   },
 ];
 
-export const KAITEN_RANKS = [
-  { level: 1, minXp: 0, title: "Dishwasher", jp: "皿洗い", tier: 1 },
-  { level: 2, minXp: 200, title: "Apprentice", jp: "見習い", tier: 1 },
-  { level: 3, minXp: 480, title: "Prep Cook", jp: "追い回し", tier: 2 },
-  { level: 4, minXp: 850, title: "Rice Master", jp: "飯炊き", tier: 2 },
-  { level: 5, minXp: 1350, title: "Counter Hand", jp: "二番手", tier: 2 },
-  { level: 6, minXp: 2000, title: "Itamae", jp: "板前", tier: 3 },
-  { level: 7, minXp: 2800, title: "Blade Artist", jp: "包丁師", tier: 3 },
-  { level: 8, minXp: 3800, title: "Night Chef", jp: "夜の大将", tier: 3 },
-  { level: 9, minXp: 5000, title: "Head Chef", jp: "大将", tier: 4 },
-  { level: 10, minXp: 6500, title: "Ginza Artisan", jp: "銀座職人", tier: 4 },
-  { level: 11, minXp: 8300, title: "Tuna Baron", jp: "鮪大王", tier: 4 },
-  { level: 12, minXp: 10500, title: "Master Itamae", jp: "名匠", tier: 5 },
-  { level: 13, minXp: 13000, title: "Tokyo Icon", jp: "名店主", tier: 5 },
-  { level: 14, minXp: 16000, title: "Michelin Star", jp: "三つ星", tier: 5 },
-  { level: 15, minXp: 19500, title: "Kaiten Shogun", jp: "回転将軍", tier: 6 },
-  { level: 16, minXp: 23500, title: "Grandmaster", jp: "達人", tier: 6 },
-  { level: 17, minXp: 28000, title: "Living Treasure", jp: "人間国宝", tier: 6 },
-  { level: 18, minXp: 33500, title: "Sushi Sage", jp: "寿司仙人", tier: 6 },
-  { level: 19, minXp: 40000, title: "Midnight Legend", jp: "深夜伝説", tier: 6 },
-  { level: 20, minXp: 48000, title: "Kaiten God", jp: "回転神", tier: 6 },
+// Deep 50-level long-term RPG progression curve (0 XP -> 900,000 XP)
+// Designed for months of progression: Day 1 ~Lv.3-5, Week 1 ~Lv.8-12, Month 1 ~Lv.20-28, Endgame Lv.50
+const RANK_TITLES = [
+  ["Dishwasher", "皿洗い"],
+  ["Pot Scrubber", "洗い場"],
+  ["Rice Washer", "米研ぎ"],
+  ["Apprentice", "見習い"],
+  ["Prep Hand", "仕込み"],
+  ["Vegetable Cutter", "切り方"],
+  ["Soup Tender", "椀方"],
+  ["Rice Apprentice", "飯炊き"],
+  ["Tamago Crafter", "玉子焼き"],
+  ["Counter Hand", "二番手"], // Lv.10 -> Tier 2 Shop (Neon Izakaya) + Chef Form 2
+  ["Roll Specialist", "巻き職人"],
+  ["Gunkan Maker", "軍艦師"],
+  ["Salmon Carver", "サーモン師"],
+  ["Junior Itamae", "若板前"],
+  ["Itamae", "板前"], // Lv.15
+  ["Sashimi Blade", "刺身師"],
+  ["Aburi Specialist", "炙り師"],
+  ["Dashi Alchemist", "出汁職人"],
+  ["Counter Lead", "花板見習い"],
+  ["Hana-ita", "花板"], // Lv.20 -> Tier 3 Shop (Koi Aquarium Bar)
+  ["Tuna Trimmer", "鮪捌き"],
+  ["Otoro Sculptor", "大トロ師"],
+  ["Night Shift Ace", "深夜の星"],
+  ["Blade Artist", "包丁師"],
+  ["Master Itamae", "名板前"], // Lv.25 -> Chef Form 3
+  ["Head Chef", "大将"],
+  ["Shibuya Staple", "渋谷の名店"],
+  ["Tsukiji Buyer", "築地目利き"],
+  ["Toyosu Scout", "豊洲の目"],
+  ["Ginza Artisan", "銀座職人"], // Lv.30 -> N1 Tier
+  ["Tuna Baron", "鮪大王"],
+  ["Omakase Host", "おまかせ主"],
+  ["Sea Urchin Lord", "雲丹奉行"],
+  ["Sake Sommelier", "利き酒師"],
+  ["One-Star Chef", "一つ星"], // Lv.35 -> Tier 4 Shop (Golden Omakase)
+  ["Two-Star Chef", "二つ星"],
+  ["Three-Star Icon", "三つ星"],
+  ["Tokyo Landmark", "東京名所"],
+  ["Culinary Virtuoso", "料理の鬼"],
+  ["Kaiten Shogun", "回転将軍"], // Lv.40 -> Chef Form 4 + Literary Tier
+  ["Grandmaster", "大達人"],
+  ["Edo Heir", "江戸前継承"],
+  ["Golden Blade", "黄金包丁"],
+  ["Sovereign Itamae", "至高の板前"],
+  ["Living Treasure", "人間国宝"], // Lv.45
+  ["Sushi Sage", "寿司仙人"],
+  ["Midnight Legend", "深夜伝説"],
+  ["Celestial Chef", "天上の大将"],
+  ["Immortal Artisan", "不滅の匠"],
+  ["Kaiten Myth", "回転神"], // Lv.50
 ];
 
+function xpForLevel(level) {
+  if (level <= 1) return 0;
+  // Smooth steep RPG curve: Lv.2=500, Lv.5=3.6k, Lv.10=16.5k, Lv.20=82k, Lv.35=330k, Lv.50=900k
+  const n = level - 1;
+  return Math.round((340 * n + 115 * n * n + 5.2 * n * n * n) / 50) * 50;
+}
+
+function vocabTierForLevel(level) {
+  if (level >= 40) return 6;
+  if (level >= 30) return 5;
+  if (level >= 20) return 4;
+  if (level >= 12) return 3;
+  if (level >= 5) return 2;
+  return 1;
+}
+
+export const KAITEN_RANKS = RANK_TITLES.map(([title, jp], idx) => {
+  const level = idx + 1;
+  return {
+    level,
+    minXp: xpForLevel(level),
+    title,
+    jp,
+    tier: vocabTierForLevel(level),
+  };
+});
+
 export const KAITEN_UPGRADES = [
-  { key: "knife", name: "Yanagiba Knife", stat: "+20% ¥ / plate", baseCost: 750, maxLevel: 8, color: "#f43f5e", sprite: "/sprites/kaiten/shop-knife.png" },
-  { key: "kettle", name: "Matcha Kettle", stat: "+1.8s patience", baseCost: 850, maxLevel: 8, color: "#10b981", sprite: "/sprites/kaiten/shop-kettle.png" },
-  { key: "cat", name: "Maneki-neko", stat: "+VIP & Fever", baseCost: 1000, maxLevel: 8, color: "#f59e0b", sprite: "/sprites/kaiten/shop-cat.png" },
-  { key: "belt", name: "Golden Belt", stat: "+20% XP gain", baseCost: 950, maxLevel: 8, color: "#6366f1", sprite: "/sprites/kaiten/shop-belt.png" },
+  { key: "knife", name: "Yanagiba Knife", stat: "+18% ¥ / plate", baseCost: 900, maxLevel: 12, color: "#f43f5e", sprite: "/sprites/kaiten/shop-knife.png" },
+  { key: "kettle", name: "Matcha Kettle", stat: "+1.5s patience", baseCost: 1000, maxLevel: 12, color: "#10b981", sprite: "/sprites/kaiten/shop-kettle.png" },
+  { key: "cat", name: "Maneki-neko", stat: "+VIP & Fever", baseCost: 1250, maxLevel: 12, color: "#f59e0b", sprite: "/sprites/kaiten/shop-cat.png" },
+  { key: "belt", name: "Golden Belt", stat: "+15% XP gain", baseCost: 1150, maxLevel: 12, color: "#6366f1", sprite: "/sprites/kaiten/shop-belt.png" },
 ];
 
 export function getChefPortraitForLevel(level = 1) {
-  if (level >= 15) return { src: "/sprites/kaiten/chef-tier4.png", tier: 4, badge: "Kaiten God" };
-  if (level >= 10) return { src: "/sprites/kaiten/chef-tier3.png", tier: 3, badge: "Master Itamae" };
-  if (level >= 5) return { src: "/sprites/kaiten/chef-tier2.png", tier: 2, badge: "Head Itamae" };
-  return { src: "/sprites/kaiten/chef-idle.png", tier: 1, badge: "Apprentice" };
+  if (level >= 40) return { src: "/sprites/kaiten/chef-tier4.png", tier: 4, badge: "Kaiten Myth", nextLevel: null };
+  if (level >= 25) return { src: "/sprites/kaiten/chef-tier3.png", tier: 3, badge: "Master Itamae", nextLevel: 40 };
+  if (level >= 10) return { src: "/sprites/kaiten/chef-tier2.png", tier: 2, badge: "Counter Hand", nextLevel: 25 };
+  return { src: "/sprites/kaiten/chef-idle.png", tier: 1, badge: "Apprentice", nextLevel: 10 };
 }
 
 export const RESTAURANT_TIERS = [
-  { tier: 1, minLevel: 1, name: "Cozy Counter", jp: "街角の回転寿司", perk: "Classic cedar bar & warm lanterns" },
-  { tier: 2, minLevel: 5, name: "Neon Izakaya", jp: "ネオン看板の名店", perk: "Glowing kanji neon sign & festive eaves lights" },
-  { tier: 3, minLevel: 10, name: "Koi Aquarium Bar", jp: "錦鯉の特等席", perk: "Illuminated wall koi tank & golden belt trim" },
-  { tier: 4, minLevel: 15, name: "Golden Omakase", jp: "三つ星・極上おまかせ", perk: "Michelin-gold aura, sparkles & prestige decor" },
+  { tier: 1, minLevel: 1, name: "Alleyway Counter", jp: "路地裏の回転寿司", perk: "Humble cedar bar & classic warm lanterns" },
+  { tier: 2, minLevel: 10, name: "Neon Izakaya", jp: "ネオン看板の名店", perk: "Glowing kanji neon sign, festival eaves lights & red bunting" },
+  { tier: 3, minLevel: 20, name: "Koi Aquarium Bar", jp: "錦鯉の特等席", perk: "Recessed blue koi aquarium, golden belt rails & doorway carpet" },
+  { tier: 4, minLevel: 35, name: "Golden Omakase", jp: "三つ星・極上おまかせ", perk: "3 Michelin Gold Stars, velvet stools, sakura branch & gold trim" },
 ];
 
 export function getRestaurantTierForLevel(level = 1) {
