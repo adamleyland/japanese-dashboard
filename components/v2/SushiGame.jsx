@@ -93,7 +93,7 @@ import {
   unlockAudio,
 } from "@/lib/sushiAudio";
 import KaitenCanvas from "./KaitenCanvas";
-import KaitenExterior, { getCurrentSeason } from "./KaitenExterior";
+import KaitenExterior, { getCurrentSeason, isNightTime } from "./KaitenExterior";
 import KanaFlickKeyboard from "./KanaFlickKeyboard";
 import {
   PixelCoinIcon,
@@ -271,7 +271,7 @@ export default function SushiGame({
   const [sfxOff, setSfxOff] = useState(false);
   const [bgmOff, setBgmOff] = useState(false);
   const [useSystemKeyboard, setUseSystemKeyboard] = useState(false);
-  const [exteriorPreviewMode, setExteriorPreviewMode] = useState("day"); // Default to bright daytime shop!
+  const currentTimeMode = isNightTime() ? "night" : "day";
   const currentSeason = getCurrentSeason();
   const [doorOpening, setDoorOpening] = useState(false);
   const [curtainPhase, setCurtainPhase] = useState("idle"); // "idle" | "closing" | "opening"
@@ -1539,8 +1539,6 @@ export default function SushiGame({
     ? "/sprites/kaiten/sushi-vip.png"
     : `/sprites/kaiten/sushi-${(currentOrder?.sushiIndex || 0) % 6}.png`;
 
-  const isNight = exteriorPreviewMode === "night";
-
   const masteredCount = Object.keys(save?.mastered || {}).length;
   const missedWords = useMemo(
     () =>
@@ -1625,7 +1623,7 @@ export default function SushiGame({
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "7px", flexShrink: 0 }}>
             <span
               style={{
                 display: "inline-flex",
@@ -1635,25 +1633,14 @@ export default function SushiGame({
                 fontWeight: 900,
                 color: "#d97706",
                 fontVariantNumeric: "tabular-nums",
-                paddingRight: "2px",
               }}
             >
               <PixelCoinIcon size={13} /> ¥{(save?.yen || 0).toLocaleString()}
             </span>
             <button
               type="button"
-              className={styles.iconBtn}
-              style={{ width: "32px", height: "32px" }}
-              onClick={() => setExteriorPreviewMode((m) => (m === "night" ? "day" : "night"))}
-              title={`Switch to ${isNight ? "Day" : "Night"}`}
-              aria-label="Toggle day or night"
-            >
-              {isNight ? <Moon size={14} /> : <Sun size={14} />}
-            </button>
-            <button
-              type="button"
               className={styles.secondaryBtn}
-              style={{ padding: "0 9px", height: "32px", fontSize: "12px", gap: "4px" }}
+              style={{ padding: "0 10px", height: "32px", fontSize: "12px", gap: "5px" }}
               onClick={() => setShopOpen(true)}
             >
               <PixelShopIcon size={14} /> Shop
@@ -1678,7 +1665,7 @@ export default function SushiGame({
         >
           <div style={{ position: "absolute", inset: 0 }}>
             <KaitenExterior
-              forceMode={exteriorPreviewMode}
+              forceMode={currentTimeMode}
               forceSeason={currentSeason}
               opening={doorOpening}
               chefLevel={rankInfo.current.level}
@@ -2285,7 +2272,7 @@ export default function SushiGame({
                 feverActive={feverActive}
                 lastOrderActive={lastOrderActive}
                 omakaseActive={Boolean(currentOrder?.isOmakase)}
-                timeMode={exteriorPreviewMode}
+                timeMode={currentTimeMode}
                 season={currentSeason}
                 isPlaying={status === "playing"}
                 chefLevel={rankInfo.current.level}

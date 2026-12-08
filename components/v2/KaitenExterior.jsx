@@ -140,7 +140,6 @@ export default function KaitenExterior({
         winter: { day: null, night: null },
       },
       neonSign: null,
-      signs: {},
       shopCat: null,
       shopKettle: null,
       shopKnife: null,
@@ -157,9 +156,6 @@ export default function KaitenExterior({
       loadImage("/sprites/kaiten/exterior-autumn-night.png").then((i) => { imgs.seasons.autumn.night = i; }),
       loadImage("/sprites/kaiten/exterior-winter-day.png").then((i) => { imgs.seasons.winter.day = i; }),
       loadImage("/sprites/kaiten/exterior-winter-night.png").then((i) => { imgs.seasons.winter.night = i; }),
-      ...[1, 2, 3, 4, 5, 6].map((t) =>
-        loadImage(`/sprites/kaiten/sign-tier${t}.png`).then((i) => { imgs.signs[t] = i; }),
-      ),
       loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
       loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
       loadImage("/sprites/kaiten/shop-kettle.png").then((i) => { imgs.shopKettle = i; }),
@@ -347,7 +343,7 @@ export default function KaitenExterior({
       }
 
       const { chefLevel: lv, upgrades: upg } = metaRef.current;
-      const night = modeRef.current ? modeRef.current === "night" : false;
+      const night = modeRef.current ? modeRef.current === "night" : isNightTime();
       const season = seasonRef.current || getCurrentSeason();
 
       const guestAtDoor = walkers.some(
@@ -761,22 +757,17 @@ export default function KaitenExterior({
         }
       }
 
-      // ===== PROGRESSIVE RETRO DIFFUSION PIXEL-ART KANBAN SIGNBOARD (Tier 1 -> Tier 6) =====
-      const signImg = imgs.signs[shopTier] || imgs.signs[1];
-      if (signImg) {
-        // Subtle glowing aura behind illuminated Tier 3+ signboards (brighter at night!)
-        if (shopTier >= 3) {
-          const signGlow = ctx.createRadialGradient(112, 77, 6, 112, 77, 46);
-          const pulse = (night ? 0.28 : 0.12) + Math.sin(time * 2.6) * 0.04;
-          const rgb = shopTier === 3 ? "245, 158, 11" : shopTier === 4 ? "96, 165, 250" : "250, 204, 21";
-          signGlow.addColorStop(0, `rgba(${rgb}, ${pulse})`);
-          signGlow.addColorStop(1, `rgba(${rgb}, 0)`);
-          ctx.fillStyle = signGlow;
-          ctx.beginPath();
-          ctx.arc(112, 77, 46, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.drawImage(signImg, 73, 64, 78, 26);
+      // Subtle warm glow cast onto the balcony behind illuminated Tier 3+ pixel-art signboards
+      if (shopTier >= 3) {
+        const signGlow = ctx.createRadialGradient(112, 77, 6, 112, 77, 46);
+        const pulse = (night ? 0.3 : 0.12) + Math.sin(time * 2.6) * 0.04;
+        const rgb = shopTier === 3 ? "245, 158, 11" : shopTier === 4 ? "96, 165, 250" : "250, 204, 21";
+        signGlow.addColorStop(0, `rgba(${rgb}, ${pulse})`);
+        signGlow.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.fillStyle = signGlow;
+        ctx.beginPath();
+        ctx.arc(112, 77, 46, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // ===== PURCHASED SHOP EQUIPMENT VISIBLE ON DISPLAY =====
@@ -934,6 +925,8 @@ export default function KaitenExterior({
     onEnterRestaurant?.();
   }
 
+  const currentShopTier = getShopTier(chefLevel);
+
   return (
     <div
       role="button"
@@ -968,6 +961,26 @@ export default function KaitenExterior({
           imageRendering: "pixelated",
           objectFit: "contain",
           objectPosition: "center center",
+        }}
+      />
+
+      {/* Crisp 2x Pixel-Art `回転ことば` Kanban Signboard Overlay (exact pixel-locked coordinates on balcony fascia, Tier 1 -> Tier 6!) */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={`/sprites/kaiten/sign-tier${currentShopTier}.png`}
+        alt="回転ことば"
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: "31.7%",
+          top: "32.81%",
+          width: "36.61%",
+          height: "14.32%",
+          imageRendering: "pixelated",
+          pointerEvents: "none",
+          userSelect: "none",
+          zIndex: 2,
+          filter: currentShopTier >= 3 ? "drop-shadow(0 2px 6px rgba(0,0,0,0.45))" : "drop-shadow(0 1px 2px rgba(0,0,0,0.4))",
         }}
       />
 
