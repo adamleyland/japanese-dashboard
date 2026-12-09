@@ -1,8 +1,8 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "Privacy Policy — japanese-tracker (Kotonoha)",
-  description: "Privacy Policy for japanese-tracker (https://www.jpdashboard.app/) and its Google / YouTube integration.",
+  title: "Privacy Policy — Kotonoha",
+  description: "Privacy Policy for Kotonoha (https://www.jpdashboard.app/) and its Google / YouTube integration.",
 };
 
 export default function PrivacyPolicyPage() {
@@ -33,7 +33,7 @@ export default function PrivacyPolicyPage() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
           <div>
             <div style={{ fontSize: "11px", fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "#64748b" }}>
-              japanese-tracker · Kotonoha (jpdashboard.app)
+              Kotonoha · jpdashboard.app
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: "26px", fontWeight: 800, letterSpacing: "-0.02em" }}>
               Privacy Policy
@@ -62,7 +62,7 @@ export default function PrivacyPolicyPage() {
         <section style={{ display: "grid", gap: "8px" }}>
           <h2 style={{ margin: 0, fontSize: "17px", fontWeight: 800 }}>1. Overview</h2>
           <p style={{ margin: 0, fontSize: "14.5px", color: "#334155" }}>
-            <strong>japanese-tracker</strong> (also branded as Kotonoha at{" "}
+            <strong>Kotonoha</strong> (available at{" "}
             <a href="https://www.jpdashboard.app/" style={{ color: "#e11d48", fontWeight: 600 }}>
               https://www.jpdashboard.app/
             </a>

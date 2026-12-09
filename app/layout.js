@@ -19,8 +19,11 @@ const yujiBoku = Yuji_Boku({
 });
 
 export const metadata = {
-  title: "\u65e5\u672c\u8a9e Dashboard",
-  description: "Adam's Japanese Learning Dashboard",
+  title: "Kotonoha — Japanese Immersion Tracker",
+  description: "Kotonoha: Daily Japanese immersion tracker, Kanji practice & YouTube study hub.",
+  verification: {
+    google: "kiURpG2Gj1_gSB2BAxS74SW0SLunmChY2SRApWcb9mc",
+  },
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
