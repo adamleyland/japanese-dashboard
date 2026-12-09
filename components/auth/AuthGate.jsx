@@ -367,6 +367,16 @@ export default function AuthGate({ isLoading = false }) {
             {statusMessage}
           </div>
         )}
+
+        <div style={{ textAlign: "center", fontSize: "11.5px", color: palette.muted, paddingTop: "2px" }}>
+          Japanese immersion tracker &amp; Kanji practice ·{" "}
+          <a
+            href="/privacy"
+            style={{ color: palette.muted, textDecoration: "underline", fontWeight: 600 }}
+          >
+            Privacy Policy
+          </a>
+        </div>
       </section>
     </main>
   );

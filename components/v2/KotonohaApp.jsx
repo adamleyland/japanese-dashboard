@@ -453,12 +453,37 @@ export default function KotonohaApp() {
     setQuickLogOpen(false);
   }
 
+  // Desktop Escape key closes any open modal/sheet cleanly
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      if (quickLogOpen) setQuickLogOpen(false);
+      else if (circuitSettingsOpen) setCircuitSettingsOpen(false);
+      else if (accountOpen) setAccountOpen(false);
+      else if (historyMetric) setHistoryMetric("");
+      else if (lookupState.word) setLookupState({ word: "", context: "" });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [accountOpen, circuitSettingsOpen, historyMetric, lookupState.word, quickLogOpen]);
+
   return (
     <div className={styles.shell}>
       <div className={styles.container}>
-        {/* Minimal Editorial Japanese Header */}
+        {/* Minimal Editorial Japanese Header (Logo on Mobile, Page Title on Desktop Sidebar layout) */}
         <header className={styles.topHeader}>
-          <KotonohaLogo />
+          <div className={styles.mobileBrandWrap}>
+            <KotonohaLogo />
+          </div>
+          <h1 className={styles.desktopPageTitle}>
+            {activeTab === "circuit"
+              ? "Daily Circuit"
+              : activeTab === "watch"
+                ? "Watch & Immersion"
+                : activeTab === "play"
+                  ? "KaitenKotoba"
+                  : "Progress & Stats"}
+          </h1>
 
           <div className={styles.headerRight}>
             {activeTab === "circuit" && (
@@ -714,71 +739,73 @@ export default function KotonohaApp() {
                 </button>
               </section>
 
-              {/* Kotonoha Cover-Art Gaming Library + Achievements */}
-              <KotonohaGaming
-                gamingHrs={gamingHrs}
-                gamingData={gamingData}
-                gamingTotals={gamingTotals}
-                haptic={haptic}
-              />
+              {/* Desktop 2-Col Split: Cover-Art Gaming Library + Immersion Balance */}
+              <div className={styles.desktopTwoCol}>
+                <KotonohaGaming
+                  gamingHrs={gamingHrs}
+                  gamingData={gamingData}
+                  gamingTotals={gamingTotals}
+                  haptic={haptic}
+                />
 
-              {/* Immersion Balance */}
-              <section className={styles.card} style={{ display: "grid", gap: "12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h3 className={styles.cardTitle}>
-                    <TrendingUp size={16} color="var(--k-indigo)" /> Immersion Balance
-                  </h3>
-                </div>
+                {/* Immersion Balance */}
+                <section className={styles.card} style={{ display: "grid", gap: "12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <h3 className={styles.cardTitle}>
+                      <TrendingUp size={16} color="var(--k-indigo)" /> Immersion Balance
+                    </h3>
+                  </div>
 
-                <div style={{ display: "grid", gap: "10px" }}>
-                  {breakdown.map((item) => {
-                    const rowInner = (
-                      <>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", fontWeight: 700 }}>
-                          <span>{item.label}</span>
-                          <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--k-text-muted)" }}>{item.value}</span>
-                        </div>
-                        <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
-                          <div
-                            style={{
-                              height: "100%",
-                              width: `${Math.max(3, Math.min(100, item.pct))}%`,
-                              background: item.color,
-                              borderRadius: "999px",
-                            }}
-                          />
-                        </div>
-                      </>
-                    );
-                    if (item.key === "gaming") {
-                      return (
-                        <div key={item.key} style={{ display: "grid", gap: "5px", color: "var(--k-text)" }}>
-                          {rowInner}
-                        </div>
+                  <div style={{ display: "grid", gap: "10px" }}>
+                    {breakdown.map((item) => {
+                      const rowInner = (
+                        <>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", fontWeight: 700 }}>
+                            <span>{item.label}</span>
+                            <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--k-text-muted)" }}>{item.value}</span>
+                          </div>
+                          <div style={{ height: "7px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
+                            <div
+                              style={{
+                                height: "100%",
+                                width: `${Math.max(3, Math.min(100, item.pct))}%`,
+                                background: item.color,
+                                borderRadius: "999px",
+                              }}
+                            />
+                          </div>
+                        </>
                       );
-                    }
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => openHistoryFor(item.key)}
-                        style={{
-                          border: "none",
-                          background: "transparent",
-                          padding: 0,
-                          textAlign: "left",
-                          cursor: "pointer",
-                          display: "grid",
-                          gap: "5px",
-                          color: "var(--k-text)",
-                        }}
-                      >
-                        {rowInner}
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
+                      if (item.key === "gaming") {
+                        return (
+                          <div key={item.key} style={{ display: "grid", gap: "5px", color: "var(--k-text)" }}>
+                            {rowInner}
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => openHistoryFor(item.key)}
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            padding: 0,
+                            textAlign: "left",
+                            cursor: "pointer",
+                            display: "grid",
+                            gap: "5px",
+                            color: "var(--k-text)",
+                          }}
+                        >
+                          {rowInner}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1256,36 +1283,74 @@ export default function KotonohaApp() {
         ) : null}
       </AnimatePresence>
 
-      {/* iPhone-PWA-Safe 4-Tab Bottom Bar */}
+      {/* Responsive Primary Nav: Bottom Bar on Mobile, Fixed Left Sidebar on Desktop (>= 900px) */}
       <nav className={styles.bottomBar} aria-label="Primary navigation">
-        {[
-          { key: "circuit", label: "Circuit", icon: Compass },
-          { key: "watch", label: "Watch", icon: Film },
-          { key: "play", label: "KaitenKotoba", customIcon: true },
-          { key: "progress", label: "Progress", icon: BarChart3 },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.key;
-          return (
+        <div className={styles.sidebarBrand}>
+          <KotonohaLogo />
+        </div>
+
+        <div className={styles.sidebarNavList}>
+          {[
+            { key: "circuit", label: "Circuit", icon: Compass },
+            { key: "watch", label: "Watch", icon: Film },
+            { key: "play", label: "KaitenKotoba", customIcon: true },
+            { key: "progress", label: "Progress", icon: BarChart3 },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`${styles.navBtn} ${active ? styles.navBtnActive : ""}`}
+                onClick={() => {
+                  haptic();
+                  setActiveTab(item.key);
+                }}
+                aria-current={active ? "page" : undefined}
+              >
+                {item.customIcon ? (
+                  <KaitenNavIcon size={22} active={active} />
+                ) : (
+                  <Icon size={22} strokeWidth={active ? 2.4 : 1.85} />
+                )}
+                <span className={styles.navLabel}>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className={styles.sidebarFooter}>
+          <button
+            type="button"
+            className={styles.primaryBtn}
+            style={{ width: "100%", padding: "10px 12px" }}
+            onClick={() => openQuickLogFor("listening")}
+          >
+            <Plus size={15} strokeWidth={2.5} /> Quick Log
+          </button>
+          <div style={{ display: "flex", gap: "6px" }}>
             <button
-              key={item.key}
               type="button"
-              className={`${styles.navBtn} ${active ? styles.navBtnActive : ""}`}
-              onClick={() => {
-                haptic();
-                setActiveTab(item.key);
-              }}
-              aria-current={active ? "page" : undefined}
+              className={styles.secondaryBtn}
+              style={{ flex: 1, padding: "8px 10px", fontSize: "12px" }}
+              onClick={toggleTheme}
             >
-              {item.customIcon ? (
-                <KaitenNavIcon size={22} active={active} />
-              ) : (
-                <Icon size={22} strokeWidth={active ? 2.4 : 1.85} />
-              )}
-              <span className={styles.navLabel}>{item.label}</span>
+              {isDarkMode ? <Sun size={14} /> : <Moon size={14} />}
+              {isDarkMode ? "Light" : "Dark"}
             </button>
-          );
-        })}
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              style={{ padding: "8px 10px" }}
+              onClick={() => setAccountOpen(true)}
+              aria-label="Account"
+              title="Account & Settings"
+            >
+              <UserCircle2 size={15} />
+            </button>
+          </div>
+        </div>
       </nav>
     </div>
   );

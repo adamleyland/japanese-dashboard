@@ -213,16 +213,18 @@ export default function SushiGame({
     ...readLocalJson(storageKey, DEFAULT_SAVE),
   }));
 
-  // Lock fullscreen container to exact iOS visualViewport so keyboard never pushes game off-screen
-  const [viewport, setViewport] = useState({ width: 390, height: 844, offsetTop: 0 });
+  // Lock fullscreen container to exact viewport + detect desktop fine pointer for normal keyboard mode
+  const [viewport, setViewport] = useState({ width: 390, height: 844, offsetTop: 0, finePointer: false });
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const syncViewport = () => {
       const vv = window.visualViewport;
+      const finePointer = Boolean(window.matchMedia?.("(pointer: fine)")?.matches);
       setViewport({
         width: Math.round(vv?.width || window.innerWidth),
         height: Math.round(vv?.height || window.innerHeight),
         offsetTop: Math.round(vv?.offsetTop || 0),
+        finePointer,
       });
     };
     syncViewport();
@@ -236,6 +238,7 @@ export default function SushiGame({
     };
   }, []);
 
+  const isDesktop = viewport.width >= 820 && viewport.finePointer;
   const isLandscape = viewport.width > viewport.height && viewport.width >= 540;
   const isKeyboardCompact = !isLandscape && viewport.height < 560;
 
@@ -270,7 +273,13 @@ export default function SushiGame({
   const [shopOpen, setShopOpen] = useState(false);
   const [sfxOff, setSfxOff] = useState(false);
   const [bgmOff, setBgmOff] = useState(false);
-  const [useSystemKeyboard, setUseSystemKeyboard] = useState(false);
+  // Auto-default to normal physical keyboard on Desktop, built-in 3x3 Flick Keyboard on touch mobile!
+  const [systemKeyboardOverride, setSystemKeyboardOverride] = useState(null);
+  const useSystemKeyboard = systemKeyboardOverride !== null ? systemKeyboardOverride : isDesktop;
+  const setUseSystemKeyboard = useCallback((val) => {
+    setSystemKeyboardOverride(Boolean(val));
+  }, []);
+  const isComposingRef = useRef(false);
   const currentTimeMode = isNightTime() ? "night" : "day";
   const currentSeason = getCurrentSeason();
   const [doorOpening, setDoorOpening] = useState(false);
@@ -1484,15 +1493,26 @@ export default function SushiGame({
     [stopRecording],
   );
 
-  // Strict auto-serve as soon as typed Kana/Kanji exactly matches!
-  function checkAndUpdateInput(nextRaw) {
-    const converted = useSystemKeyboard ? convertRomajiLive(nextRaw) : nextRaw;
+  // Auto-focus desktop keyboard input whenever a shift starts or a new order arrives
+  useEffect(() => {
+    if (status === "playing" && inputMode === "type" && useSystemKeyboard && !servingBeat) {
+      const t = window.setTimeout(() => {
+        inputRef.current?.focus?.();
+      }, 30);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [currentOrder?.id, inputMode, servingBeat, status, useSystemKeyboard]);
+
+  // Strict auto-serve as soon as typed Kana/Kanji exactly matches (supports both live romaji & native Japanese IME!)
+  function checkAndUpdateInput(nextRaw, { skipRomaji = false } = {}) {
+    const converted = useSystemKeyboard && !skipRomaji ? convertRomajiLive(nextRaw) : nextRaw;
     if (converted.length > inputValue.length) {
       playKeyTapSfx();
       setTypingPulse((p) => p + 1);
     }
     setInputValue(converted);
-    if (!currentOrder || status !== "playing") return;
+    if (skipRomaji || !currentOrder || status !== "playing") return;
     const candidate = useSystemKeyboard ? finalizeRomaji(converted) : converted;
     if (
       isStrictJapaneseMatch(candidate, currentOrder.word, currentOrder.reading, {
@@ -1505,7 +1525,16 @@ export default function SushiGame({
   }
 
   function handleInputChange(e) {
-    checkAndUpdateInput(e.target.value);
+    checkAndUpdateInput(e.target.value, { skipRomaji: isComposingRef.current });
+  }
+
+  function handleCompositionStart() {
+    isComposingRef.current = true;
+  }
+
+  function handleCompositionEnd(e) {
+    isComposingRef.current = false;
+    checkAndUpdateInput(e.currentTarget.value, { skipRomaji: false });
   }
 
   function handleSubmit(e) {
@@ -1524,6 +1553,126 @@ export default function SushiGame({
       handleSpoil(currentOrder, candidate);
     }
   }
+
+  // Full Desktop Keyboard Controls (100% playable without touching the mouse!)
+  const keyboardActionsRef = useRef({});
+  useEffect(() => {
+    keyboardActionsRef.current = {
+      status,
+      shopOpen,
+      inputMode,
+      useSystemKeyboard,
+      currentOrder,
+      counterBonus,
+      feedback,
+      inputValue,
+      circuitMode,
+      servedCount,
+      effectiveCircuitGoal,
+      exitFullscreen,
+      handleSpoil,
+      useTeaBoost,
+      useWasabiBoost,
+      useHintBoost,
+      claimCounterBonus,
+      startGame,
+      onCompleteStage,
+      setUseSystemKeyboard,
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const a = keyboardActionsRef.current;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (a.shopOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setShopOpen(false);
+        }
+        return;
+      }
+
+      if (a.status === "gameover") {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          a.exitFullscreen();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          if (a.circuitMode && a.servedCount >= a.effectiveCircuitGoal && a.onCompleteStage) {
+            a.exitFullscreen();
+            a.onCompleteStage();
+          } else {
+            a.startGame();
+          }
+        }
+        return;
+      }
+
+      if (a.status !== "playing") return;
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        a.exitFullscreen();
+        return;
+      }
+
+      if (isComposingRef.current) return;
+
+      if (e.key === "Tab") {
+        e.preventDefault();
+        if (a.currentOrder) a.handleSpoil(a.currentOrder);
+        return;
+      }
+
+      if (e.key === "1") {
+        e.preventDefault();
+        a.useTeaBoost();
+        inputRef.current?.focus?.();
+        return;
+      }
+      if (e.key === "2") {
+        e.preventDefault();
+        a.useWasabiBoost();
+        inputRef.current?.focus?.();
+        return;
+      }
+      if (e.key === "3") {
+        e.preventDefault();
+        a.useHintBoost();
+        inputRef.current?.focus?.();
+        return;
+      }
+
+      if (e.key === " ") {
+        if (a.counterBonus) {
+          e.preventDefault();
+          a.claimCounterBonus();
+          inputRef.current?.focus?.();
+          return;
+        }
+        if (!a.inputValue && a.feedback?.word) {
+          e.preventDefault();
+          void speakCharacterLine(a.feedback.word, "word", { muted: false });
+          return;
+        }
+      }
+
+      // If user starts typing letters on a physical keyboard while Flick mode or unfocused, switch & focus!
+      if (a.inputMode === "type" && e.key.length === 1 && /^[a-zA-Z\-']$/.test(e.key)) {
+        if (!a.useSystemKeyboard) {
+          a.setUseSystemKeyboard(true);
+          window.setTimeout(() => inputRef.current?.focus?.(), 20);
+        } else if (document.activeElement !== inputRef.current) {
+          inputRef.current?.focus?.();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const accuracy =
     servedCount + spoiledCount > 0
@@ -1555,6 +1704,8 @@ export default function SushiGame({
 
   return (
     <>
+      <div className={showCareerStats ? styles.desktopPlayGrid : undefined}>
+      <div className={showCareerStats ? styles.desktopPlaySticky : undefined}>
       {/* STANDBY SCREEN: CLEAN, BALANCED TOKYO SUSHI SHOP EXTERIOR */}
       <section
         className={styles.card}
@@ -1797,10 +1948,11 @@ export default function SushiGame({
           </div>
         </div>
       </section>
+      </div>
 
       {/* CLEAN VISUAL KAITENKOTOBA CAREER & LEVELING STATS */}
       {showCareerStats && (
-        <>
+        <div className={styles.desktopPlaySide}>
           <section className={styles.card} style={{ display: "grid", gap: "14px" }}>
             {/* Top Row: Visual Career Counters + Art Link */}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
@@ -2147,8 +2299,9 @@ export default function SushiGame({
               </div>
             </section>
           )}
-        </>
+        </div>
       )}
+      </div>
 
       {/* MATCHING RETRO DIFFUSION WOODEN SHOJI SLIDING DOORS TRANSITION! */}
       <AnimatePresence>
@@ -2258,7 +2411,7 @@ export default function SushiGame({
             <div
               style={{
                 position: "relative",
-                flex: isLandscape ? "1.35 1 0%" : "1 1 0%",
+                flex: isDesktop ? "1.55 1 0%" : isLandscape ? "1.35 1 0%" : "1 1 0%",
                 minHeight: isLandscape ? "100%" : "195px",
                 background: "#1a1116",
                 overflow: "hidden",
@@ -2323,6 +2476,7 @@ export default function SushiGame({
                     >
                       <Bell size={13} fill="#fef08a" />
                       <span>+¥{counterBonus.yen}</span>
+                      {isDesktop && <span className={styles.kbdHint}>Space</span>}
                     </motion.button>
                   </div>
                 )}
@@ -2577,15 +2731,17 @@ export default function SushiGame({
             {/* REGION 2: CHARACTER + SUSHI ORDER CARD & CLEAN CONTROLS */}
             <div
               style={{
-                flex: isLandscape ? "1 1 0%" : "0 0 auto",
+                flex: isDesktop ? "0 0 min(440px, 42vw)" : isLandscape ? "1 1 0%" : "0 0 auto",
                 background: "linear-gradient(180deg, #211520 0%, #120c14 100%)",
-                padding: isKeyboardCompact
-                  ? "8px 10px 10px"
-                  : "10px 12px max(34px, calc(env(safe-area-inset-bottom) + 20px))",
+                padding: isDesktop
+                  ? "22px 24px"
+                  : isKeyboardCompact
+                    ? "8px 10px 10px"
+                    : "10px 12px max(34px, calc(env(safe-area-inset-bottom) + 20px))",
                 display: "flex",
                 flexDirection: "column",
-                justifyContent: "space-between",
-                gap: isKeyboardCompact ? "6px" : "8px",
+                justifyContent: isDesktop ? "center" : "space-between",
+                gap: isDesktop ? "12px" : isKeyboardCompact ? "6px" : "8px",
                 overflowY: "auto",
               }}
             >
@@ -2712,7 +2868,7 @@ export default function SushiGame({
                               <span>· VIP 3×</span>
                             ) : null}
                           </div>
-                          <div style={{ fontSize: "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all", color: currentOrder.isOmakase ? "#fef08a" : "inherit" }}>
+                          <div style={{ fontSize: isDesktop ? "38px" : "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all", color: currentOrder.isOmakase ? "#fef08a" : "inherit" }}>
                             {currentOrder.word}
                           </div>
                           {hintRevealed && (
@@ -2856,6 +3012,7 @@ export default function SushiGame({
                       }}
                     >
                       <Coffee size={12} /> +Time ({boostStock.tea})
+                      {isDesktop && <span className={styles.kbdHint}>1</span>}
                     </button>
                     <button
                       type="button"
@@ -2877,6 +3034,7 @@ export default function SushiGame({
                       }}
                     >
                       <Zap size={12} /> 2× Pay ({boostStock.wasabi})
+                      {isDesktop && <span className={styles.kbdHint}>2</span>}
                     </button>
                     <button
                       type="button"
@@ -2898,72 +3056,126 @@ export default function SushiGame({
                       }}
                     >
                       <Lightbulb size={12} /> Hint ({boostStock.hint})
+                      {isDesktop && <span className={styles.kbdHint}>3</span>}
                     </button>
                   </div>
 
-                  {/* INPUT: BUILT-IN FLICK KEYBOARD (NO SERVE BUTTON — AUTO-SERVES!) OR VOICE */}
+                  {/* INPUT: DESKTOP/SYSTEM KEYBOARD (DEFAULT ON DESKTOP) OR FLICK KEYBOARD OR VOICE */}
                   {inputMode === "type" ? (
                     useSystemKeyboard ? (
-                      <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px" }}>
-                        <input
-                          key={currentOrder?.id || "inp"}
-                          ref={inputRef}
-                          type="text"
-                          value={inputValue}
-                          onChange={handleInputChange}
-                          placeholder="Type romaji or かな…"
-                          autoComplete="off"
-                          autoCorrect="off"
-                          autoCapitalize="off"
-                          spellCheck={false}
-                          style={{
-                            flex: 1,
-                            padding: "11px 14px",
-                            borderRadius: "14px",
-                            border: "2px solid rgba(251,191,36,0.55)",
-                            background: "rgba(255,255,255,0.1)",
-                            color: "#ffffff",
-                            fontSize: "19px",
-                            fontWeight: 800,
-                            textAlign: "center",
-                            outline: "none",
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setUseSystemKeyboard(false)}
-                          style={{
-                            padding: "0 11px",
-                            borderRadius: "14px",
-                            border: "1px solid rgba(255,255,255,0.2)",
-                            background: "rgba(255,255,255,0.08)",
-                            color: "#fde047",
-                            fontSize: "12px",
-                            fontWeight: 800,
-                            cursor: "pointer",
-                          }}
-                        >
-                          かな
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSpoil(currentOrder)}
-                          aria-label="Pass word"
-                          style={{
-                            padding: "0 12px",
-                            borderRadius: "14px",
-                            border: "1px solid rgba(251,113,133,0.35)",
-                            background: "rgba(225,29,72,0.22)",
-                            color: "#fda4af",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <SkipForward size={17} />
-                        </button>
-                      </form>
+                      <div style={{ display: "grid", gap: "8px" }}>
+                        <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px" }}>
+                          <input
+                            key={currentOrder?.id || "inp"}
+                            ref={inputRef}
+                            type="text"
+                            autoFocus
+                            value={inputValue}
+                            onChange={handleInputChange}
+                            onCompositionStart={handleCompositionStart}
+                            onCompositionEnd={handleCompositionEnd}
+                            placeholder={isDesktop ? "Type romaji or かな… (auto-serves)" : "Type romaji or かな…"}
+                            autoComplete="off"
+                            autoCorrect="off"
+                            autoCapitalize="off"
+                            spellCheck={false}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: isDesktop ? "14px 16px" : "11px 14px",
+                              borderRadius: "14px",
+                              border: "2px solid rgba(251,191,36,0.65)",
+                              background: "rgba(255,255,255,0.1)",
+                              color: "#ffffff",
+                              fontSize: isDesktop ? "22px" : "19px",
+                              fontWeight: 800,
+                              textAlign: "center",
+                              outline: "none",
+                              boxShadow: isDesktop ? "0 0 0 4px rgba(251,191,36,0.12)" : "none",
+                            }}
+                          />
+                          {!isDesktop && (
+                            <button
+                              type="button"
+                              onClick={() => setUseSystemKeyboard(false)}
+                              title="Switch to Flick Keyboard"
+                              style={{
+                                padding: "0 11px",
+                                borderRadius: "14px",
+                                border: "1px solid rgba(255,255,255,0.2)",
+                                background: "rgba(255,255,255,0.08)",
+                                color: "#fde047",
+                                fontSize: "12px",
+                                fontWeight: 800,
+                                cursor: "pointer",
+                              }}
+                            >
+                              かな
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleSpoil(currentOrder)}
+                            aria-label="Pass word"
+                            title="Pass word (Tab)"
+                            style={{
+                              padding: isDesktop ? "0 14px" : "0 12px",
+                              borderRadius: "14px",
+                              border: "1px solid rgba(251,113,133,0.35)",
+                              background: "rgba(225,29,72,0.22)",
+                              color: "#fda4af",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: "6px",
+                              fontSize: "12px",
+                              fontWeight: 800,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <SkipForward size={17} />
+                            {isDesktop && <span className={styles.kbdHint}>Tab</span>}
+                          </button>
+                        </form>
+                        {isDesktop && (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: "8px",
+                              fontSize: "11px",
+                              color: "rgba(226,232,240,0.7)",
+                              fontWeight: 600,
+                            }}
+                          >
+                            <span>Romaji or Japanese IME · auto-serves</span>
+                            <span>·</span>
+                            <span><span className={styles.kbdHint}>Tab</span> Pass</span>
+                            <span>·</span>
+                            <span><span className={styles.kbdHint}>1</span><span className={styles.kbdHint}>2</span><span className={styles.kbdHint}>3</span> Boosts</span>
+                            <span>·</span>
+                            <span><span className={styles.kbdHint}>Esc</span> Exit</span>
+                            <button
+                              type="button"
+                              onClick={() => setUseSystemKeyboard(false)}
+                              style={{
+                                border: "none",
+                                background: "transparent",
+                                color: "#fde047",
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                padding: "0 2px",
+                                textDecoration: "underline",
+                              }}
+                            >
+                              Flick pad
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <div style={{ display: "grid", gap: "6px" }}>
                         <div

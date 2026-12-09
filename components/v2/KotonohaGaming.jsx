@@ -412,8 +412,8 @@ export default function KotonohaGaming({
             <Loader2 size={14} className="animate-spin" /> Loading game library…
           </div>
         ) : allGames.length > 0 ? (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
-            {allGames.slice(0, 6).map((game) => (
+          <div className={styles.gamingPosterGrid}>
+            {allGames.slice(0, 8).map((game) => (
               <GameCoverCard
                 key={getGameStorageKey(game)}
                 game={game}
@@ -428,7 +428,7 @@ export default function KotonohaGaming({
           <p className={styles.cardSub}>No synced games yet.</p>
         )}
 
-        {allGames.length > 6 && (
+        {allGames.length > 8 && (
           <button
             type="button"
             className={styles.secondaryBtn}
@@ -489,7 +489,7 @@ export default function KotonohaGaming({
                 />
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
+              <div className={styles.gamingPosterGrid}>
                 {filteredGames.slice(0, 48).map((game) => (
                   <GameCoverCard
                     key={getGameStorageKey(game)}
