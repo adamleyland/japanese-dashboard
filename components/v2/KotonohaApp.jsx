@@ -20,6 +20,7 @@ import {
   Moon,
   PenLine,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Sun,
   Target,
@@ -38,6 +39,7 @@ import {
   fetchKotonohaLearningCloud,
   isValidSupabaseUserId,
   mergeVocabDecks,
+  resetKaitenCloudSave,
   syncKotonohaLearningCloud,
 } from "@/lib/kaitenCloudSync";
 import { supabase } from "@/lib/supabase";
@@ -107,6 +109,8 @@ export default function KotonohaApp() {
 
   const [lookupState, setLookupState] = useState({ word: "", context: "" });
   const [vocabDeck, setVocabDeck] = useState([]);
+  const [confirmKaitenReset, setConfirmKaitenReset] = useState(false);
+  const [resettingKaiten, setResettingKaiten] = useState(false);
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef(null);
 
@@ -428,10 +432,41 @@ export default function KotonohaApp() {
   const writingHrs = Number(totals.writing || 0) / 1500;
   const totalImmersionHours = listeningHrs + readingHrs + shadowingHrs + gamingHrs + writingHrs;
 
-  const goalProgress = Math.min(1, todayMinutes / Math.max(1, dailyGoalMinutes));
-  const miniRadius = 20;
-  const miniCirc = 2 * Math.PI * miniRadius;
-  const miniOffset = miniCirc * (1 - goalProgress);
+  async function handleResetKaitenLevels() {
+    setResettingKaiten(true);
+    try {
+      const freshSave = {
+        xp: 0,
+        yen: 0,
+        bestScore: 0,
+        totalServed: 0,
+        shiftsCompleted: 0,
+        starRating: 1.0,
+        friendship: {},
+        dailyDate: "",
+        dailyServed: 0,
+        dailyMaxCombo: 0,
+        dailyVipServed: 0,
+        dailyClaimed: {},
+        missed: {},
+        mastered: {},
+        fsrs: {},
+        upgrades: { knife: 0, kettle: 0, cat: 0, belt: 0 },
+      };
+      if (userId) writeLocalJson(`kotonoha_sushi_rpg_v2:${userId}`, freshSave);
+      writeLocalJson("kotonoha_sushi_rpg_v2:local", freshSave);
+      if (isValidSupabaseUserId(userId)) {
+        await resetKaitenCloudSave(userId, freshSave);
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("kotonoha:kaiten-reset"));
+      }
+      setConfirmKaitenReset(false);
+      notify("KaitenKotoba reset to Lv.1");
+    } finally {
+      setResettingKaiten(false);
+    }
+  }
 
   const breakdown = [
     { key: "listening", label: "Listening", value: `${listeningHrs.toFixed(1)}h`, pct: (listeningHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#eab308" },
@@ -486,6 +521,16 @@ export default function KotonohaApp() {
           </h1>
 
           <div className={styles.headerRight}>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              style={{ width: "34px", height: "34px" }}
+              onClick={() => openQuickLogFor("listening")}
+              aria-label="Quick log"
+              title="Quick log immersion"
+            >
+              <Plus size={16} />
+            </button>
             {activeTab === "circuit" && (
               <button
                 type="button"
@@ -510,6 +555,7 @@ export default function KotonohaApp() {
               className={styles.iconBtn}
               onClick={() => {
                 haptic();
+                setConfirmKaitenReset(false);
                 setAccountOpen(true);
               }}
               aria-label="Account"
@@ -530,53 +576,6 @@ export default function KotonohaApp() {
               transition={{ duration: 0.18 }}
               style={{ display: "grid", gap: "14px" }}
             >
-              <section className={styles.dashboardHero} aria-label="Today's immersion summary">
-                <div className={styles.dashboardRingCol}>
-                  <div className={styles.ringMiniWrap}>
-                    <svg width="50" height="50" viewBox="0 0 50 50" aria-hidden="true">
-                      <circle cx="25" cy="25" r={miniRadius} fill="none" stroke="var(--k-surface-soft)" strokeWidth="5" />
-                      <circle
-                        cx="25"
-                        cy="25"
-                        r={miniRadius}
-                        fill="none"
-                        stroke={goalProgress >= 1 ? "var(--k-emerald)" : "var(--k-accent)"}
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                        strokeDasharray={miniCirc}
-                        strokeDashoffset={miniOffset}
-                        transform="rotate(-90 25 25)"
-                        style={{ transition: "stroke-dashoffset 400ms ease" }}
-                      />
-                    </svg>
-                    <span className={styles.ringMiniValue}>{todayMinutes}m</span>
-                  </div>
-                  <span className={styles.dashboardRingSub}>/{dailyGoalMinutes}m</span>
-                </div>
-
-                <div className={styles.dashboardStatsGrid}>
-                  <div className={styles.dashboardStatCell}>
-                    <span className={styles.dashboardStatVal} style={{ color: completedStages.size === 4 ? "var(--k-emerald)" : "var(--k-accent)" }}>
-                      {completedStages.size}/4
-                    </span>
-                    <span className={styles.dashboardStatLabel}>Circuit</span>
-                  </div>
-                  <div className={styles.dashboardStatCell}>
-                    <span className={styles.dashboardStatVal}>{totalImmersionHours.toFixed(0)}h</span>
-                    <span className={styles.dashboardStatLabel}>Total</span>
-                  </div>
-                  <button
-                    type="button"
-                    className={styles.dashboardLogBtn}
-                    onClick={() => openQuickLogFor("listening")}
-                    aria-label="Quick log"
-                  >
-                    <Plus size={15} strokeWidth={2.5} />
-                    <span>Log</span>
-                  </button>
-                </div>
-              </section>
-
               <CircuitFlow
                 userId={userId}
                 completedStages={completedStages}
@@ -1236,6 +1235,56 @@ export default function KotonohaApp() {
                   {youtubeConnected ? "Connected" : "Connect"}
                 </span>
               </button>
+
+              {/* Restart KaitenKotoba Levels & Shop Progression */}
+              {!confirmKaitenReset ? (
+                <button
+                  type="button"
+                  className={styles.listRow}
+                  onClick={() => setConfirmKaitenReset(true)}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "10px", fontWeight: 700, fontSize: "14px" }}>
+                    <RotateCcw size={16} />
+                    Restart KaitenKotoba Levels
+                  </span>
+                  <span className={styles.badge}>Reset</span>
+                </button>
+              ) : (
+                <div
+                  className={styles.listRow}
+                  style={{
+                    cursor: "default",
+                    flexDirection: "column",
+                    alignItems: "stretch",
+                    gap: "10px",
+                    borderColor: "rgba(225,29,72,0.4)",
+                  }}
+                >
+                  <div style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--k-text)" }}>
+                    Reset KaitenKotoba level, XP, yen &amp; shop upgrades back to Lv.1 across your account?
+                  </div>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      style={{ flex: 1, padding: "9px 10px", fontSize: "12.5px" }}
+                      disabled={resettingKaiten}
+                      onClick={() => setConfirmKaitenReset(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      style={{ flex: 1, padding: "9px 10px", fontSize: "12.5px", background: "#e11d48" }}
+                      disabled={resettingKaiten}
+                      onClick={() => void handleResetKaitenLevels()}
+                    >
+                      {resettingKaiten ? "Resetting…" : "Confirm Lv.1 Reset"}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"

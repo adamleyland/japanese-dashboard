@@ -237,14 +237,16 @@ export function sanitizeKaitenWordEntry(raw) {
   const readingCandidates = rawReading
     .split(/[;；、,/]/)
     .map((s) => s.trim())
+    .map((r) => (!validWord.endsWith("る") && r.endsWith("する") && r.length > 2 ? r.slice(0, -2) : r))
     .filter((r) => r && CLEAN_KANA_RE.test(r));
   if (!readingCandidates.length) return null;
 
+  const dedupedReadings = [...new Set(readingCandidates)];
   return {
     ...raw,
     word: validWord,
-    reading: readingCandidates[0],
-    altReadings: readingCandidates.slice(1),
+    reading: dedupedReadings[0],
+    altReadings: dedupedReadings.slice(1),
   };
 }
 

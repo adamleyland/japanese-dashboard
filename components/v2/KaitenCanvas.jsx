@@ -363,8 +363,9 @@ export default function KaitenCanvas({
     }
 
     const nextSeat = (sim.activeSeatIndex + 1) % SEATS.length;
-    const occupant = sim.guests.find((g) => g.seatIndex === nextSeat && g.state !== "leaving");
-    if (occupant) occupant.state = "leaving";
+    sim.guests = sim.guests.map((g) =>
+      g.seatIndex === nextSeat && g.state !== "leaving" ? { ...g, state: "leaving" } : g,
+    );
 
     sim.activeSeatIndex = nextSeat;
     sim.chef.targetX = Math.max(54, Math.min(176, SEATS[nextSeat].x));
@@ -666,6 +667,11 @@ export default function KaitenCanvas({
           if (!dp.spoiled) {
             const guest = sim.guests.find((g) => g.seatIndex === dp.seatIndex && g.state !== "leaving");
             if (guest) {
+              const targetSeatObj = SEATS[guest.seatIndex] || SEATS[1];
+              // Never freeze a walking guest mid-aisle — seat them cleanly on their assigned stool first!
+              guest.x = targetSeatObj.x;
+              guest.y = targetSeatObj.seatY;
+              guest.dirRow = 0;
               guest.state = "eating";
               guest.eatTimer = 1.5;
               guest.mood = "happy";
@@ -719,6 +725,8 @@ export default function KaitenCanvas({
             g.state = "seated";
           }
         } else if (g.state === "eating") {
+          g.x = seat.x;
+          g.y = seat.seatY;
           g.eatTimer -= dt;
           g.dirRow = 0;
           if (g.eatTimer <= 0) {
@@ -740,6 +748,8 @@ export default function KaitenCanvas({
             continue;
           }
         } else {
+          g.x = seat.x;
+          g.y = seat.seatY;
           g.dirRow = 0; // Seated facing the conveyor belt
         }
 
@@ -1302,7 +1312,31 @@ export default function KaitenCanvas({
         ctx.fill();
       }
 
-      // Draw Guests (sorted back-to-front by Y)
+      // Pass 4A: Seam-free local background stool erase BEFORE drawing ANY guests
+      // (Samples the adjacent lit/shadowed wood immediately beside EACH individual stool so there are zero dark boxes or guest clipping!)
+      if (bg) {
+        const sx = bg.width / LOGICAL_W;
+        const sy = bg.height / LOGICAL_H;
+        const maskedSeats = new Set();
+        for (const g of sim.guests) {
+          const isWalking = g.state === "entering" || g.state === "leaving";
+          if (isWalking || !imgs.seatedChars[g.charId]) continue;
+          const seat = SEATS[g.seatIndex];
+          if (!seat || maskedSeats.has(seat.id)) continue;
+          maskedSeats.add(seat.id);
+
+          // Sample a clean 10px wood strip immediately adjacent to THIS exact stool to match local sunlight/shadow
+          const leftSampleX = Math.max(0, seat.x - 21);
+          const rightSampleX = Math.min(206, seat.x + 12);
+          const leftHalfX = Math.round(seat.x - 11);
+          const rightHalfX = Math.round(seat.x);
+          // Mask tight stool area (y=122..155) using left & right local strips so lighting gradient stays 100% seamless
+          ctx.drawImage(bg, leftSampleX * sx, 122 * sy, 10 * sx, 33 * sy, leftHalfX, 122, 11, 33);
+          ctx.drawImage(bg, rightSampleX * sx, 122 * sy, 10 * sx, 33 * sy, rightHalfX, 122, 11, 33);
+        }
+      }
+
+      // Pass 4B: Draw Guests (sorted back-to-front by Y so walking aisle guests pass cleanly in front of seated guests)
       const sortedGuests = [...sim.guests].sort((a, b) => a.y - b.y);
       for (const g of sortedGuests) {
         const sheet = imgs.chars[g.charId];
@@ -1336,19 +1370,8 @@ export default function KaitenCanvas({
         }
 
         if (isSeated && seatedSprite) {
-          // Cleanly mask the empty background stool using adjacent real wood counter-wall + floor texture
-          // so our real Retro Diffusion seated-on-stool sprite sits cleanly on the floor with zero double-stool legs!
-          if (bg) {
-            const sx = bg.width / LOGICAL_W;
-            const sy = bg.height / LOGICAL_H;
-            const patchX = Math.round(g.x - 14);
-            // Copy clean vertical wood paneling from between stools (x=46..64, y=117..143)
-            ctx.drawImage(bg, 46 * sx, 117 * sy, 18 * sx, 27 * sy, patchX, 117, 28, 27);
-            // Copy clean wooden floor plank from between stools (x=46..64, y=144..158)
-            ctx.drawImage(bg, 46 * sx, 144 * sy, 18 * sx, 15 * sy, patchX, 144, 28, 15);
-          }
           // Floor shadow under the real bar stool legs
-          ctx.fillStyle = "rgba(10, 6, 4, 0.38)";
+          ctx.fillStyle = "rgba(10, 6, 4, 0.34)";
           ctx.beginPath();
           ctx.ellipse(Math.round(g.x), 154, 11, 3, 0, 0, Math.PI * 2);
           ctx.fill();

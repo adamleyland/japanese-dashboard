@@ -386,7 +386,7 @@ export default function KotonohaGaming({
             <div>
               <div style={{ fontSize: "14px", fontWeight: 800 }}>Gaming · {gamingHrs.toFixed(1)}h</div>
               <div className={styles.cardSub}>
-                {allGames.length} games · Tap cover for achievements
+                {allGames.length} games
               </div>
             </div>
           </div>

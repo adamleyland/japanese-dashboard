@@ -30,6 +30,7 @@ export async function POST(request) {
     ].filter(Boolean);
 
     let data = null;
+    let authFailed = false;
     for (const model of candidateModels) {
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -68,12 +69,19 @@ export async function POST(request) {
         data = await res.json();
         break;
       }
+      if (res.status === 401 || res.status === 403) {
+        authFailed = true;
+        break;
+      }
       const errText = await res.text().catch(() => "");
       console.error(`[Transcribe API] ${model} error:`, res.status, errText.slice(0, 180));
     }
 
     if (!data) {
-      return NextResponse.json({ transcript: "", hiragana: "" }, { status: 200 });
+      return NextResponse.json(
+        { transcript: "", hiragana: "", error: authFailed ? "stt_auth_error" : "stt_unavailable" },
+        { status: authFailed ? 503 : 200 },
+      );
     }
     const content = String(data?.choices?.[0]?.message?.content || "").trim();
     const jsonMatch = content.match(/\{[\s\S]*\}/);

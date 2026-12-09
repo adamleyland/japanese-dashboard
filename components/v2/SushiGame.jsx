@@ -150,21 +150,46 @@ function normalizeJp(str = "") {
     .replace(/[。、！？\s・()（）「」『』\[\].,!?]/g, "");
 }
 
-// Strict exact-match grader (accepts clean altReadings e.g. いく/ゆく, plus optional polite "です" only in voice mode)
+// Strict exact-match grader (accepts clean altReadings e.g. いく/ゆく; in voice mode also resolves spoken tails & kanji homophones!)
 function isStrictJapaneseMatch(
   candidateRaw,
   targetWordRaw,
   targetReadingRaw,
-  { allowPoliteTail = false, altReadings = [] } = {},
+  { allowPoliteTail = false, altReadings = [], kanjiReadingsMap = null } = {},
 ) {
   const candidate = normalizeJp(candidateRaw);
   const targetWord = normalizeJp(targetWordRaw);
-  const validTargets = [targetWord, normalizeJp(targetReadingRaw), ...(altReadings || []).map(normalizeJp)].filter(Boolean);
+  const targetReading = normalizeJp(targetReadingRaw);
+  const validTargets = [targetWord, targetReading, ...(altReadings || []).map(normalizeJp)].filter(Boolean);
   if (!candidate || !validTargets.length) return false;
   if (validTargets.includes(candidate)) return true;
-  if (allowPoliteTail && candidate.endsWith("です") && candidate.length > 2) {
-    const stem = candidate.slice(0, -2);
-    if (validTargets.includes(stem)) return true;
+
+  if (allowPoliteTail) {
+    // Strip common spoken Japanese endings (です / ます / します / する / だ / よ / ね)
+    const tails = ["します", "です", "ます", "する", "だね", "だよ", "だ", "よ", "ね"];
+    const stems = new Set([candidate]);
+    for (const tail of tails) {
+      if (candidate.endsWith(tail) && candidate.length > tail.length) {
+        stems.add(candidate.slice(0, -tail.length));
+      }
+    }
+
+    for (const stem of stems) {
+      if (validTargets.includes(stem)) return true;
+      // Homophone check: if STT returned a different kanji with the EXACT same reading (e.g. 講演 vs 公園 -> こうえん), accept it!
+      if (kanjiReadingsMap) {
+        const readingsForStem = kanjiReadingsMap.get(stem);
+        if (readingsForStem) {
+          for (const r of readingsForStem) {
+            if (validTargets.includes(r)) return true;
+          }
+        }
+      }
+      // Phrase containment for multi-mora words (e.g. "えーと約束" or "あの、きせつ")
+      for (const target of validTargets) {
+        if (target.length >= 2 && stem.includes(target)) return true;
+      }
+    }
   }
   return false;
 }
@@ -327,6 +352,9 @@ export default function SushiGame({
   const milestoneTimerRef = useRef(null);
 
   const inputRef = useRef(null);
+  const speechRecRef = useRef(null);
+  const voiceRestartTimerRef = useRef(null);
+  const startAutoVoiceListenRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
   const vadRafRef = useRef(0);
@@ -426,22 +454,32 @@ export default function SushiGame({
         writeLocalJson(storageKey, localInitial);
       }
     }
-    setSave(localInitial);
     saveRef.current = localInitial;
     cloudMissingTableRef.current = false;
-
-    void pullAndMergeCloudSave({ force: true });
+    queueMicrotask(() => {
+      setSave(localInitial);
+      void pullAndMergeCloudSave({ force: true });
+    });
 
     const handleResumeSync = () => {
       if (document.visibilityState === "hidden") return;
       void pullAndMergeCloudSave({ force: false });
     };
+    const handleKaitenReset = () => {
+      const fresh = { ...DEFAULT_SAVE, upgrades: { ...DEFAULT_SAVE.upgrades } };
+      writeLocalJson(storageKey, fresh);
+      saveRef.current = fresh;
+      setSave(fresh);
+    };
+
     document.addEventListener("visibilitychange", handleResumeSync);
     window.addEventListener("focus", handleResumeSync);
+    window.addEventListener("kotonoha:kaiten-reset", handleKaitenReset);
 
     return () => {
       document.removeEventListener("visibilitychange", handleResumeSync);
       window.removeEventListener("focus", handleResumeSync);
+      window.removeEventListener("kotonoha:kaiten-reset", handleKaitenReset);
     };
   }, [pullAndMergeCloudSave, storageKey, userId]);
 
@@ -489,6 +527,30 @@ export default function SushiGame({
     for (const w of KAITEN_VOCAB) if (!map.has(w.word)) map.set(w.word, w);
     return map;
   }, [wordPool]);
+
+  // Full Kanji -> Kana readings map across all 4,400+ dictionary words so Voice Mode resolves Japanese homophones accurately!
+  const kanjiReadingsMap = useMemo(() => {
+    const map = new Map();
+    const addEntry = (wordRaw, readingRaw, altRaw = []) => {
+      const w = normalizeJp(wordRaw);
+      if (!w) return;
+      let set = map.get(w);
+      if (!set) {
+        set = new Set();
+        map.set(w, set);
+      }
+      const r = normalizeJp(readingRaw);
+      if (r) set.add(r);
+      for (const alt of altRaw || []) {
+        const na = normalizeJp(alt);
+        if (na) set.add(na);
+      }
+    };
+    for (const w of extendedDict) addEntry(w.word, w.reading);
+    for (const w of KAITEN_VOCAB) addEntry(w.word, w.reading);
+    for (const w of wordPool) addEntry(w.word, w.reading, w.altReadings);
+    return map;
+  }, [extendedDict, wordPool]);
 
   const flushCloudSave = useCallback(
     (explicitSave = null) => {
@@ -561,7 +623,18 @@ export default function SushiGame({
 
   const stopRecording = useCallback((releaseStream = false) => {
     window.clearTimeout(recordStopTimerRef.current);
+    window.clearTimeout(voiceRestartTimerRef.current);
     window.cancelAnimationFrame(vadRafRef.current);
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.onresult = null;
+        speechRecRef.current.onerror = null;
+        speechRecRef.current.onend = null;
+        speechRecRef.current.onstart = null;
+        speechRecRef.current.abort();
+      } catch {}
+      speechRecRef.current = null;
+    }
     try {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
@@ -1122,23 +1195,16 @@ export default function SushiGame({
     ],
   );
 
-  // ROCK-SOLID HANDS-FREE & TAP-TO-SPEAK VOICE RECOGNITION
-  const startAutoVoiceListen = useCallback(
-    async (orderForListen, { manual = false } = {}) => {
-      if (!orderForListen || status !== "playing") return;
+  // INSTANT REAL-TIME JAPANESE VOICE RECOGNITION (Native Web Speech API primary + server STT fallback)
+  const startServerFallbackListen = useCallback(
+    async (orderForListen, sessionId, { manual = false } = {}) => {
+      if (!orderForListen || status !== "playing" || sessionId !== voiceSessionRef.current) return;
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-        onNotify?.("Voice recording is not supported on this browser");
+        onNotify?.("Voice recognition is not supported on this browser — switched to typing");
         setInputMode("type");
         return;
       }
-
-      const sessionId = ++voiceSessionRef.current;
       manualVoiceRef.current = Boolean(manual);
-
-      stopCharacterVoice();
-      stopBakedVoices();
-      stopIzakayaBgm();
-      stopRecording(false);
 
       try {
         let stream = mediaStreamRef.current;
@@ -1181,19 +1247,18 @@ export default function SushiGame({
           window.cancelAnimationFrame(vadRafRef.current);
           if (sessionId !== voiceSessionRef.current) return;
 
-          const rearmHandsFree = () => {
+          const rearm = () => {
             if (sessionId !== voiceSessionRef.current) return;
             setVoiceState("idle");
-            window.setTimeout(() => {
+            voiceRestartTimerRef.current = window.setTimeout(() => {
               if (sessionId === voiceSessionRef.current) {
-                void startAutoVoiceListen(orderForListen, { manual: false });
+                void startAutoVoiceListenRef.current?.(orderForListen, { manual: false });
               }
             }, 260);
           };
 
-          // Silence / no speech yet -> stay hands-free and seamlessly re-arm mic!
           if (!chunks.length || (!heardSpeech && !manualVoiceRef.current)) {
-            rearmHandsFree();
+            rearm();
             return;
           }
           setVoiceState("transcribing");
@@ -1204,20 +1269,21 @@ export default function SushiGame({
             const res = await fetch("/api/japanese/transcribe", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                audioBase64,
-                format,
-              }),
+              body: JSON.stringify({ audioBase64, format }),
             });
             if (sessionId !== voiceSessionRef.current) return;
             const data = await res.json().catch(() => ({}));
+            if (data?.error === "stt_auth_error") {
+              setVoiceState("idle");
+              onNotify?.("Server voice transcription unavailable — use Chrome/Safari for instant browser voice");
+              return;
+            }
             const heardRaw = data?.hiragana || data?.transcript || "";
             const transcriptRaw = data?.transcript || "";
-            setVoiceHeard(heardRaw);
+            if (heardRaw || transcriptRaw) setVoiceHeard(heardRaw || transcriptRaw);
 
-            // Empty / pure ambient noise -> stay on this word and seamlessly re-arm mic!
             if (!normalizeJp(heardRaw) && !normalizeJp(transcriptRaw)) {
-              rearmHandsFree();
+              rearm();
               return;
             }
 
@@ -1225,23 +1291,23 @@ export default function SushiGame({
               isStrictJapaneseMatch(heardRaw, orderForListen.word, orderForListen.reading, {
                 allowPoliteTail: true,
                 altReadings: orderForListen.altReadings,
+                kanjiReadingsMap,
               }) ||
               isStrictJapaneseMatch(transcriptRaw, orderForListen.word, orderForListen.reading, {
                 allowPoliteTail: true,
                 altReadings: orderForListen.altReadings,
+                kanjiReadingsMap,
               });
 
             setVoiceState("idle");
             if (matched) handleServe(orderForListen);
-            else handleSpoil(orderForListen, heardRaw || transcriptRaw);
+            else rearm();
           } catch {
-            rearmHandsFree();
+            rearm();
           }
         };
 
         setVoiceState("recording");
-        setVoiceHeard("");
-        // 250ms timeslice guarantees chunks are captured even on quick taps on iOS Safari!
         recorder.start(250);
 
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -1297,29 +1363,153 @@ export default function SushiGame({
       } catch {
         if (sessionId === voiceSessionRef.current) {
           setVoiceState("idle");
-          onNotify?.("Tap again and allow microphone access to speak");
+          onNotify?.("Allow microphone access to use Speaking mode");
         }
       }
     },
-    [handleServe, handleSpoil, onNotify, status, stopRecording],
+    [handleServe, kanjiReadingsMap, onNotify, status, stopRecording],
   );
+
+  const startAutoVoiceListen = useCallback(
+    async (orderForListen, { manual = false, forceFallback = false } = {}) => {
+      if (!orderForListen || status !== "playing") return;
+
+      const sessionId = ++voiceSessionRef.current;
+      manualVoiceRef.current = Boolean(manual);
+
+      stopCharacterVoice();
+      stopBakedVoices();
+      stopIzakayaBgm();
+      stopRecording(false);
+
+      const SpeechRec =
+        !forceFallback && typeof window !== "undefined"
+          ? window.SpeechRecognition || window.webkitSpeechRecognition
+          : null;
+
+      if (SpeechRec) {
+        try {
+          const rec = new SpeechRec();
+          rec.lang = "ja-JP";
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.maxAlternatives = 6;
+          speechRecRef.current = rec;
+
+          let matchedThisSession = false;
+
+          rec.onstart = () => {
+            if (sessionId !== voiceSessionRef.current) return;
+            setVoiceState("recording");
+          };
+
+          rec.onresult = (event) => {
+            if (sessionId !== voiceSessionRef.current || matchedThisSession) return;
+            let latestDisplay = "";
+            const candidates = [];
+
+            for (let i = event.resultIndex; i < event.results.length; i += 1) {
+              const res = event.results[i];
+              if (!res) continue;
+              for (let a = 0; a < res.length; a += 1) {
+                const t = String(res[a]?.transcript || "").trim();
+                if (t) {
+                  candidates.push(t);
+                  if (a === 0) latestDisplay = t;
+                }
+              }
+            }
+
+            if (latestDisplay) {
+              setVoiceHeard(latestDisplay);
+            }
+
+            for (const cand of candidates) {
+              if (
+                isStrictJapaneseMatch(cand, orderForListen.word, orderForListen.reading, {
+                  allowPoliteTail: true,
+                  altReadings: orderForListen.altReadings,
+                  kanjiReadingsMap,
+                })
+              ) {
+                matchedThisSession = true;
+                voiceSessionRef.current += 1;
+                stopRecording(false);
+                setVoiceState("idle");
+                handleServe(orderForListen);
+                return;
+              }
+            }
+          };
+
+          rec.onerror = (event) => {
+            if (sessionId !== voiceSessionRef.current || matchedThisSession) return;
+            const err = String(event?.error || "");
+            if (err === "not-allowed" || err === "service-not-allowed") {
+              speechRecRef.current = null;
+              setVoiceState("idle");
+              onNotify?.("Microphone blocked — allow mic permission and tap Listen again");
+              return;
+            }
+            if (err === "network" || err === "language-not-supported" || err === "audio-capture") {
+              speechRecRef.current = null;
+              void startServerFallbackListen(orderForListen, sessionId, { manual });
+              return;
+            }
+            // "no-speech" / "aborted" -> handled cleanly by onend auto-restart
+          };
+
+          rec.onend = () => {
+            if (speechRecRef.current === rec) speechRecRef.current = null;
+            if (sessionId !== voiceSessionRef.current || matchedThisSession) return;
+            setVoiceState("idle");
+            voiceRestartTimerRef.current = window.setTimeout(() => {
+              if (sessionId === voiceSessionRef.current) {
+                void startAutoVoiceListenRef.current?.(orderForListen, { manual: false });
+              }
+            }, 180);
+          };
+
+          setVoiceState("recording");
+          rec.start();
+          return;
+        } catch {
+          speechRecRef.current = null;
+          // Fall through to server MediaRecorder STT
+        }
+      }
+
+      await startServerFallbackListen(orderForListen, sessionId, { manual });
+    },
+    [handleServe, kanjiReadingsMap, onNotify, startServerFallbackListen, status, stopRecording],
+  );
+
+  useEffect(() => {
+    startAutoVoiceListenRef.current = startAutoVoiceListen;
+  }, [startAutoVoiceListen]);
 
   useEffect(() => {
     if (status !== "playing" || inputMode !== "voice" || !currentOrder) return undefined;
     const t = window.setTimeout(() => {
+      setVoiceHeard("");
       void startAutoVoiceListen(currentOrder, { manual: false });
-    }, 450);
+    }, 240);
     return () => window.clearTimeout(t);
   }, [currentOrder, inputMode, startAutoVoiceListen, status]);
 
   const handleToggleVoiceRecord = useCallback(() => {
     if (!currentOrder) return;
+    if (speechRecRef.current) {
+      // Restart fresh browser recognition session cleanly on tap
+      setVoiceHeard("");
+      void startAutoVoiceListen(currentOrder, { manual: true });
+      return;
+    }
     if (voiceState === "recording") {
-      // User tapped to send right away!
       manualVoiceRef.current = true;
       stopRecording(false);
     } else {
-      // Works from BOTH "idle" AND stuck "transcribing" — always reconnects immediately on tap!
+      setVoiceHeard("");
       void startAutoVoiceListen(currentOrder, { manual: true });
     }
   }, [currentOrder, startAutoVoiceListen, stopRecording, voiceState]);
@@ -3426,36 +3616,41 @@ export default function SushiGame({
                       </div>
                     )
                   ) : (
-                    <div style={{ display: "grid", gap: "6px" }}>
-                      <div style={{ display: "flex", gap: "7px" }}>
+                    <div style={{ display: "grid", gap: "8px" }}>
+                      <div style={{ display: "flex", gap: "8px", alignItems: "stretch" }}>
                         <button
                           type="button"
                           className={styles.primaryBtn}
                           style={{
                             flex: 1,
-                            padding: "14px",
+                            padding: isDesktop ? "14px 18px" : "14px",
                             fontSize: "14.5px",
                             background:
                               voiceState === "recording"
-                                ? "#059669"
+                                ? "linear-gradient(135deg, #059669, #10b981)"
                                 : voiceState === "transcribing"
                                   ? "#d97706"
                                   : "#e11d48",
+                            boxShadow:
+                              voiceState === "recording"
+                                ? "0 0 20px rgba(16,185,129,0.35)"
+                                : "none",
                           }}
                           onClick={() => handleToggleVoiceRecord()}
                         >
                           {voiceState === "recording" ? (
-                            <><Mic size={17} /> Hands-Free Listening… Speak now</>
+                            <><Mic size={17} /> Listening… Say the reading aloud</>
                           ) : voiceState === "transcribing" ? (
                             <><Loader2 size={17} className="animate-spin" /> Checking your answer…</>
                           ) : (
-                            <><Mic size={18} /> Starting mic… (Tap if needed)</>
+                            <><Mic size={18} /> Tap to Start Mic</>
                           )}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSpoil(currentOrder)}
                           aria-label="Pass word"
+                          title="Pass word (Tab)"
                           style={{
                             padding: "0 14px",
                             borderRadius: "14px",
@@ -3465,17 +3660,31 @@ export default function SushiGame({
                             display: "inline-flex",
                             alignItems: "center",
                             justifyContent: "center",
+                            gap: "5px",
+                            fontSize: "12.5px",
+                            fontWeight: 800,
                             cursor: "pointer",
                           }}
                         >
-                          <SkipForward size={18} />
+                          <SkipForward size={17} />
+                          {isDesktop && <span className={styles.kbdHint}>Tab</span>}
                         </button>
                       </div>
-                      {voiceHeard && (
-                        <div style={{ textAlign: "center", fontSize: "12px", color: "#cbd5e1" }}>
-                          Heard: {voiceHeard}
-                        </div>
-                      )}
+                      <div
+                        style={{
+                          minHeight: "22px",
+                          textAlign: "center",
+                          fontSize: "13px",
+                          fontWeight: 700,
+                          color: voiceHeard ? "#fef08a" : "rgba(203,213,225,0.55)",
+                        }}
+                      >
+                        {voiceHeard
+                          ? `Heard: 「${voiceHeard}」`
+                          : voiceState === "recording"
+                            ? "Auto-serves the instant you say the reading"
+                            : "Tap the button above if your browser paused the mic"}
+                      </div>
                     </div>
                   )}
                 </>
