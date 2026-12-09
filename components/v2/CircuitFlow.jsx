@@ -895,6 +895,7 @@ export default function CircuitFlow({
               userId={userId}
               vocabDeck={vocabDeck}
               circuitMode
+              showCareerStatsDesktop
               circuitGoalPlates={circuitSettings?.kaitenWords || 10}
               onCompleteStage={() => goNext("recall")}
               onBankReadingWords={onBankRecallWords}

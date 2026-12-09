@@ -202,6 +202,7 @@ export default function SushiGame({
   circuitMode = false,
   circuitGoalPlates = CIRCUIT_GOAL_PLATES,
   showCareerStats = false,
+  showCareerStatsDesktop = false,
   onCompleteStage,
   onBankReadingWords,
   onNotify,
@@ -240,7 +241,9 @@ export default function SushiGame({
 
   const isDesktop = viewport.width >= 820 && viewport.finePointer;
   const isLandscape = viewport.width > viewport.height && viewport.width >= 540;
-  const isKeyboardCompact = !isLandscape && viewport.height < 560;
+  const isSideSplit = isLandscape && !isDesktop;
+  const isKeyboardCompact = !isSideSplit && !isDesktop && viewport.height < 560;
+  const renderCareerPanel = showCareerStats || (showCareerStatsDesktop && isDesktop);
 
   // Lazy-load 4,400+ JLPT N5-N1 dictionary
   const [extendedDict, setExtendedDict] = useState([]);
@@ -1704,8 +1707,11 @@ export default function SushiGame({
 
   return (
     <>
-      <div className={showCareerStats ? styles.desktopPlayGrid : undefined}>
-      <div className={showCareerStats ? styles.desktopPlaySticky : undefined}>
+      <div className={renderCareerPanel ? styles.desktopPlayGrid : undefined}>
+      <div
+        className={renderCareerPanel ? styles.desktopPlaySticky : undefined}
+        style={!renderCareerPanel && isDesktop ? { maxWidth: "420px", margin: "0 auto", width: "100%" } : undefined}
+      >
       {/* STANDBY SCREEN: CLEAN, BALANCED TOKYO SUSHI SHOP EXTERIOR */}
       <section
         className={styles.card}
@@ -1951,7 +1957,7 @@ export default function SushiGame({
       </div>
 
       {/* CLEAN VISUAL KAITENKOTOBA CAREER & LEVELING STATS */}
-      {showCareerStats && (
+      {renderCareerPanel && (
         <div className={styles.desktopPlaySide}>
           <section className={styles.card} style={{ display: "grid", gap: "14px" }}>
             {/* Top Row: Visual Career Counters + Art Link */}
@@ -2401,22 +2407,38 @@ export default function SushiGame({
               overflow: "hidden",
               overscrollBehavior: "none",
               touchAction: "none",
-              background: "#1a1116",
+              background: isDesktop
+                ? "radial-gradient(circle at 50% 20%, #241621 0%, #0d090f 75%)"
+                : "#1a1116",
               color: "#f8fafc",
               display: "flex",
-              flexDirection: isLandscape ? "row" : "column",
+              justifyContent: "center",
             }}
           >
+            <div
+              style={{
+                width: "100%",
+                maxWidth: isDesktop ? "1040px" : "100%",
+                height: "100%",
+                display: "flex",
+                flexDirection: isSideSplit ? "row" : "column",
+                background: "#1a1116",
+                borderLeft: isDesktop ? "1px solid rgba(251,191,36,0.16)" : "none",
+                borderRight: isDesktop ? "1px solid rgba(251,191,36,0.16)" : "none",
+                boxShadow: isDesktop ? "0 0 80px rgba(0,0,0,0.68)" : "none",
+                overflow: "hidden",
+              }}
+            >
             {/* REGION 1: FULL UNCROPPED 60FPS SUSHI BAR INTERIOR */}
             <div
               style={{
                 position: "relative",
-                flex: isDesktop ? "1.55 1 0%" : isLandscape ? "1.35 1 0%" : "1 1 0%",
-                minHeight: isLandscape ? "100%" : "195px",
+                flex: isSideSplit ? "1.35 1 0%" : "1 1 0%",
+                minHeight: isSideSplit ? "100%" : isDesktop ? "320px" : "195px",
                 background: "#1a1116",
                 overflow: "hidden",
-                borderBottom: isLandscape ? "none" : "2px solid #5c3a21",
-                borderRight: isLandscape ? "2px solid #5c3a21" : "none",
+                borderBottom: isSideSplit ? "none" : "2px solid #5c3a21",
+                borderRight: isSideSplit ? "2px solid #5c3a21" : "none",
               }}
             >
               <KaitenCanvas
@@ -2728,25 +2750,47 @@ export default function SushiGame({
               </div>
             </div>
 
-            {/* REGION 2: CHARACTER + SUSHI ORDER CARD & CLEAN CONTROLS */}
+            {/* REGION 2: UNIFIED LOWER COMMAND DESK (Directly below the Sushi Bar on Desktop — zero eye travel!) */}
             <div
               style={{
-                flex: isDesktop ? "0 0 min(440px, 42vw)" : isLandscape ? "1 1 0%" : "0 0 auto",
+                flex: isSideSplit ? "1 1 0%" : "0 0 auto",
                 background: "linear-gradient(180deg, #211520 0%, #120c14 100%)",
                 padding: isDesktop
-                  ? "22px 24px"
+                  ? "14px 22px 18px"
                   : isKeyboardCompact
                     ? "8px 10px 10px"
                     : "10px 12px max(34px, calc(env(safe-area-inset-bottom) + 20px))",
                 display: "flex",
                 flexDirection: "column",
-                justifyContent: isDesktop ? "center" : "space-between",
-                gap: isDesktop ? "12px" : isKeyboardCompact ? "6px" : "8px",
+                justifyContent: "space-between",
+                gap: isDesktop ? "10px" : isKeyboardCompact ? "6px" : "8px",
                 overflowY: "auto",
               }}
             >
+              <div
+                style={{
+                  width: "100%",
+                  maxWidth: isDesktop ? "880px" : "100%",
+                  margin: "0 auto",
+                  display: "grid",
+                  gap: isDesktop ? "10px" : isKeyboardCompact ? "6px" : "8px",
+                }}
+              >
               {status === "playing" ? (
                 <>
+                  {/* ROW 1 ON DESKTOP: ORDER CARD + FIXED-SLOT FEEDBACK SIDE-BY-SIDE (ZERO LAYOUT JUMP!) */}
+                  <div
+                    style={
+                      isDesktop
+                        ? {
+                            display: "grid",
+                            gridTemplateColumns: "minmax(0, 1.45fr) minmax(0, 0.95fr)",
+                            gap: "12px",
+                            alignItems: "stretch",
+                          }
+                        : { display: "grid", gap: isKeyboardCompact ? "6px" : "8px" }
+                    }
+                  >
                   {/* FULL-WIDTH ORDER CARD: CUSTOMER PORTRAIT (LEFT) · KANJI WORD (CENTER) · SUSHI DISH (RIGHT) */}
                   {currentOrder && (
                     <motion.div
@@ -2919,27 +2963,29 @@ export default function SushiGame({
                     </motion.div>
                   )}
 
-                  {/* CENTERED WORD DETAILS FEEDBACK PILL (Directly below the stage order ticket for effortless glance!) */}
-                  {feedback && (
+                  {/* CENTERED WORD DETAILS FEEDBACK PILL (Fixed side slot on Desktop for zero layout jitter!) */}
+                  {feedback ? (
                     <div
                       style={{
                         position: "relative",
-                        padding: "7px 42px",
-                        borderRadius: "12px",
+                        padding: isDesktop ? "10px 44px 10px 14px" : "7px 42px",
+                        borderRadius: isDesktop ? "16px" : "12px",
                         background:
-                          feedback.kind === "hit" ? "rgba(16,185,129,0.2)" : "rgba(225,29,72,0.24)",
-                        border: `1px solid ${
+                          feedback.kind === "hit" ? "rgba(16,185,129,0.18)" : "rgba(225,29,72,0.22)",
+                        border: `1.5px solid ${
                           feedback.kind === "hit" ? "rgba(52,211,153,0.45)" : "rgba(244,63,94,0.5)"
                         }`,
-                        textAlign: "center",
-                        display: "grid",
-                        justifyItems: "center",
-                        gap: "1px",
+                        textAlign: isDesktop ? "left" : "center",
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "center",
+                        alignItems: isDesktop ? "flex-start" : "center",
+                        gap: "2px",
                       }}
                     >
                       <div
                         style={{
-                          fontSize: "14px",
+                          fontSize: isDesktop ? "15px" : "14px",
                           fontWeight: 900,
                           color: feedback.kind === "hit" ? "#6ee7b7" : "#fda4af",
                           lineHeight: 1.25,
@@ -2968,9 +3014,10 @@ export default function SushiGame({
                         type="button"
                         onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}
                         aria-label="Replay word audio"
+                        title="Replay pronunciation (Space)"
                         style={{
                           position: "absolute",
-                          right: "8px",
+                          right: "10px",
                           top: "50%",
                           transform: "translateY(-50%)",
                           width: "30px",
@@ -2988,9 +3035,32 @@ export default function SushiGame({
                         <Volume2 size={14} />
                       </button>
                     </div>
-                  )}
+                  ) : isDesktop ? (
+                    <div
+                      style={{
+                        borderRadius: "16px",
+                        border: "1px dashed rgba(251,191,36,0.28)",
+                        background: "rgba(255,255,255,0.04)",
+                        padding: "10px 14px",
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "center",
+                        gap: "3px",
+                        color: "rgba(226,232,240,0.75)",
+                      }}
+                    >
+                      <div style={{ fontSize: "12px", fontWeight: 900, color: "#fde68a", letterSpacing: "0.03em" }}>
+                        LAST DISH SERVED
+                      </div>
+                      <div style={{ fontSize: "12px", fontWeight: 600, lineHeight: 1.35 }}>
+                        Type the Kanji reading below — auto-serves the instant it matches!
+                      </div>
+                    </div>
+                  ) : null}
+                  </div>
 
-                  {/* SLIM BOOSTS BAR */}
+                  {/* SLIM BOOSTS BAR (Mobile & Voice/Flick modes; Desktop Type mode integrates boosts right next to input!) */}
+                  {!(isDesktop && inputMode === "type" && useSystemKeyboard) && (
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
                     <button
                       type="button"
@@ -3059,12 +3129,13 @@ export default function SushiGame({
                       {isDesktop && <span className={styles.kbdHint}>3</span>}
                     </button>
                   </div>
+                  )}
 
                   {/* INPUT: DESKTOP/SYSTEM KEYBOARD (DEFAULT ON DESKTOP) OR FLICK KEYBOARD OR VOICE */}
                   {inputMode === "type" ? (
                     useSystemKeyboard ? (
                       <div style={{ display: "grid", gap: "8px" }}>
-                        <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px" }}>
+                        <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px", alignItems: "stretch" }}>
                           <input
                             key={currentOrder?.id || "inp"}
                             ref={inputRef}
@@ -3082,9 +3153,9 @@ export default function SushiGame({
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              padding: isDesktop ? "14px 16px" : "11px 14px",
+                              padding: isDesktop ? "12px 16px" : "11px 14px",
                               borderRadius: "14px",
-                              border: "2px solid rgba(251,191,36,0.65)",
+                              border: "2px solid rgba(251,191,36,0.7)",
                               background: "rgba(255,255,255,0.1)",
                               color: "#ffffff",
                               fontSize: isDesktop ? "22px" : "19px",
@@ -3136,6 +3207,83 @@ export default function SushiGame({
                             <SkipForward size={17} />
                             {isDesktop && <span className={styles.kbdHint}>Tab</span>}
                           </button>
+
+                          {isDesktop && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={boostStock.tea <= 0}
+                                onClick={useTeaBoost}
+                                title="+Time boost (Key 1)"
+                                style={{
+                                  padding: "0 11px",
+                                  borderRadius: "14px",
+                                  border: "1px solid rgba(52,211,153,0.35)",
+                                  background: "rgba(16,185,129,0.16)",
+                                  color: "#6ee7b7",
+                                  fontSize: "12px",
+                                  fontWeight: 800,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  opacity: boostStock.tea > 0 ? 1 : 0.3,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                <Coffee size={13} /> {boostStock.tea}
+                                <span className={styles.kbdHint}>1</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={boostStock.wasabi <= 0}
+                                onClick={useWasabiBoost}
+                                title="2x Pay boost (Key 2)"
+                                style={{
+                                  padding: "0 11px",
+                                  borderRadius: "14px",
+                                  border: "1px solid rgba(251,191,36,0.35)",
+                                  background: "rgba(245,158,11,0.18)",
+                                  color: "#fde047",
+                                  fontSize: "12px",
+                                  fontWeight: 800,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  opacity: boostStock.wasabi > 0 ? 1 : 0.3,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                <Zap size={13} /> {boostStock.wasabi}
+                                <span className={styles.kbdHint}>2</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={boostStock.hint <= 0 || hintRevealed}
+                                onClick={useHintBoost}
+                                title="Reveal Hint (Key 3)"
+                                style={{
+                                  padding: "0 11px",
+                                  borderRadius: "14px",
+                                  border: "1px solid rgba(244,63,94,0.35)",
+                                  background: "rgba(225,29,72,0.18)",
+                                  color: "#fda4af",
+                                  fontSize: "12px",
+                                  fontWeight: 800,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.3,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                <Lightbulb size={13} /> {boostStock.hint}
+                                <span className={styles.kbdHint}>3</span>
+                              </button>
+                            </>
+                          )}
                         </form>
                         {isDesktop && (
                           <div
@@ -3146,15 +3294,13 @@ export default function SushiGame({
                               justifyContent: "center",
                               gap: "8px",
                               fontSize: "11px",
-                              color: "rgba(226,232,240,0.7)",
+                              color: "rgba(226,232,240,0.68)",
                               fontWeight: 600,
                             }}
                           >
                             <span>Romaji or Japanese IME · auto-serves</span>
                             <span>·</span>
-                            <span><span className={styles.kbdHint}>Tab</span> Pass</span>
-                            <span>·</span>
-                            <span><span className={styles.kbdHint}>1</span><span className={styles.kbdHint}>2</span><span className={styles.kbdHint}>3</span> Boosts</span>
+                            <span><span className={styles.kbdHint}>Space</span> Bell / Audio</span>
                             <span>·</span>
                             <span><span className={styles.kbdHint}>Esc</span> Exit</span>
                             <button
@@ -3285,7 +3431,16 @@ export default function SushiGame({
                 </>
               ) : (
                 /* REWARDING SHIFT SUMMARY WITH EVOLVED CHEF & XP PROGRESS */
-                <div style={{ display: "grid", gap: "10px", margin: "auto 0" }}>
+                <div
+                  style={{
+                    display: "grid",
+                    gap: "10px",
+                    margin: "auto",
+                    width: "100%",
+                    maxWidth: isDesktop ? "540px" : "100%",
+                    padding: isDesktop ? "4px 0" : 0,
+                  }}
+                >
                   {leveledUpTo && (
                     <motion.div
                       initial={{ scale: 0.9, opacity: 0 }}
@@ -3382,6 +3537,7 @@ export default function SushiGame({
                       onClick={startGame}
                     >
                       <RotateCcw size={15} /> Again
+                      {isDesktop && <span className={styles.kbdHint}>Enter</span>}
                     </button>
                     {circuitMode && (
                       <button
@@ -3399,6 +3555,8 @@ export default function SushiGame({
                   </div>
                 </div>
               )}
+              </div>
+            </div>
             </div>
           </motion.div>
         )}
