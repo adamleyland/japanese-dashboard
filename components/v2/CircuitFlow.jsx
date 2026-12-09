@@ -62,6 +62,13 @@ function estimateSpeakingPauseMs(durationSeconds, rate = 1.0, expression = "") {
   return Math.max(1200, Math.min(12000, Math.round(baseSeconds * 1150 + 650)));
 }
 
+function getLocalDayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const mins = Math.floor(safe / 60);
@@ -144,13 +151,34 @@ export default function CircuitFlow({
 
   // ---------------- STAGE 2: Automatic Adaptive i+1 Daily Japanese Read ----------------
   const readLength = circuitSettings?.readLength || "medium";
-  const todayDayKey = new Date().toISOString().slice(0, 10);
+  const todayDayKey = getLocalDayKey();
   const [readTapCount, setReadTapCount] = useState(0);
-  const storyCacheKey = `kotonoha_daily_read_v3:${userId || "local"}:${todayDayKey}:${readLength}`;
+  const storyCacheKey = `kotonoha_daily_read_v4:${userId || "local"}:${todayDayKey}:${readLength}`;
+  const readHistoryKey = `kotonoha_read_history_v1:${userId || "local"}`;
   const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
   const [storyLoading, setStoryLoading] = useState(false);
   const [readSlow, setReadSlow] = useState(false);
   const [storyImgFailed, setStoryImgFailed] = useState(false);
+
+  const recordStoryInHistory = useCallback(
+    (storyObj) => {
+      if (!storyObj?.title) return;
+      const prev = readLocalJson(readHistoryKey, []);
+      const list = Array.isArray(prev) ? prev : [];
+      const filtered = list.filter((item) => item?.title !== storyObj.title);
+      const next = [
+        {
+          id: storyObj.id || "",
+          title: storyObj.title,
+          category: storyObj.category || "",
+          day: todayDayKey,
+        },
+        ...filtered,
+      ].slice(0, 40);
+      writeLocalJson(readHistoryKey, next);
+    },
+    [readHistoryKey, todayDayKey],
+  );
 
   useEffect(() => {
     setAiStory(readLocalJson(storyCacheKey, null));
@@ -162,6 +190,17 @@ export default function CircuitFlow({
     setStoryImgFailed(false);
     setReadTapCount(0);
     try {
+      // Build anti-repeat history (last 40 titles/ids + last 3 categories + currently displayed story)
+      const history = readLocalJson(readHistoryKey, []);
+      const historyList = Array.isArray(history) ? history : [];
+      const currentEntry = aiStory?.title
+        ? [{ id: aiStory.id || "", title: aiStory.title, category: aiStory.category || "" }]
+        : [];
+      const combined = [...currentEntry, ...historyList];
+      const excludeTitles = [...new Set(combined.map((h) => h?.title).filter(Boolean))].slice(0, 40);
+      const excludeIds = [...new Set(combined.map((h) => h?.id).filter(Boolean))].slice(0, 40);
+      const excludeCategories = [...new Set(combined.map((h) => h?.category).filter(Boolean))].slice(0, 3);
+
       // Closed-loop 4 Strands: weave up to 5 active mined/weak Kaiten words naturally into today's read!
       const kaitenSave = readLocalJson(`kotonoha_sushi_rpg_v2:${userId || "local"}`, {});
       const focusWords = getFocusWordsForReading(kaitenSave, vocabDeck, 5);
@@ -172,28 +211,43 @@ export default function CircuitFlow({
           length: readLength,
           level: readerLevel,
           focusWords,
+          excludeTitles,
+          excludeIds,
+          excludeCategories,
         }),
       });
       const data = await res.json();
       if (data?.story?.paragraphs?.length) {
         setAiStory(data.story);
-        writeLocalJson(storyCacheKey, data.story);
+        recordStoryInHistory(data.story);
+        // Only cache non-offline stories for the full day so live articles always replace emergency fallbacks
+        if (data.source !== "fallback") {
+          writeLocalJson(storyCacheKey, data.story);
+        }
       }
     } catch {
-      const fallback = MICRO_READINGS[Math.floor(Math.random() * MICRO_READINGS.length)];
-      setAiStory({
-        id: `fb_${Date.now()}`,
+      const history = readLocalJson(readHistoryKey, []);
+      const seenTitles = new Set((Array.isArray(history) ? history : []).map((h) => h?.title));
+      if (aiStory?.title) seenTitles.add(aiStory.title);
+      const unseen = MICRO_READINGS.filter((item) => !seenTitles.has(item.title));
+      const pool = unseen.length ? unseen : MICRO_READINGS;
+      const fallback = pool[Math.floor(Math.random() * pool.length)];
+      const storyObj = {
+        id: fallback.id,
         title: fallback.title,
-        category: "読み物",
+        category: fallback.category || "読み物",
         level: fallback.level,
-        readMinutes: 3,
+        readMinutes: fallback.readMinutes || 3,
         imageUrl: "",
         paragraphs: fallback.paragraphs,
-      });
+        sourceLabel: "厳選読み物",
+      };
+      setAiStory(storyObj);
+      recordStoryInHistory(storyObj);
     } finally {
       setStoryLoading(false);
     }
-  }, [readLength, readerLevel, storyCacheKey, userId, vocabDeck]);
+  }, [aiStory, readHistoryKey, readLength, readerLevel, recordStoryInHistory, storyCacheKey, userId, vocabDeck]);
 
   useEffect(() => {
     if (stage === "read" && !aiStory && !storyLoading) {
@@ -958,6 +1012,11 @@ export default function CircuitFlow({
                       {aiStory.readMinutes} min
                     </span>
                   ) : null}
+                  {aiStory.sourceLabel ? (
+                    <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#fde68a" }}>
+                      {aiStory.sourceLabel}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -970,6 +1029,7 @@ export default function CircuitFlow({
                       {aiStory?.category ? <span className={`${styles.badge} ${styles.badgeAccent}`}>{aiStory.category}</span> : null}
                       {aiStory?.level ? <span className={`${styles.badge} ${styles.badgeIndigo}`}>{aiStory.level}</span> : null}
                       {aiStory?.readMinutes ? <span className={styles.badge}>{aiStory.readMinutes} min</span> : null}
+                      {aiStory?.sourceLabel ? <span className={styles.badge}>{aiStory.sourceLabel}</span> : null}
                     </div>
                   )}
                   <h2 style={{ margin: 0, fontSize: "21px", fontWeight: 800, lineHeight: 1.3 }}>

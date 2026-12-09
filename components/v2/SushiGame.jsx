@@ -350,7 +350,8 @@ export default function SushiGame({
   const omakaseRushTriggeredRef = useRef(false);
   const cloudPushTimerRef = useRef(null);
   const cloudMissingTableRef = useRef(false);
-  const [cloudSyncState, setCloudSyncState] = useState("idle"); // "idle" | "syncing" | "synced" | "local"
+  const lastCloudPullRef = useRef(0);
+  const [cloudSyncState, setCloudSyncState] = useState("idle"); // "idle" | "syncing" | "synced" | "missing_table" | "local"
 
   useEffect(() => {
     saveRef.current = save;
@@ -365,30 +366,24 @@ export default function SushiGame({
     servedCountRef.current = servedCount;
   }, [servedCount]);
 
-  // Initial local load + Supabase Cloud Sync merge on mount / user switch
-  useEffect(() => {
-    const localInitial = {
-      ...DEFAULT_SAVE,
-      ...readLocalJson(storageKey, DEFAULT_SAVE),
-    };
-    setSave(localInitial);
-    saveRef.current = localInitial;
-    cloudMissingTableRef.current = false;
-
-    if (!isValidSupabaseUserId(userId)) {
-      setCloudSyncState("local");
-      return undefined;
-    }
-
-    let cancelled = false;
-    setCloudSyncState("syncing");
-    fetchKaitenCloudSave(userId).then((res) => {
-      if (cancelled) return;
-      if (res.status === "missing_table") {
-        cloudMissingTableRef.current = true;
+  const pullAndMergeCloudSave = useCallback(
+    async ({ force = false } = {}) => {
+      if (!isValidSupabaseUserId(userId)) {
         setCloudSyncState("local");
         return;
       }
+      const now = Date.now();
+      if (!force && now - lastCloudPullRef.current < 15000) return;
+      lastCloudPullRef.current = now;
+
+      setCloudSyncState("syncing");
+      const res = await fetchKaitenCloudSave(userId);
+      if (res.status === "missing_table") {
+        cloudMissingTableRef.current = true;
+        setCloudSyncState("missing_table");
+        return;
+      }
+      cloudMissingTableRef.current = false;
       if (res.status === "ok" && res.save) {
         const merged = mergeKaitenSaves(saveRef.current, res.save, DEFAULT_SAVE);
         writeLocalJson(storageKey, merged);
@@ -401,26 +396,54 @@ export default function SushiGame({
           (merged.totalServed || 0) > (res.save.totalServed || 0) ||
           (merged.yen || 0) !== (res.save.yen || 0)
         ) {
-          void upsertKaitenCloudSave(userId, merged);
+          void upsertKaitenCloudSave(userId, merged, DEFAULT_SAVE);
         }
       } else if (res.status === "empty") {
         // First time syncing this account -> seed cloud with current local progress!
         if ((saveRef.current?.xp || 0) > 0 || (saveRef.current?.totalServed || 0) > 0 || (saveRef.current?.yen || 0) > 0) {
-          upsertKaitenCloudSave(userId, saveRef.current).then((up) => {
-            if (!cancelled) setCloudSyncState(up.status === "ok" ? "synced" : "local");
-          });
+          const up = await upsertKaitenCloudSave(userId, saveRef.current, DEFAULT_SAVE);
+          setCloudSyncState(up.status === "ok" ? "synced" : up.status === "missing_table" ? "missing_table" : "local");
         } else {
           setCloudSyncState("synced");
         }
       } else {
         setCloudSyncState("local");
       }
-    });
+    },
+    [storageKey, userId],
+  );
+
+  // Initial local load (plus orphaned guest save recovery) + Supabase Cloud Sync merge on mount / tab focus
+  useEffect(() => {
+    let localInitial = {
+      ...DEFAULT_SAVE,
+      ...readLocalJson(storageKey, DEFAULT_SAVE),
+    };
+    if (isValidSupabaseUserId(userId)) {
+      const guestSave = readLocalJson("kotonoha_sushi_rpg_v2:local", null);
+      if (guestSave && ((guestSave.xp || 0) > 0 || (guestSave.totalServed || 0) > 0)) {
+        localInitial = mergeKaitenSaves(localInitial, guestSave, DEFAULT_SAVE);
+        writeLocalJson(storageKey, localInitial);
+      }
+    }
+    setSave(localInitial);
+    saveRef.current = localInitial;
+    cloudMissingTableRef.current = false;
+
+    void pullAndMergeCloudSave({ force: true });
+
+    const handleResumeSync = () => {
+      if (document.visibilityState === "hidden") return;
+      void pullAndMergeCloudSave({ force: false });
+    };
+    document.addEventListener("visibilitychange", handleResumeSync);
+    window.addEventListener("focus", handleResumeSync);
 
     return () => {
-      cancelled = true;
+      document.removeEventListener("visibilitychange", handleResumeSync);
+      window.removeEventListener("focus", handleResumeSync);
     };
-  }, [storageKey, userId]);
+  }, [pullAndMergeCloudSave, storageKey, userId]);
 
   const rankInfo = useMemo(() => getKaitenRankForXp(save?.xp || 0), [save?.xp]);
   const unlockedTier = rankInfo.current.tier || 1;
@@ -474,18 +497,28 @@ export default function SushiGame({
       const target = explicitSave || saveRef.current;
       if (!target) return;
       setCloudSyncState("syncing");
-      upsertKaitenCloudSave(userId, target).then((res) => {
+      upsertKaitenCloudSave(userId, target, DEFAULT_SAVE).then((res) => {
         if (res.status === "missing_table") {
           cloudMissingTableRef.current = true;
-          setCloudSyncState("local");
+          setCloudSyncState("missing_table");
         } else if (res.status === "ok") {
           setCloudSyncState("synced");
+          // If another device had higher XP/level/upgrades in Supabase, adopt the merged save immediately
+          if (
+            res.save &&
+            ((res.save.xp || 0) > (saveRef.current?.xp || 0) ||
+              (res.save.totalServed || 0) > (saveRef.current?.totalServed || 0))
+          ) {
+            writeLocalJson(storageKey, res.save);
+            saveRef.current = res.save;
+            setSave(res.save);
+          }
         } else {
           setCloudSyncState("local");
         }
       });
     },
-    [userId],
+    [storageKey, userId],
   );
 
   const persistSave = useCallback(
@@ -1760,6 +1793,23 @@ export default function SushiGame({
                 {cloudSyncState === "synced" && (
                   <span title="Synced to Supabase cloud" style={{ display: "inline-flex", alignItems: "center", color: "var(--k-emerald)", flexShrink: 0 }}>
                     <Cloud size={10} />
+                  </span>
+                )}
+                {cloudSyncState === "missing_table" && (
+                  <span
+                    title="Local only: Supabase kaiten_saves table hasn't been created yet"
+                    style={{
+                      fontSize: "9.5px",
+                      fontWeight: 800,
+                      padding: "1px 5px",
+                      borderRadius: "999px",
+                      background: "rgba(245,158,11,0.16)",
+                      color: "#d97706",
+                      flexShrink: 0,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Local only
                   </span>
                 )}
               </div>
