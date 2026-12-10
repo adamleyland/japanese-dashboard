@@ -2,11 +2,11 @@
 
 import { useTheme } from "@/components/providers/ThemeProvider";
 
-// Official Pixel-Art Japanese Wordmark for Kotonoha (言の葉)
-// Automatically uses the crisp light-mode or luminous dark-mode transparent PNG asset.
-export function KotonohaLogo({ height = 32 }) {
+// Official Animated Pixel-Art Japanese Wordmark for Kotonoha (言の葉)
+// Automatically uses the crisp light-mode or luminous dark-mode transparent animated WebP asset.
+export function KotonohaLogo({ height = 36 }) {
   const { isDarkMode } = useTheme();
-  const src = isDarkMode ? "/brand/kotonoha-logo-dark.png" : "/brand/kotonoha-logo-light.png";
+  const src = isDarkMode ? "/brand/kotonoha-logo-dark.webp" : "/brand/kotonoha-logo-light.webp";
 
   return (
     <div

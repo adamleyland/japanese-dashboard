@@ -197,9 +197,9 @@ export default function AuthGate({ isLoading = false }) {
           gap: "22px",
         }}
       >
-        {/* Official Pixel-Art Kotonoha (言の葉) Wordmark */}
+        {/* Official Animated Pixel-Art Kotonoha (言の葉) Wordmark */}
         <div style={{ display: "grid", justifyItems: "center", textAlign: "center", gap: "12px" }}>
-          <KotonohaLogo height={64} />
+          <KotonohaLogo height={84} />
 
           <div style={{ display: "grid", gap: "4px" }}>
             <div style={{ fontSize: "12px", fontWeight: 700, letterSpacing: "0.18em", textTransform: "uppercase", color: palette.accent }}>

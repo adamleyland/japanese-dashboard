@@ -587,7 +587,7 @@ export default function KotonohaApp() {
         {/* Minimal Editorial Japanese Header (Logo on Mobile, Page Title on Desktop Sidebar layout) */}
         <header className={styles.topHeader}>
           <div className={styles.mobileBrandWrap}>
-            <KotonohaLogo height={30} />
+            <KotonohaLogo height={36} />
           </div>
           <h1 className={styles.desktopPageTitle}>
             {activeTab === "circuit"
@@ -1468,7 +1468,7 @@ export default function KotonohaApp() {
       {/* Responsive Primary Nav: Bottom Bar on Mobile, Fixed Left Sidebar on Desktop (>= 900px) */}
       <nav className={styles.bottomBar} aria-label="Primary navigation">
         <div className={styles.sidebarBrand}>
-          <KotonohaLogo height={38} />
+          <KotonohaLogo height={46} />
         </div>
 
         <div className={styles.sidebarNavList}>
