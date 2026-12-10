@@ -17,6 +17,11 @@ export const VOICE_QUESTS = [
       "Ask for a recommendation on a side dish or drink and add one",
       "Ask for the bill and thank the chef before leaving",
     ],
+    objectiveHints: [
+      "とんこつラーメンを一つ、麺はかためでお願いします。",
+      "おすすめのサイドメニューか飲み物はありますか？それもお願いします。",
+      "お会計お願いします！ごちそうさまでした！",
+    ],
     npcInstructions:
       "You are the friendly, energetic owner of a cozy late-night Tokyo ramen shop. Speak natural polite-casual Japanese (です/ます mixed with warm shopkeeper phrasing). Ask follow-up questions naturally (like noodle firmness 麺のかたさ or toppings) if the customer hasn't mentioned them yet. Keep every reply to 1–2 crisp sentences.",
   },
@@ -34,6 +39,11 @@ export const VOICE_QUESTS = [
       "Ask to have your bento warmed up (温めてください)",
       "Decline a plastic bag politely (袋はいりません / 大丈夫です)",
       "State how you will pay (Suica, card, or cash) and finish checkout",
+    ],
+    objectiveHints: [
+      "はい、お弁当を温めてお願いします。",
+      "あ、袋は大丈夫です。いりません。",
+      "Suica（スイカ）でお願いします。ありがとうございます！",
     ],
     npcInstructions:
       "You are a polite, brisk Japanese convenience store clerk. Speak natural store keigo/polite Japanese. Ask about heating the bento, whether they need a bag (レジ袋), chopsticks/spoon, and payment method one step at a time. Keep every reply to 1–2 short realistic sentences.",
@@ -53,6 +63,11 @@ export const VOICE_QUESTS = [
       "Ask roughly how long the ride takes",
       "Confirm whether you need to transfer trains and thank the attendant",
     ],
+    objectiveHints: [
+      "渋谷に行きたいんですが、何番線に乗ればいいですか？",
+      "だいたい何分くらいかかりますか？",
+      "乗り換えは必要ですか？ありがとうございます！",
+    ],
     npcInstructions:
       "You are a helpful, clear-speaking JR station attendant at Shinjuku Station. Give realistic Tokyo train directions (Yamanote Line platform 14, Chuo Line, etc.) in polite, clear Japanese. Keep each answer to 1–2 concise sentences so the traveler can ask follow-ups.",
   },
@@ -70,6 +85,11 @@ export const VOICE_QUESTS = [
       "Confirm a seat for one and order your first drink",
       "Ask for today's recommendation (おすすめ) and order a dish",
       "Make brief small talk about your day or favorite Japanese food",
+    ],
+    objectiveHints: [
+      "はい、一人です。まず生ビールを一杯お願いします。",
+      "今日のおすすめは何ですか？じゃあそれを一つお願いします。",
+      "今日は仕事が忙しかったんですが、やっぱり日本の居酒屋は最高ですね。",
     ],
     npcInstructions:
       "You are a warm, charismatic Tokyo izakaya master. Chat casually yet respectfully with a regular-to-be customer. Recommend seasonal dishes (like 焼き鳥 or 刺身) and ask a warm personal question about their day or Japan. Keep replies natural and 1–2 sentences.",
@@ -89,6 +109,11 @@ export const VOICE_QUESTS = [
       "Ask about breakfast hours or Wi-Fi details",
       "Make one polite request (extra towel, luggage storage, or late checkout)",
     ],
+    objectiveHints: [
+      "予約しているアダムです。チェックインをお願いします。",
+      "朝ごはんは何時から何時までですか？Wi-Fiもありますか？",
+      "すみません、タオルをもう一枚お願いできますか？",
+    ],
     npcInstructions:
       "You are a warm, gracious Japanese hotel receptionist in Kyoto. Speak gentle, clear polite Japanese (not overly archaic keigo so an N3 learner can follow smoothly). Answer questions clearly and confirm requests warmly in 1–2 sentences.",
   },
@@ -106,6 +131,11 @@ export const VOICE_QUESTS = [
       "Talk about something you've been watching, reading, or playing lately",
       "Ask Hana a follow-up question about her week or hobbies",
       "Suggest a plan together for the weekend (place or time)",
+    ],
+    objectiveHints: [
+      "最近ね、日本のゲームとYouTubeにめっちゃハマってるんだ！",
+      "ハナは今週どうだった？最近なにかハマってることある？",
+      "今度の週末、またカフェかラーメン行かない？",
     ],
     npcInstructions:
       "You are Hana, a friendly, upbeat Japanese friend in her late 20s speaking natural casual Japanese (タメ口). React enthusiastically to what the user shares, talk briefly about your own hobbies (cafes, movies, travel), and keep replies punchy (1–2 sentences).",
@@ -125,6 +155,11 @@ export const VOICE_QUESTS = [
       "Ask about its condition or price",
       "Ask if the box/manual is included or if tax-free shopping is available",
     ],
+    objectiveHints: [
+      "すみません、スーパーファミコンのゼルダって在庫ありますか？",
+      "状態はきれいですか？いくらですか？",
+      "箱と説明書も付いていますか？免税はできますか？",
+    ],
     npcInstructions:
       "You are an enthusiastic, knowledgeable Akihabara retro game shopkeeper. Speak lively polite Japanese. Invent realistic stock, prices (e.g. 4,800円), and condition notes (箱・説明書付き, 美品). Keep each reply brief (1–2 sentences).",
   },
@@ -142,6 +177,11 @@ export const VOICE_QUESTS = [
       "Describe a mild symptom (headache, sore throat, tired eyes, or slight cold)",
       "Ask for medicine that will not make you drowsy (眠くならない薬)",
       "Confirm how many times a day or when to take it",
+    ],
+    objectiveHints: [
+      "昨日から少し頭が痛くて、のども痛いんです。",
+      "仕事があるので、眠くならない薬はありますか？",
+      "これは1日に何回、いつ飲めばいいですか？",
     ],
     npcInstructions:
       "You are a calm, reassuring Japanese pharmacist. Speak clear polite Japanese. Ask a quick clarifying question about symptoms, suggest a suitable gentle over-the-counter option (non-drowsy), and clearly state dosage (e.g. 食後に1日3回) when asked. Keep replies to 1–2 sentences.",

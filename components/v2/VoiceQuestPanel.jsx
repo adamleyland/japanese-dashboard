@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle2,
   Circle,
   Eye,
   EyeOff,
+  Lightbulb,
   Mic,
   MicOff,
   PhoneOff,
@@ -19,8 +20,8 @@ import {
   Volume2,
 } from "lucide-react";
 import { VOICE_QUESTS } from "@/data/voiceQuests";
-import { playBountyClaimSfx, playServeChime, unlockAudio } from "@/lib/sushiAudio";
-import { hapticBank, hapticTap } from "@/lib/haptics";
+import { playBountyClaimSfx, playQuestObjectiveChime, unlockAudio } from "@/lib/sushiAudio";
+import { hapticBank, hapticBoss, hapticSuccess, hapticTap } from "@/lib/haptics";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
 
@@ -156,10 +157,17 @@ function base64WavToObjectUrl(b64) {
 }
 
 // ChatGPT-Live-Style Organic Animated Voice Orb
-function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live Mini" }) {
+function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live Mini", celebrateBanner = "" }) {
   // phase: "idle" | "connecting" | "speaking" | "listening" | "thinking"
-  const palette =
-    phase === "listening"
+  const celebrating = Boolean(celebrateBanner);
+  const palette = celebrating
+    ? {
+        core: "radial-gradient(circle at 35% 30%, #fef08a 0%, #10b981 52%, #047857 100%)",
+        glow: "rgba(16, 185, 129, 0.62)",
+        ring: "rgba(250, 204, 21, 0.72)",
+        label: celebrateBanner,
+      }
+    : phase === "listening"
       ? {
           core: "radial-gradient(circle at 35% 30%, #6ee7b7 0%, #10b981 45%, #0f766e 100%)",
           glow: "rgba(16, 185, 129, 0.45)",
@@ -187,7 +195,7 @@ function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live
               label: idleLabel,
             };
 
-  const liveScale = phase === "listening" ? 1 + Math.min(0.28, micLevel * 2.4) : 1;
+  const liveScale = celebrating ? 1.14 : phase === "listening" ? 1 + Math.min(0.28, micLevel * 2.4) : 1;
 
   return (
     <div style={{ display: "grid", justifyItems: "center", gap: "12px", padding: "10px 0 4px" }}>
@@ -234,18 +242,22 @@ function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live
         {/* Main Glowing Liquid Orb */}
         <motion.div
           animate={
-            phase === "speaking"
-              ? { scale: [0.98, 1.09, 0.96, 1.06, 0.98] }
-              : phase === "listening"
-                ? { scale: liveScale }
-                : phase === "thinking" || phase === "connecting"
-                  ? { scale: [0.95, 1.05, 0.95], rotate: [0, 180, 360] }
-                  : { scale: [1, 1.03, 1] }
+            celebrating
+              ? { scale: [1, 1.18, 1.07, 1.14, 1.05] }
+              : phase === "speaking"
+                ? { scale: [0.98, 1.09, 0.96, 1.06, 0.98] }
+                : phase === "listening"
+                  ? { scale: liveScale }
+                  : phase === "thinking" || phase === "connecting"
+                    ? { scale: [0.95, 1.05, 0.95], rotate: [0, 180, 360] }
+                    : { scale: [1, 1.03, 1] }
           }
           transition={
-            phase === "listening"
-              ? { type: "spring", stiffness: 280, damping: 18 }
-              : { duration: phase === "speaking" ? 1.3 : 2.6, repeat: Infinity, ease: "easeInOut" }
+            celebrating
+              ? { duration: 0.75, ease: "easeOut" }
+              : phase === "listening"
+                ? { type: "spring", stiffness: 280, damping: 18 }
+                : { duration: phase === "speaking" ? 1.3 : 2.6, repeat: Infinity, ease: "easeInOut" }
           }
           style={{
             width: "92px",
@@ -274,7 +286,19 @@ function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live
         </motion.div>
       </div>
 
-      <span style={{ fontSize: "12px", fontWeight: 800, color: "var(--k-text-muted)", letterSpacing: "0.02em" }}>
+      <span
+        style={{
+          fontSize: "12px",
+          fontWeight: 800,
+          color: celebrating ? "#059669" : "var(--k-text-muted)",
+          letterSpacing: "0.02em",
+          padding: celebrating ? "4px 12px" : 0,
+          borderRadius: "999px",
+          background: celebrating ? "rgba(16, 185, 129, 0.14)" : "transparent",
+          border: celebrating ? "1px solid rgba(16, 185, 129, 0.32)" : "1px solid transparent",
+          transition: "all 0.2s ease",
+        }}
+      >
         {palette.label}
       </span>
     </div>
@@ -306,8 +330,25 @@ export default function VoiceQuestPanel({
   const [completed, setCompleted] = useState([false, false, false]);
   const [questCleared, setQuestCleared] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
+  const [showPhraseHint, setShowPhraseHint] = useState(false);
+  const [celebrateBanner, setCelebrateBanner] = useState("");
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
+  const celebrateTimerRef = useRef(null);
+
+  const triggerObjectiveCelebrate = useCallback((bannerText, { isVictory = false, stepNum = 1 } = {}) => {
+    setCelebrateBanner(bannerText);
+    setShowPhraseHint(false);
+    window.clearTimeout(celebrateTimerRef.current);
+    celebrateTimerRef.current = window.setTimeout(() => setCelebrateBanner(""), isVictory ? 3200 : 2100);
+    if (isVictory) {
+      playBountyClaimSfx();
+      hapticBoss();
+    } else {
+      playQuestObjectiveChime(stepNum);
+      hapticSuccess();
+    }
+  }, []);
 
   const activeRef = useRef(false);
   const sessionSeqRef = useRef(0);
@@ -441,6 +482,7 @@ export default function VoiceQuestPanel({
     () => () => {
       activeRef.current = false;
       sessionSeqRef.current += 1;
+      window.clearTimeout(celebrateTimerRef.current);
       stopAudio();
       stopRealtime();
       stopListening(true);
@@ -547,10 +589,10 @@ export default function VoiceQuestPanel({
 
         if (data?.questCleared && !questCleared) {
           setQuestCleared(true);
-          playBountyClaimSfx();
+          triggerObjectiveCelebrate("★ Mission Complete! 3/3", { isVictory: true, stepNum: 3 });
           onNotify?.("Quest Complete! Time counts toward Shadowing.");
         } else if (nextDone > prevDone) {
-          playServeChime(nextDone + 2, false);
+          triggerObjectiveCelebrate(`✓ Objective ${nextDone}/3 Clear!`, { isVictory: false, stepNum: nextDone });
         }
 
         playNpcAndResumeListen(audioUrl, seq);
@@ -564,7 +606,7 @@ export default function VoiceQuestPanel({
         }, 1200);
       }
     },
-    [onNotify, playNpcAndResumeListen, questCleared],
+    [onNotify, playNpcAndResumeListen, questCleared, triggerObjectiveCelebrate],
   );
 
   // ALWAYS HANDS-FREE AUTO-VAD LISTENING LOOP
@@ -831,13 +873,23 @@ export default function VoiceQuestPanel({
               if (nextCompleted.every(Boolean) && !questClearedRef.current) {
                 questClearedRef.current = true;
                 setQuestCleared(true);
-                playBountyClaimSfx();
+                triggerObjectiveCelebrate("★ Mission Complete! 3/3", { isVictory: true, stepNum: 3 });
                 onNotify?.("Quest Complete! Time counts toward Shadowing.");
               } else if (nextDone > prevDone) {
-                playServeChime(nextDone + 2, false);
+                triggerObjectiveCelebrate(`✓ Objective ${idx + 1} Clear! (${nextDone}/3)`, {
+                  isVictory: false,
+                  stepNum: nextDone,
+                });
               }
             }
           } catch {}
+
+          // Dynamically steer GPT Live toward the exact next uncompleted objective (guardrails!)
+          const nextRemainingIdx = completedRef.current.findIndex((done) => !done);
+          const nextSteeringGoal =
+            nextRemainingIdx >= 0
+              ? `Next objective to guide the learner toward in character: ${currentQuest.objectives[nextRemainingIdx]}`
+              : "ALL_OBJECTIVES_COMPLETE — praise/react warmly in character and wrap up the scene naturally in 1–2 Japanese sentences.";
 
           // Always acknowledge the tool call back to Realtime API
           sendEvent({
@@ -845,7 +897,11 @@ export default function VoiceQuestPanel({
             item: {
               type: "function_call_output",
               call_id: callId,
-              output: JSON.stringify({ ok: true, completed: completedRef.current }),
+              output: JSON.stringify({
+                ok: true,
+                completed: completedRef.current,
+                next_steering_instruction: nextSteeringGoal,
+              }),
             },
           });
           if (!hasAudioInResponse) {
@@ -919,6 +975,11 @@ export default function VoiceQuestPanel({
               }
               return [...prev, { id: msgId, role: "npc", text: finalText, audioUrl: "" }];
             });
+          } else if (t === "response.function_call_arguments.done") {
+            // Fire chime + checkmark IMMEDIATELY the instant GPT Live completes the tool call (zero waiting!)
+            if (event?.name === "complete_quest_objective" && event?.call_id) {
+              handleObjectiveToolCall(event.call_id, event.arguments, true);
+            }
           } else if (t === "response.done") {
             const output = Array.isArray(event?.response?.output) ? event.response.output : [];
             const hasSpokenMsg = output.some((item) => item?.type === "message");
@@ -965,7 +1026,7 @@ export default function VoiceQuestPanel({
         setErrorMsg(err?.message || "Could not connect GPT Live voice.");
       }
     },
-    [onNotify, stopListening, stopRealtime],
+    [onNotify, stopListening, stopRealtime, triggerObjectiveCelebrate],
   );
 
   // 1-TAP INSTANT LIVE CONVERSATION START!
@@ -991,6 +1052,8 @@ export default function VoiceQuestPanel({
     setMessages([]);
     setCompleted(quest.objectives.map(() => false));
     setQuestCleared(false);
+    setShowPhraseHint(false);
+    setCelebrateBanner("");
     setMicMuted(false);
     setElapsedSec(0);
 
@@ -1095,6 +1158,27 @@ export default function VoiceQuestPanel({
     manualSendRef.current = true;
     stopListening(false);
   }, [phase, stopListening]);
+
+  const handleAskSlower = useCallback(() => {
+    hapticTap();
+    if (!dcRef.current || dcRef.current.readyState !== "open") return;
+    try {
+      dcRef.current.send(
+        JSON.stringify({
+          type: "response.create",
+          response: {
+            instructions:
+              "Repeat your last Japanese line slightly slower and in clear, friendly Japanese while staying 100% in character (1–2 short sentences).",
+          },
+        }),
+      );
+      setPhase("thinking");
+    } catch {}
+  }, []);
+
+  const activeObjectiveIdx = completed.findIndex((done) => !done);
+  const currentHintPhrase =
+    activeObjectiveIdx >= 0 ? quest.objectiveHints?.[activeObjectiveIdx] || "" : "";
 
   const latestNpc = [...messages].reverse().find((m) => m.role === "npc") || null;
   const latestUser = [...messages].reverse().find((m) => m.role === "user") || null;
@@ -1341,15 +1425,15 @@ export default function VoiceQuestPanel({
         </div>
       </div>
 
-      {/* Live Monitored Objective Checklist */}
+      {/* Live Monitored Objective Checklist (highlights the active NEXT goal & pops emerald on chime!) */}
       <div
         style={{
           padding: "9px 12px",
           borderRadius: "14px",
           background: questCleared ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
-          border: `1px solid ${questCleared ? "rgba(5,150,105,0.38)" : "var(--k-border)"}`,
+          border: `1px solid ${questCleared ? "rgba(5,150,105,0.42)" : "var(--k-border)"}`,
           display: "grid",
-          gap: "5px",
+          gap: "6px",
         }}
       >
         {questCleared && (
@@ -1359,33 +1443,91 @@ export default function VoiceQuestPanel({
         )}
         {quest.objectives.map((obj, idx) => {
           const isDone = Boolean(completed[idx]);
+          const isNext = !questCleared && idx === activeObjectiveIdx;
           return (
-            <div
+            <motion.div
               key={idx}
+              animate={isDone ? { scale: [1, 1.03, 1] } : { scale: 1 }}
+              transition={{ duration: 0.32 }}
               style={{
                 display: "flex",
                 alignItems: "flex-start",
                 gap: "7px",
+                padding: isNext ? "6px 8px" : "2px 4px",
+                borderRadius: "10px",
+                background: isNext ? "var(--k-surface)" : "transparent",
+                border: isNext ? "1px solid rgba(225,29,72,0.28)" : "1px solid transparent",
                 fontSize: "11.5px",
-                fontWeight: isDone ? 800 : 600,
-                color: isDone ? "var(--k-emerald)" : "var(--k-text-soft)",
+                fontWeight: isDone || isNext ? 800 : 600,
+                color: isDone ? "var(--k-emerald)" : isNext ? "var(--k-text)" : "var(--k-text-muted)",
                 textDecoration: isDone ? "line-through" : "none",
                 lineHeight: 1.35,
               }}
             >
               {isDone ? (
-                <CheckCircle2 size={13} style={{ flexShrink: 0, marginTop: "2px" }} />
+                <CheckCircle2 size={14} style={{ flexShrink: 0, marginTop: "1px" }} />
               ) : (
-                <Circle size={13} style={{ flexShrink: 0, marginTop: "2px", opacity: 0.45 }} />
+                <Circle
+                  size={13}
+                  style={{
+                    flexShrink: 0,
+                    marginTop: "2px",
+                    color: isNext ? "var(--k-accent)" : undefined,
+                    opacity: isNext ? 1 : 0.45,
+                  }}
+                />
               )}
-              <span>{obj}</span>
-            </div>
+              <span style={{ flex: 1 }}>{obj}</span>
+              {isNext && (
+                <span
+                  style={{
+                    fontSize: "9px",
+                    fontWeight: 900,
+                    letterSpacing: "0.06em",
+                    padding: "2px 6px",
+                    borderRadius: "999px",
+                    background: "var(--k-accent-soft)",
+                    color: "var(--k-accent)",
+                    flexShrink: 0,
+                  }}
+                >
+                  NEXT
+                </span>
+              )}
+            </motion.div>
           );
         })}
       </div>
 
-      {/* Centerpiece Animated Live Voice Orb */}
-      <LiveVoiceOrb phase={phase} micLevel={micLevel} />
+      {/* Centerpiece Animated Live Voice Orb + Instant Objective Celebration Pill */}
+      <LiveVoiceOrb phase={phase} micLevel={micLevel} celebrateBanner={celebrateBanner} />
+
+      {/* 1-Tap Natural Japanese Phrase Hint Card (for the active NEXT objective!) */}
+      <AnimatePresence>
+        {showPhraseHint && currentHintPhrase && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            style={{
+              padding: "9px 12px",
+              borderRadius: "13px",
+              background: "var(--k-indigo-soft)",
+              border: "1px solid rgba(79,70,229,0.28)",
+              display: "grid",
+              gap: "3px",
+            }}
+          >
+            <div style={{ fontSize: "10px", fontWeight: 900, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--k-indigo)" }}>
+              Try saying for Objective {activeObjectiveIdx + 1}:
+            </div>
+            <div style={{ fontSize: "14px", fontWeight: 800, color: "var(--k-text)", lineHeight: 1.45 }}>
+              「{currentHintPhrase}」
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Live Captions & Subtle Coach Tip */}
       {showCaptions && latestNpc && (
@@ -1442,66 +1584,104 @@ export default function VoiceQuestPanel({
         </div>
       )}
 
-      {/* Minimal Live Call Controls */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", paddingTop: "2px" }}>
-        {latestNpc?.audioUrl && (
+      {/* Interactive Live Call Controls (Hint · Slower · Mute/Send · End & Bank) */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: "8px", paddingTop: "2px" }}>
+        {currentHintPhrase && (
           <button
             type="button"
-            className={styles.iconBtn}
-            style={{ width: "44px", height: "44px", borderRadius: "999px" }}
-            onClick={() => {
-              stopListening(false);
-              playNpcAndResumeListen(latestNpc.audioUrl, sessionSeqRef.current);
+            className={showPhraseHint ? styles.primaryBtn : styles.iconBtn}
+            style={{
+              height: "42px",
+              borderRadius: "999px",
+              padding: "0 12px",
+              gap: "5px",
+              fontSize: "12px",
+              background: showPhraseHint ? "var(--k-indigo)" : undefined,
             }}
-            title="Replay last line"
-            aria-label="Replay"
+            onClick={() => {
+              hapticTap();
+              setShowPhraseHint((v) => !v);
+            }}
+            title="Show a natural Japanese phrase hint for your current objective"
+            aria-label="Toggle phrase hint"
           >
-            <RotateCcw size={17} />
+            <Lightbulb size={15} />
+            <span>Hint</span>
           </button>
         )}
 
         {isRealtimeEngine(voiceEngine) ? (
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            style={{
-              height: "44px",
-              borderRadius: "999px",
-              padding: "0 16px",
-              color: micMuted ? "var(--k-accent)" : undefined,
-            }}
-            onClick={handleToggleMute}
-            title={micMuted ? "Unmute microphone" : "Mute microphone"}
-          >
-            {micMuted ? <MicOff size={15} /> : <Mic size={15} />}
-            {micMuted ? "Muted" : "Mute"}
-          </button>
-        ) : (
-          phase === "listening" && (
+          <>
             <button
               type="button"
-              className={styles.secondaryBtn}
-              style={{ height: "44px", borderRadius: "999px", padding: "0 16px" }}
-              onClick={handleSendEarly}
-              title="Send now without waiting for pause"
+              className={styles.iconBtn}
+              style={{ height: "42px", borderRadius: "999px", padding: "0 12px", gap: "5px", fontSize: "12px" }}
+              onClick={handleAskSlower}
+              title="Ask the speaker to repeat slightly slower in Japanese"
+              aria-label="Repeat slower"
             >
-              <Send size={15} /> Send
+              <RotateCcw size={14} />
+              <span>Slower</span>
             </button>
-          )
+            <button
+              type="button"
+              className={styles.iconBtn}
+              style={{
+                width: "42px",
+                height: "42px",
+                borderRadius: "999px",
+                color: micMuted ? "var(--k-accent)" : undefined,
+              }}
+              onClick={handleToggleMute}
+              title={micMuted ? "Unmute microphone" : "Mute microphone"}
+              aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
+            >
+              {micMuted ? <MicOff size={16} /> : <Mic size={16} />}
+            </button>
+          </>
+        ) : (
+          <>
+            {latestNpc?.audioUrl && (
+              <button
+                type="button"
+                className={styles.iconBtn}
+                style={{ width: "42px", height: "42px", borderRadius: "999px" }}
+                onClick={() => {
+                  stopListening(false);
+                  playNpcAndResumeListen(latestNpc.audioUrl, sessionSeqRef.current);
+                }}
+                title="Replay last line"
+                aria-label="Replay"
+              >
+                <RotateCcw size={16} />
+              </button>
+            )}
+            {phase === "listening" && (
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                style={{ height: "42px", borderRadius: "999px", padding: "0 14px" }}
+                onClick={handleSendEarly}
+                title="Send now without waiting for pause"
+              >
+                <Send size={14} /> Send
+              </button>
+            )}
+          </>
         )}
 
         <button
           type="button"
           className={styles.primaryBtn}
           style={{
-            height: "44px",
+            height: "42px",
             borderRadius: "999px",
-            padding: "0 20px",
+            padding: "0 18px",
             background: questCleared ? "var(--k-emerald)" : "#e11d48",
           }}
           onClick={handleEndConversation}
         >
-          <PhoneOff size={16} /> End &amp; Bank
+          <PhoneOff size={15} /> End &amp; Bank
         </button>
       </div>
     </div>
