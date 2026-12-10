@@ -48,6 +48,24 @@ const VOICE_ENGINES = [
   { key: "openrouter", label: "GPT-Audio", sub: "Turn-based" },
 ];
 
+const CARD_SHELL_STYLE = {
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  width: "100%",
+  maxWidth: "100%",
+  minWidth: 0,
+  boxSizing: "border-box",
+  overflow: "hidden",
+};
+
+const STACK_GRID_STYLE = {
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr)",
+  minWidth: 0,
+  maxWidth: "100%",
+  boxSizing: "border-box",
+};
+
 function isRealtimeEngine(engine) {
   return engine === "live-mini" || engine === "live-full";
 }
@@ -214,7 +232,18 @@ function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live
   const liveScale = celebrating ? 1.14 : phase === "listening" ? 1 + Math.min(0.28, micLevel * 2.4) : 1;
 
   return (
-    <div style={{ display: "grid", justifyItems: "center", gap: "12px", padding: "10px 0 4px" }}>
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        justifyItems: "center",
+        gap: "12px",
+        padding: "10px 0 4px",
+        width: "100%",
+        maxWidth: "100%",
+        minWidth: 0,
+      }}
+    >
       <div style={{ position: "relative", width: "126px", height: "126px", display: "grid", placeItems: "center" }}>
         {/* Outer Ambient Ripple Ring 1 */}
         <motion.div
@@ -313,6 +342,9 @@ function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live
           background: celebrating ? "rgba(16, 185, 129, 0.14)" : "transparent",
           border: celebrating ? "1px solid rgba(16, 185, 129, 0.32)" : "1px solid transparent",
           transition: "all 0.2s ease",
+          textAlign: "center",
+          maxWidth: "100%",
+          overflowWrap: "break-word",
         }}
       >
         {palette.label}
@@ -1373,9 +1405,9 @@ export default function VoiceQuestPanel({
       score === null ? "var(--k-indigo)" : score >= 85 ? "var(--k-emerald)" : score >= 70 ? "var(--k-indigo)" : "var(--k-accent)";
 
     return (
-      <div className={styles.card} style={{ display: "grid", gap: "14px" }}>
+      <div className={styles.card} style={{ ...CARD_SHELL_STYLE, gap: "14px" }}>
         {/* Scorecard Header */}
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px", minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
             <div
               style={{
@@ -1755,7 +1787,7 @@ export default function VoiceQuestPanel({
         )}
 
         {/* Seamless Feedback Loop Actions */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: "8px", paddingTop: "2px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.4fr)", gap: "8px", paddingTop: "2px", minWidth: 0 }}>
           <button
             type="button"
             className={styles.secondaryBtn}
@@ -1784,10 +1816,10 @@ export default function VoiceQuestPanel({
   // STANDBY VIEW: Modern 24-Quest Browser + JLPT Level Selector + 1-Tap Start (Zero auto-fetch!)
   if (!active) {
     return (
-      <div className={styles.card} style={{ display: "grid", gap: "13px" }}>
+      <div className={styles.card} style={{ ...CARD_SHELL_STYLE, gap: "13px" }}>
         {/* Mission Header + 24-Scenario Library Trigger */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0, flex: 1 }}>
             <div
               style={{
                 width: "40px",
@@ -1820,7 +1852,10 @@ export default function VoiceQuestPanel({
                   <CheckCircle2 size={14} style={{ color: "var(--k-emerald)", flexShrink: 0 }} />
                 )}
               </div>
-              <div className={styles.cardSub} style={{ fontSize: "11px" }}>
+              <div
+                className={styles.cardSub}
+                style={{ fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
                 {quest.jpTitle} · {quest.npcName}
               </div>
             </div>
@@ -1871,11 +1906,11 @@ export default function VoiceQuestPanel({
             >
               <div
                 style={{
+                  ...STACK_GRID_STYLE,
                   padding: "11px",
                   borderRadius: "16px",
                   background: "var(--k-surface-soft)",
                   border: "1px solid var(--k-border)",
-                  display: "grid",
                   gap: "10px",
                 }}
               >
@@ -1936,9 +1971,10 @@ export default function VoiceQuestPanel({
                 {/* Scrollable Scenario Cards */}
                 <div
                   style={{
+                    ...STACK_GRID_STYLE,
                     maxHeight: "238px",
                     overflowY: "auto",
-                    display: "grid",
+                    overflowX: "hidden",
                     gap: "6px",
                     paddingRight: "2px",
                   }}
@@ -2016,8 +2052,8 @@ export default function VoiceQuestPanel({
         </AnimatePresence>
 
         {/* JLPT Level / Speaking Pace Selector */}
-        <div style={{ display: "grid", gap: "6px" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+        <div style={{ ...STACK_GRID_STYLE, gap: "6px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", minWidth: 0 }}>
             <span className={styles.eyebrow} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
               <Gauge size={11} /> Speaking Level
             </span>
@@ -2150,18 +2186,18 @@ export default function VoiceQuestPanel({
         {/* Mission Objectives Preview */}
         <div
           style={{
+            ...STACK_GRID_STYLE,
             padding: "11px 13px",
             borderRadius: "15px",
             background: "var(--k-surface-soft)",
             border: "1px solid var(--k-border)",
-            display: "grid",
             gap: "7px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+          <div style={{ ...STACK_GRID_STYLE, gap: "2px" }}>
             <span className={styles.eyebrow}>Mission Objectives ({totalObjectives})</span>
-            <span style={{ fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-              {quest.setting.split(".")[0]}
+            <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--k-text-muted)", lineHeight: 1.35 }}>
+              {quest.setting}
             </span>
           </div>
           {quest.objectives.map((obj, idx) => (
@@ -2171,6 +2207,7 @@ export default function VoiceQuestPanel({
                 display: "flex",
                 alignItems: "flex-start",
                 gap: "8px",
+                minWidth: 0,
                 fontSize: "12.5px",
                 fontWeight: 600,
                 lineHeight: 1.38,
@@ -2223,14 +2260,17 @@ export default function VoiceQuestPanel({
 
   // LIVE HANDS-FREE CONVERSATION VIEW (ChatGPT Live Style!)
   return (
-    <div className={styles.card} style={{ display: "grid", gap: "12px" }} data-no-circuit-swipe="true">
+    <div className={styles.card} style={{ ...CARD_SHELL_STYLE, gap: "12px" }} data-no-circuit-swipe="true">
       {/* Live Header */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-        <div style={{ minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: "14px", fontWeight: 900, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {quest.emoji} {quest.title}
           </div>
-          <div className={styles.cardSub} style={{ fontSize: "11px" }}>
+          <div
+            className={styles.cardSub}
+            style={{ fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          >
             {quest.npcName} · {activeLevelObj.label} · {getEngineLabel(voiceEngine)}
           </div>
         </div>
@@ -2263,11 +2303,11 @@ export default function VoiceQuestPanel({
       {/* Live Monitored Objective Checklist + Smooth Progress Bar */}
       <div
         style={{
+          ...STACK_GRID_STYLE,
           padding: "10px 12px",
           borderRadius: "14px",
           background: questCleared ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
           border: `1px solid ${questCleared ? "rgba(5,150,105,0.42)" : "var(--k-border)"}`,
-          display: "grid",
           gap: "7px",
         }}
       >
@@ -2387,11 +2427,11 @@ export default function VoiceQuestPanel({
       {showCaptions && latestNpc && (
         <div
           style={{
+            ...STACK_GRID_STYLE,
             padding: "11px 13px",
             borderRadius: "15px",
             background: "var(--k-surface-soft)",
             border: "1px solid var(--k-border)",
-            display: "grid",
             gap: "6px",
           }}
         >
