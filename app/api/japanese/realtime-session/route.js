@@ -1,0 +1,154 @@
+import { NextResponse } from "next/server";
+import { VOICE_QUESTS } from "@/data/voiceQuests";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const REALTIME_MODELS = {
+  "live-mini": "gpt-realtime-mini",
+  "live-full": "gpt-realtime",
+};
+
+const SUPPORTED_REALTIME_VOICES = new Set([
+  "alloy",
+  "ash",
+  "ballad",
+  "coral",
+  "echo",
+  "sage",
+  "shimmer",
+  "verse",
+  "marin",
+  "cedar",
+]);
+
+function resolveRealtimeVoice(voice) {
+  const clean = String(voice || "").trim().toLowerCase();
+  if (SUPPORTED_REALTIME_VOICES.has(clean)) return clean;
+  if (clean === "onyx") return "cedar";
+  return "ash";
+}
+
+export async function POST(request) {
+  try {
+    const apiKey = process.env.OPENAI_API_KEY || "";
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: "OPENAI_API_KEY is not configured on the server yet." },
+        { status: 503 },
+      );
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const questId = String(body?.questId || "");
+    const engine = String(body?.engine || "live-mini");
+    const quest = VOICE_QUESTS.find((q) => q.id === questId);
+    if (!quest) {
+      return NextResponse.json({ error: "Unknown questId" }, { status: 400 });
+    }
+
+    const model = REALTIME_MODELS[engine] || "gpt-realtime-mini";
+    const voice = resolveRealtimeVoice(quest.voice);
+
+    const objectivesList = quest.objectives
+      .map((obj, idx) => `${idx + 1}. ${obj}`)
+      .join("\n");
+
+    const instructions = [
+      `You are ${quest.npcName} in an interactive Japanese voice immersion roleplay.`,
+      `Setting: ${quest.setting}`,
+      quest.npcInstructions,
+      "",
+      "Learner's 3 Mission Objectives:",
+      objectivesList,
+      "",
+      "STRICT CONVERSATION RULES:",
+      "- Speak ONLY in natural, warm, spoken Japanese (never English, never romaji, never stage directions or brackets).",
+      "- Keep every reply crisp and natural (1–2 sentences) so the learner gets plenty of speaking turns.",
+      "- Gently guide the conversation toward any uncompleted objectives in character.",
+      "- Whenever the learner clearly accomplishes or attempts one of the 3 numbered objectives in Japanese, call the `complete_quest_objective` tool with its 1-based `objective_index` and an optional ultra-short English/Japanese `coach_tip` (<= 14 words, or empty string if great), while continuing your natural Japanese conversation seamlessly.",
+      "- Once all 3 objectives are complete, wrap up warmly in character.",
+    ].join("\n");
+
+    const res = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        session: {
+          type: "realtime",
+          model,
+          instructions,
+          audio: {
+            input: {
+              transcription: {
+                model: "gpt-4o-mini-transcribe",
+                language: "ja",
+              },
+              turn_detection: {
+                type: "semantic_vad",
+                eagerness: "medium",
+                create_response: true,
+                interrupt_response: true,
+              },
+            },
+            output: {
+              voice,
+            },
+          },
+          tools: [
+            {
+              type: "function",
+              name: "complete_quest_objective",
+              description:
+                "Call this silently whenever the learner accomplishes one of the 3 numbered mission objectives in Japanese.",
+              parameters: {
+                type: "object",
+                properties: {
+                  objective_index: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: quest.objectives.length,
+                    description: "1-based index of the objective just accomplished.",
+                  },
+                  coach_tip: {
+                    type: "string",
+                    description:
+                      "Optional concise phrasing upgrade or encouraging tip (<= 14 words, empty string if none needed).",
+                  },
+                },
+                required: ["objective_index"],
+              },
+            },
+          ],
+          tool_choice: "auto",
+        },
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || `OpenAI Realtime error (${res.status})`;
+      console.error("[RealtimeSession] OpenAI error:", res.status, msg);
+      return NextResponse.json({ error: msg }, { status: res.status === 401 ? 502 : res.status });
+    }
+
+    const clientSecret = data?.value || data?.client_secret?.value || "";
+    if (!clientSecret) {
+      return NextResponse.json({ error: "No ephemeral session token returned by OpenAI." }, { status: 502 });
+    }
+
+    return NextResponse.json({
+      clientSecret,
+      expiresAt: data?.expires_at || data?.client_secret?.expires_at || null,
+      model,
+      voice,
+      openingLine: quest.openingLine,
+    });
+  } catch (err) {
+    console.error("[RealtimeSession] exception:", err);
+    return NextResponse.json({ error: "Failed to initialize GPT Live session." }, { status: 500 });
+  }
+}

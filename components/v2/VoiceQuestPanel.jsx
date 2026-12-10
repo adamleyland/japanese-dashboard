@@ -7,7 +7,10 @@ import {
   Circle,
   Eye,
   EyeOff,
+  Mic,
+  MicOff,
   PhoneOff,
+  Radio,
   RotateCcw,
   Send,
   Shuffle,
@@ -20,6 +23,23 @@ import { playBountyClaimSfx, playServeChime, unlockAudio } from "@/lib/sushiAudi
 import { hapticBank, hapticTap } from "@/lib/haptics";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
+
+const VOICE_ENGINE_STORAGE_KEY = "kotonoha_voice_engine_v1";
+const VOICE_ENGINES = [
+  { key: "openrouter", label: "GPT-Audio", sub: "OpenRouter" },
+  { key: "live-mini", label: "Live Mini", sub: "GPT Live" },
+  { key: "live-full", label: "Live Pro", sub: "GPT Live" },
+];
+
+function isRealtimeEngine(engine) {
+  return engine === "live-mini" || engine === "live-full";
+}
+
+function getEngineLabel(engine) {
+  if (engine === "live-full") return "GPT Live Pro";
+  if (engine === "live-mini") return "GPT Live Mini";
+  return "GPT-Audio";
+}
 
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -136,7 +156,7 @@ function base64WavToObjectUrl(b64) {
 }
 
 // ChatGPT-Live-Style Organic Animated Voice Orb
-function LiveVoiceOrb({ phase, micLevel = 0 }) {
+function LiveVoiceOrb({ phase, micLevel = 0, idleLabel = "Hands-free · GPT Live Mini" }) {
   // phase: "idle" | "connecting" | "speaking" | "listening" | "thinking"
   const palette =
     phase === "listening"
@@ -164,7 +184,7 @@ function LiveVoiceOrb({ phase, micLevel = 0 }) {
               core: "radial-gradient(circle at 35% 30%, #fda4af 0%, #e11d48 46%, #4f46e5 100%)",
               glow: "rgba(225, 29, 72, 0.28)",
               ring: "rgba(225, 29, 72, 0.22)",
-              label: "Hands-free · GPT-Audio",
+              label: idleLabel,
             };
 
   const liveScale = phase === "listening" ? 1 + Math.min(0.28, micLevel * 2.4) : 1;
@@ -272,6 +292,13 @@ export default function VoiceQuestPanel({
   const [questIdx, setQuestIdx] = useState(() => Math.floor(Date.now() / 86400000) % VOICE_QUESTS.length);
   const quest = VOICE_QUESTS[questIdx % VOICE_QUESTS.length];
 
+  const [voiceEngine, setVoiceEngine] = useState(() => {
+    if (typeof window === "undefined") return "live-mini";
+    const saved = window.localStorage.getItem(VOICE_ENGINE_STORAGE_KEY);
+    return VOICE_ENGINES.some((e) => e.key === saved) ? saved : "live-mini";
+  });
+  const [micMuted, setMicMuted] = useState(false);
+
   const [active, setActive] = useState(false);
   const [phase, setPhase] = useState("idle"); // "idle" | "connecting" | "speaking" | "listening" | "thinking"
   const [micLevel, setMicLevel] = useState(0);
@@ -285,6 +312,12 @@ export default function VoiceQuestPanel({
   const activeRef = useRef(false);
   const sessionSeqRef = useRef(0);
   const audioRef = useRef(null);
+  const remoteAudioRef = useRef(null);
+  const pcRef = useRef(null);
+  const dcRef = useRef(null);
+  const liveNpcMsgIdRef = useRef("");
+  const handledCallIdsRef = useRef(new Set());
+  const questClearedRef = useRef(false);
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
   const vadCtxRef = useRef(null);
@@ -299,6 +332,16 @@ export default function VoiceQuestPanel({
   const createdUrlsRef = useRef([]);
   const startHandsFreeListenRef = useRef(null);
 
+  const selectVoiceEngine = useCallback((nextKey) => {
+    hapticTap();
+    setVoiceEngine(nextKey);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(VOICE_ENGINE_STORAGE_KEY, nextKey);
+      } catch {}
+    }
+  }, []);
+
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
@@ -308,6 +351,9 @@ export default function VoiceQuestPanel({
   useEffect(() => {
     questRef.current = quest;
   }, [quest]);
+  useEffect(() => {
+    questClearedRef.current = questCleared;
+  }, [questCleared]);
 
   const getOrCreateAudioEl = useCallback(() => {
     if (!audioRef.current && typeof Audio !== "undefined") {
@@ -354,6 +400,36 @@ export default function VoiceQuestPanel({
     }
   }, []);
 
+  const stopRealtime = useCallback(() => {
+    liveNpcMsgIdRef.current = "";
+    handledCallIdsRef.current.clear();
+    if (dcRef.current) {
+      try {
+        dcRef.current.onmessage = null;
+        dcRef.current.onopen = null;
+        dcRef.current.onclose = null;
+        dcRef.current.onerror = null;
+        dcRef.current.close();
+      } catch {}
+      dcRef.current = null;
+    }
+    if (pcRef.current) {
+      try {
+        pcRef.current.ontrack = null;
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.close();
+      } catch {}
+      pcRef.current = null;
+    }
+    if (remoteAudioRef.current) {
+      try {
+        remoteAudioRef.current.pause();
+        remoteAudioRef.current.srcObject = null;
+      } catch {}
+    }
+    setMicMuted(false);
+  }, []);
+
   // Live Shadowing timer while conversation is active
   useEffect(() => {
     if (!active) return undefined;
@@ -366,10 +442,11 @@ export default function VoiceQuestPanel({
       activeRef.current = false;
       sessionSeqRef.current += 1;
       stopAudio();
+      stopRealtime();
       stopListening(true);
       createdUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     },
-    [stopAudio, stopListening],
+    [stopAudio, stopListening, stopRealtime],
   );
 
   const playNpcAndResumeListen = useCallback(
@@ -625,10 +702,276 @@ export default function VoiceQuestPanel({
     startHandsFreeListenRef.current = startHandsFreeListen;
   }, [startHandsFreeListen]);
 
+  // TRUE WEBRTC LIVE VOICE CALL (OpenAI Realtime API: sub-300ms replies, natural barge-in, live tool calls!)
+  const startRealtimeWebRtc = useCallback(
+    async (seq, currentQuest, engineKey) => {
+      try {
+        // 1. Mint short-lived ephemeral token from our Next.js backend
+        const tokenRes = await fetch("/api/japanese/realtime-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            questId: currentQuest.id,
+            engine: engineKey,
+          }),
+        });
+        const tokenData = await tokenRes.json().catch(() => ({}));
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+        if (!tokenRes.ok || !tokenData?.clientSecret) {
+          throw new Error(tokenData?.error || "Could not start GPT Live session.");
+        }
+
+        // 2. Create WebRTC PeerConnection & wire remote NPC audio stream
+        const pc = new RTCPeerConnection();
+        pcRef.current = pc;
+
+        if (!remoteAudioRef.current && typeof Audio !== "undefined") {
+          const el = new Audio();
+          el.autoplay = true;
+          el.playsInline = true;
+          remoteAudioRef.current = el;
+        }
+        const remoteAudioEl = remoteAudioRef.current;
+
+        pc.ontrack = (event) => {
+          if (!activeRef.current || seq !== sessionSeqRef.current) return;
+          if (remoteAudioEl && event.streams?.[0]) {
+            remoteAudioEl.srcObject = event.streams[0];
+            remoteAudioEl.play().catch(() => {});
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (!activeRef.current || seq !== sessionSeqRef.current) return;
+          if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+            setErrorMsg("Live call disconnected — tap End & start again.");
+            setPhase("idle");
+          }
+        };
+
+        // 3. Attach microphone track + live orb RMS meter
+        const stream = mediaStreamRef.current;
+        const audioTrack = stream?.getAudioTracks?.()?.[0];
+        if (!audioTrack) {
+          throw new Error("Microphone track unavailable.");
+        }
+        pc.addTrack(audioTrack, stream);
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx && stream) {
+          if (!vadCtxRef.current || vadCtxRef.current.state === "closed") {
+            vadCtxRef.current = new AudioCtx();
+          }
+          const ctx = vadCtxRef.current;
+          if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          src.connect(analyser);
+          const buf = new Uint8Array(analyser.fftSize);
+          let lastPaint = 0;
+
+          const paintMic = (ts) => {
+            if (!activeRef.current || seq !== sessionSeqRef.current || pcRef.current !== pc) return;
+            analyser.getByteTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i += 1) {
+              const v = (buf[i] - 128) / 128;
+              sum += v * v;
+            }
+            if (ts - lastPaint > 60) {
+              lastPaint = ts;
+              setMicLevel(audioTrack.enabled ? Math.sqrt(sum / buf.length) : 0);
+            }
+            vadRafRef.current = window.requestAnimationFrame(paintMic);
+          };
+          vadRafRef.current = window.requestAnimationFrame(paintMic);
+        }
+
+        // 4. Data channel for real-time transcripts, turn phase & quest objective tool calls
+        const dc = pc.createDataChannel("oai-events");
+        dcRef.current = dc;
+
+        const sendEvent = (payload) => {
+          if (dc.readyState === "open") {
+            dc.send(JSON.stringify(payload));
+          }
+        };
+
+        const handleObjectiveToolCall = (callId, argsRaw, hasAudioInResponse = false) => {
+          if (!callId || handledCallIdsRef.current.has(callId)) return;
+          handledCallIdsRef.current.add(callId);
+          try {
+            const args = typeof argsRaw === "string" ? JSON.parse(argsRaw) : argsRaw || {};
+            const idx = Number(args?.objective_index || 0) - 1;
+            const coachTip = String(args?.coach_tip || "").trim();
+
+            if (idx >= 0 && idx < currentQuest.objectives.length) {
+              const prevDone = completedRef.current.filter(Boolean).length;
+              const nextCompleted = currentQuest.objectives.map(
+                (_, i) => Boolean(completedRef.current[i]) || i === idx,
+              );
+              const nextDone = nextCompleted.filter(Boolean).length;
+              completedRef.current = nextCompleted;
+              setCompleted(nextCompleted);
+
+              if (coachTip) {
+                setMessages((prev) => {
+                  const copy = [...prev];
+                  for (let i = copy.length - 1; i >= 0; i -= 1) {
+                    if (copy[i].role === "npc") {
+                      copy[i] = { ...copy[i], coachTip };
+                      break;
+                    }
+                  }
+                  return copy;
+                });
+              }
+
+              if (nextCompleted.every(Boolean) && !questClearedRef.current) {
+                questClearedRef.current = true;
+                setQuestCleared(true);
+                playBountyClaimSfx();
+                onNotify?.("Quest Complete! Time counts toward Shadowing.");
+              } else if (nextDone > prevDone) {
+                playServeChime(nextDone + 2, false);
+              }
+            }
+          } catch {}
+
+          // Always acknowledge the tool call back to Realtime API
+          sendEvent({
+            type: "conversation.item.create",
+            item: {
+              type: "function_call_output",
+              call_id: callId,
+              output: JSON.stringify({ ok: true, completed: completedRef.current }),
+            },
+          });
+          if (!hasAudioInResponse) {
+            sendEvent({ type: "response.create" });
+          }
+        };
+
+        dc.onopen = () => {
+          if (!activeRef.current || seq !== sessionSeqRef.current) return;
+          setPhase("speaking");
+          // Kick off the NPC's natural Japanese opening greeting immediately
+          sendEvent({
+            type: "response.create",
+            response: {
+              instructions: `Start the roleplay right now by speaking this warm Japanese opening line naturally (verbatim or very close): ${currentQuest.openingLine}`,
+            },
+          });
+        };
+
+        dc.onmessage = (e) => {
+          if (!activeRef.current || seq !== sessionSeqRef.current) return;
+          let event;
+          try {
+            event = JSON.parse(e.data);
+          } catch {
+            return;
+          }
+          const t = String(event?.type || "");
+
+          if (t === "input_audio_buffer.speech_started") {
+            setPhase("listening");
+          } else if (t === "input_audio_buffer.speech_stopped") {
+            setPhase("thinking");
+          } else if (t === "output_audio_buffer.started") {
+            setPhase("speaking");
+          } else if (t === "output_audio_buffer.stopped" || t === "output_audio_buffer.cleared") {
+            setPhase("listening");
+          } else if (t === "conversation.item.input_audio_transcription.completed") {
+            const transcript = String(event?.transcript || "").trim();
+            if (transcript) {
+              setMessages((prev) => [
+                ...prev,
+                { id: `usr_${event.item_id || Date.now()}`, role: "user", text: transcript },
+              ]);
+            }
+          } else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta") {
+            const delta = String(event?.delta || "");
+            if (!delta) return;
+            setPhase("speaking");
+            const msgId = `npc_${event?.response_id || event?.item_id || "live"}`;
+            liveNpcMsgIdRef.current = msgId;
+            setMessages((prev) => {
+              const existingIdx = prev.findIndex((m) => m.id === msgId);
+              if (existingIdx >= 0) {
+                const copy = [...prev];
+                copy[existingIdx] = { ...copy[existingIdx], text: `${copy[existingIdx].text}${delta}` };
+                return copy;
+              }
+              return [...prev, { id: msgId, role: "npc", text: delta, audioUrl: "" }];
+            });
+          } else if (t === "response.output_audio_transcript.done" || t === "response.audio_transcript.done") {
+            const finalText = String(event?.transcript || "").trim();
+            if (!finalText) return;
+            const msgId = `npc_${event?.response_id || event?.item_id || liveNpcMsgIdRef.current || Date.now()}`;
+            setMessages((prev) => {
+              const existingIdx = prev.findIndex((m) => m.id === msgId);
+              if (existingIdx >= 0) {
+                const copy = [...prev];
+                copy[existingIdx] = { ...copy[existingIdx], text: finalText };
+                return copy;
+              }
+              return [...prev, { id: msgId, role: "npc", text: finalText, audioUrl: "" }];
+            });
+          } else if (t === "response.done") {
+            const output = Array.isArray(event?.response?.output) ? event.response.output : [];
+            const hasSpokenMsg = output.some((item) => item?.type === "message");
+            for (const item of output) {
+              if (item?.type === "function_call" && item?.name === "complete_quest_objective") {
+                handleObjectiveToolCall(item.call_id, item.arguments, hasSpokenMsg);
+              }
+            }
+          } else if (t === "error") {
+            const msg = event?.error?.message || "GPT Live voice error";
+            setErrorMsg(msg);
+          }
+        };
+
+        // 5. SDP Offer / Answer exchange directly with OpenAI Realtime WebRTC endpoint
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        const sdpRes = await fetch("https://api.openai.com/v1/realtime/calls", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${tokenData.clientSecret}`,
+            "Content-Type": "application/sdp",
+          },
+          body: offer.sdp,
+        });
+
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+        if (!sdpRes.ok) {
+          const errTxt = await sdpRes.text().catch(() => "");
+          throw new Error(errTxt.slice(0, 140) || `WebRTC handshake failed (${sdpRes.status})`);
+        }
+
+        const answerSdp = await sdpRes.text();
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+        await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+      } catch (err) {
+        if (!activeRef.current || seq !== sessionSeqRef.current) return;
+        stopRealtime();
+        stopListening(true);
+        activeRef.current = false;
+        setActive(false);
+        setPhase("idle");
+        setErrorMsg(err?.message || "Could not connect GPT Live voice.");
+      }
+    },
+    [onNotify, stopListening, stopRealtime],
+  );
+
   // 1-TAP INSTANT LIVE CONVERSATION START!
   const handleStartLiveConversation = useCallback(async () => {
     unlockAudio();
-    // Synchronously prime persistent HTMLAudio element inside the user tap gesture so iOS Safari allows async NPC audio playback!
+    // Synchronously prime persistent audio elements inside the user tap gesture so iOS Safari allows async NPC audio playback!
     try {
       const el = getOrCreateAudioEl();
       if (el) {
@@ -648,18 +991,31 @@ export default function VoiceQuestPanel({
     setMessages([]);
     setCompleted(quest.objectives.map(() => false));
     setQuestCleared(false);
+    setMicMuted(false);
     setElapsedSec(0);
 
-    // Pre-request microphone permission right inside the user tap gesture (critical for iOS Safari!)
+    // Pre-request microphone permission with echoCancellation right inside the user tap gesture!
     try {
       if (navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current) {
-        mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
       }
     } catch {
       setErrorMsg("Please allow microphone access to talk hands-free.");
       activeRef.current = false;
       setActive(false);
       setPhase("idle");
+      return;
+    }
+
+    // Branch cleanly between GPT Live (OpenAI Realtime WebRTC) and GPT-Audio (OpenRouter turn-by-turn)
+    if (isRealtimeEngine(voiceEngine)) {
+      await startRealtimeWebRtc(seq, quest, voiceEngine);
       return;
     }
 
@@ -689,7 +1045,7 @@ export default function VoiceQuestPanel({
       setMessages([{ id: `npc_open_${Date.now()}`, role: "npc", text: quest.openingLine, audioUrl: "" }]);
       void startHandsFreeListen(seq);
     }
-  }, [getOrCreateAudioEl, playNpcAndResumeListen, quest, startHandsFreeListen]);
+  }, [getOrCreateAudioEl, playNpcAndResumeListen, quest, startHandsFreeListen, startRealtimeWebRtc, voiceEngine]);
 
   const [recap, setRecap] = useState(null); // Post-conversation key phrases & coach tips for mining!
 
@@ -697,6 +1053,7 @@ export default function VoiceQuestPanel({
     activeRef.current = false;
     sessionSeqRef.current += 1;
     stopAudio();
+    stopRealtime();
     stopListening(true);
     if (elapsedSec >= 10) {
       hapticBank();
@@ -722,7 +1079,16 @@ export default function VoiceQuestPanel({
     if (wasCleared) {
       onCompleteStage?.();
     }
-  }, [elapsedSec, messages, onBankShadowingSeconds, onCompleteStage, onNotify, quest.title, questCleared, stopAudio, stopListening]);
+  }, [elapsedSec, messages, onBankShadowingSeconds, onCompleteStage, onNotify, quest.title, questCleared, stopAudio, stopListening, stopRealtime]);
+
+  const handleToggleMute = useCallback(() => {
+    const track = mediaStreamRef.current?.getAudioTracks?.()?.[0];
+    if (!track) return;
+    const nextMuted = !micMuted;
+    track.enabled = !nextMuted;
+    setMicMuted(nextMuted);
+    hapticTap();
+  }, [micMuted]);
 
   const handleSendEarly = useCallback(() => {
     if (phase !== "listening") return;
@@ -761,7 +1127,63 @@ export default function VoiceQuestPanel({
           </button>
         </div>
 
-        <LiveVoiceOrb phase="idle" />
+        {/* Voice Model Toggle: OpenRouter GPT-Audio vs OpenAI GPT Live (Realtime WebRTC) */}
+        <div style={{ display: "grid", gap: "6px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+            <span className={styles.eyebrow} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <Radio size={11} /> Voice Engine
+            </span>
+            <span style={{ fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
+              {isRealtimeEngine(voiceEngine) ? "WebRTC · Instant Barge-In" : "OpenRouter · Turn-by-Turn"}
+            </span>
+          </div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gap: "5px",
+              padding: "4px",
+              borderRadius: "13px",
+              background: "var(--k-surface-soft)",
+              border: "1px solid var(--k-border)",
+            }}
+          >
+            {VOICE_ENGINES.map((eng) => {
+              const selected = voiceEngine === eng.key;
+              return (
+                <button
+                  key={eng.key}
+                  type="button"
+                  onClick={() => selectVoiceEngine(eng.key)}
+                  style={{
+                    padding: "7px 6px",
+                    borderRadius: "10px",
+                    border: "none",
+                    background: selected ? "var(--k-accent)" : "transparent",
+                    color: selected ? "#ffffff" : "var(--k-text-soft)",
+                    fontSize: "11.5px",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    display: "grid",
+                    gap: "1px",
+                    textAlign: "center",
+                    transition: "background 160ms ease, color 160ms ease",
+                  }}
+                >
+                  <span>{eng.label}</span>
+                  <span style={{ fontSize: "9.5px", fontWeight: 700, opacity: selected ? 0.88 : 0.6 }}>
+                    {eng.sub}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <LiveVoiceOrb
+          phase="idle"
+          idleLabel={`${isRealtimeEngine(voiceEngine) ? "WebRTC" : "Hands-free"} · ${getEngineLabel(voiceEngine)}`}
+        />
 
         {/* Mission Objectives Preview */}
         <div
@@ -896,7 +1318,7 @@ export default function VoiceQuestPanel({
             {quest.emoji} {quest.title}
           </div>
           <div className={styles.cardSub} style={{ fontSize: "11px" }}>
-            {quest.npcName} · Hands-free live
+            {quest.npcName} · {getEngineLabel(voiceEngine)}
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "7px", flexShrink: 0 }}>
@@ -1038,16 +1460,34 @@ export default function VoiceQuestPanel({
           </button>
         )}
 
-        {phase === "listening" && (
+        {isRealtimeEngine(voiceEngine) ? (
           <button
             type="button"
             className={styles.secondaryBtn}
-            style={{ height: "44px", borderRadius: "999px", padding: "0 16px" }}
-            onClick={handleSendEarly}
-            title="Send now without waiting for pause"
+            style={{
+              height: "44px",
+              borderRadius: "999px",
+              padding: "0 16px",
+              color: micMuted ? "var(--k-accent)" : undefined,
+            }}
+            onClick={handleToggleMute}
+            title={micMuted ? "Unmute microphone" : "Mute microphone"}
           >
-            <Send size={15} /> Send
+            {micMuted ? <MicOff size={15} /> : <Mic size={15} />}
+            {micMuted ? "Muted" : "Mute"}
           </button>
+        ) : (
+          phase === "listening" && (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              style={{ height: "44px", borderRadius: "999px", padding: "0 16px" }}
+              onClick={handleSendEarly}
+              title="Send now without waiting for pause"
+            >
+              <Send size={15} /> Send
+            </button>
+          )
         )}
 
         <button
