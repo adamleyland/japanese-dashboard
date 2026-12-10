@@ -731,7 +731,7 @@ export default function WatchTab({
                   })}
                 </div>
               ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "10px", width: "100%", maxWidth: "100%", minWidth: 0 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px", width: "100%", maxWidth: "100%", minWidth: 0, flex: "1 1 auto" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", minWidth: 0 }}>
                     <span className={styles.cardSub}>
                       {subscribedChannels.filter((c) => c.enabled !== false).length} of {subscribedChannels.length} active
@@ -794,6 +794,7 @@ export default function WatchTab({
                       maxHeight: "52dvh",
                       overflowY: "auto",
                       overflowX: "hidden",
+                      WebkitOverflowScrolling: "touch",
                       width: "100%",
                       minWidth: 0,
                       paddingRight: "2px",
