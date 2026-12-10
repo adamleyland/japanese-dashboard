@@ -3,11 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowRight,
+  Award,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
+  Compass,
   Eye,
   EyeOff,
+  Gauge,
   Lightbulb,
+  Loader2,
   Mic,
   MicOff,
   PhoneOff,
@@ -18,18 +26,26 @@ import {
   Sparkles,
   Trophy,
   Volume2,
+  X,
 } from "lucide-react";
-import { VOICE_QUESTS } from "@/data/voiceQuests";
+import {
+  getDifficultyLevel,
+  VOICE_DIFFICULTY_LEVELS,
+  VOICE_QUEST_CATEGORIES,
+  VOICE_QUESTS,
+} from "@/data/voiceQuests";
 import { playBountyClaimSfx, playQuestObjectiveChime, unlockAudio } from "@/lib/sushiAudio";
 import { hapticBank, hapticBoss, hapticSuccess, hapticTap } from "@/lib/haptics";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
 
 const VOICE_ENGINE_STORAGE_KEY = "kotonoha_voice_engine_v1";
+const VOICE_LEVEL_STORAGE_KEY = "kotonoha_voice_level_v1";
+const VOICE_CLEARED_STORAGE_KEY = "kotonoha_voice_quests_cleared_v1";
 const VOICE_ENGINES = [
-  { key: "openrouter", label: "GPT-Audio", sub: "OpenRouter" },
-  { key: "live-mini", label: "Live Mini", sub: "GPT Live" },
-  { key: "live-full", label: "Live Pro", sub: "GPT Live" },
+  { key: "live-mini", label: "Live Mini", sub: "Fast WebRTC" },
+  { key: "live-full", label: "Live Pro", sub: "Flagship" },
+  { key: "openrouter", label: "GPT-Audio", sub: "Turn-based" },
 ];
 
 function isRealtimeEngine(engine) {
@@ -321,13 +337,31 @@ export default function VoiceQuestPanel({
     const saved = window.localStorage.getItem(VOICE_ENGINE_STORAGE_KEY);
     return VOICE_ENGINES.some((e) => e.key === saved) ? saved : "live-mini";
   });
+  const [voiceLevel, setVoiceLevel] = useState(() => {
+    if (typeof window === "undefined") return "n3";
+    const saved = window.localStorage.getItem(VOICE_LEVEL_STORAGE_KEY);
+    return VOICE_DIFFICULTY_LEVELS.some((l) => l.id === saved) ? saved : "n3";
+  });
+  const [clearedQuestIds, setClearedQuestIds] = useState(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(VOICE_CLEARED_STORAGE_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [showEngineDrawer, setShowEngineDrawer] = useState(false);
+  const [showFullTranscript, setShowFullTranscript] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
 
   const [active, setActive] = useState(false);
   const [phase, setPhase] = useState("idle"); // "idle" | "connecting" | "speaking" | "listening" | "thinking"
   const [micLevel, setMicLevel] = useState(0);
   const [messages, setMessages] = useState([]);
-  const [completed, setCompleted] = useState([false, false, false]);
+  const [completed, setCompleted] = useState(() => quest.objectives.map(() => false));
   const [questCleared, setQuestCleared] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
   const [showPhraseHint, setShowPhraseHint] = useState(false);
@@ -335,6 +369,31 @@ export default function VoiceQuestPanel({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
   const celebrateTimerRef = useRef(null);
+  const voiceLevelRef = useRef(voiceLevel);
+
+  const markQuestClearedPersist = useCallback((questId) => {
+    if (!questId) return;
+    setClearedQuestIds((prev) => {
+      if (prev.includes(questId)) return prev;
+      const next = [...prev, questId];
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(VOICE_CLEARED_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  }, []);
+
+  const selectVoiceLevel = useCallback((nextLevel) => {
+    hapticTap();
+    setVoiceLevel(nextLevel);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(VOICE_LEVEL_STORAGE_KEY, nextLevel);
+      } catch {}
+    }
+  }, []);
 
   const triggerObjectiveCelebrate = useCallback((bannerText, { isVictory = false, stepNum = 1 } = {}) => {
     setCelebrateBanner(bannerText);
@@ -395,6 +454,9 @@ export default function VoiceQuestPanel({
   useEffect(() => {
     questClearedRef.current = questCleared;
   }, [questCleared]);
+  useEffect(() => {
+    voiceLevelRef.current = voiceLevel;
+  }, [voiceLevel]);
 
   const getOrCreateAudioEl = useCallback(() => {
     if (!audioRef.current && typeof Audio !== "undefined") {
@@ -555,6 +617,7 @@ export default function VoiceQuestPanel({
           body: JSON.stringify({
             action: "turn",
             questId: currentQuest.id,
+            level: voiceLevelRef.current,
             audioBase64: encoded.audioBase64,
             format: encoded.format,
             history,
@@ -568,6 +631,7 @@ export default function VoiceQuestPanel({
         const prevDone = completedRef.current.filter(Boolean).length;
         const nextCompleted = Array.isArray(data?.completed) ? data.completed : completedRef.current;
         const nextDone = nextCompleted.filter(Boolean).length;
+        const totalObj = currentQuest.objectives.length;
 
         const audioUrl = base64WavToObjectUrl(data?.npcAudioBase64 || "");
         if (audioUrl) createdUrlsRef.current.push(audioUrl);
@@ -589,10 +653,17 @@ export default function VoiceQuestPanel({
 
         if (data?.questCleared && !questCleared) {
           setQuestCleared(true);
-          triggerObjectiveCelebrate("★ Mission Complete! 3/3", { isVictory: true, stepNum: 3 });
+          markQuestClearedPersist(currentQuest.id);
+          triggerObjectiveCelebrate(`★ Mission Complete! ${totalObj}/${totalObj}`, {
+            isVictory: true,
+            stepNum: totalObj,
+          });
           onNotify?.("Quest Complete! Time counts toward Shadowing.");
         } else if (nextDone > prevDone) {
-          triggerObjectiveCelebrate(`✓ Objective ${nextDone}/3 Clear!`, { isVictory: false, stepNum: nextDone });
+          triggerObjectiveCelebrate(`✓ Objective ${nextDone}/${totalObj} Clear!`, {
+            isVictory: false,
+            stepNum: nextDone,
+          });
         }
 
         playNpcAndResumeListen(audioUrl, seq);
@@ -606,7 +677,7 @@ export default function VoiceQuestPanel({
         }, 1200);
       }
     },
-    [onNotify, playNpcAndResumeListen, questCleared, triggerObjectiveCelebrate],
+    [markQuestClearedPersist, onNotify, playNpcAndResumeListen, questCleared, triggerObjectiveCelebrate],
   );
 
   // ALWAYS HANDS-FREE AUTO-VAD LISTENING LOOP
@@ -755,6 +826,7 @@ export default function VoiceQuestPanel({
           body: JSON.stringify({
             questId: currentQuest.id,
             engine: engineKey,
+            level: voiceLevelRef.current,
           }),
         });
         const tokenData = await tokenRes.json().catch(() => ({}));
@@ -870,13 +942,18 @@ export default function VoiceQuestPanel({
                 });
               }
 
+              const totalObj = currentQuest.objectives.length;
               if (nextCompleted.every(Boolean) && !questClearedRef.current) {
                 questClearedRef.current = true;
                 setQuestCleared(true);
-                triggerObjectiveCelebrate("★ Mission Complete! 3/3", { isVictory: true, stepNum: 3 });
+                markQuestClearedPersist(currentQuest.id);
+                triggerObjectiveCelebrate(`★ Mission Complete! ${totalObj}/${totalObj}`, {
+                  isVictory: true,
+                  stepNum: totalObj,
+                });
                 onNotify?.("Quest Complete! Time counts toward Shadowing.");
               } else if (nextDone > prevDone) {
-                triggerObjectiveCelebrate(`✓ Objective ${idx + 1} Clear! (${nextDone}/3)`, {
+                triggerObjectiveCelebrate(`✓ Objective ${idx + 1} Clear! (${nextDone}/${totalObj})`, {
                   isVictory: false,
                   stepNum: nextDone,
                 });
@@ -1026,7 +1103,7 @@ export default function VoiceQuestPanel({
         setErrorMsg(err?.message || "Could not connect GPT Live voice.");
       }
     },
-    [onNotify, stopListening, stopRealtime, triggerObjectiveCelebrate],
+    [markQuestClearedPersist, onNotify, stopListening, stopRealtime, triggerObjectiveCelebrate],
   );
 
   // 1-TAP INSTANT LIVE CONVERSATION START!
@@ -1086,7 +1163,7 @@ export default function VoiceQuestPanel({
       const res = await fetch("/api/japanese/voice-quest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start", questId: quest.id }),
+        body: JSON.stringify({ action: "start", questId: quest.id, level: voiceLevelRef.current }),
       });
       const data = await res.json().catch(() => ({}));
       if (!activeRef.current || seq !== sessionSeqRef.current) return;
@@ -1110,7 +1187,7 @@ export default function VoiceQuestPanel({
     }
   }, [getOrCreateAudioEl, playNpcAndResumeListen, quest, startHandsFreeListen, startRealtimeWebRtc, voiceEngine]);
 
-  const [recap, setRecap] = useState(null); // Post-conversation key phrases & coach tips for mining!
+  const [recap, setRecap] = useState(null); // Post-call AI Scorecard & tappable phrase mining!
 
   const handleEndConversation = useCallback(() => {
     activeRef.current = false;
@@ -1118,31 +1195,128 @@ export default function VoiceQuestPanel({
     stopAudio();
     stopRealtime();
     stopListening(true);
-    if (elapsedSec >= 10) {
+
+    const bankedSeconds = elapsedSec;
+    if (bankedSeconds >= 10) {
       hapticBank();
-      onBankShadowingSeconds?.(elapsedSec);
-      onNotify?.(`Banked ${Math.max(1, Math.round(elapsedSec / 60))}m to Shadowing`);
+      onBankShadowingSeconds?.(bankedSeconds);
+      onNotify?.(`Banked ${Math.max(1, Math.round(bankedSeconds / 60))}m to Shadowing`);
     }
-    // Capture key phrases & coach notes from this quest so the learner can tap & mine them straight into KaitenKotoba!
-    const npcTurns = messages.filter((m) => m.role === "npc" && m.text).slice(-3);
+
+    const currentMessages = messagesRef.current;
+    const currentCompleted = completedRef.current;
+    const totalObjectives = quest.objectives.length;
+    const doneCount = currentCompleted.filter(Boolean).length;
+    const wasCleared = questCleared || (totalObjectives > 0 && doneCount >= totalObjectives);
+    if (wasCleared) {
+      markQuestClearedPersist(quest.id);
+    }
+
+    const npcTurns = currentMessages.filter((m) => m.role === "npc" && m.text);
+    const userTurns = currentMessages.filter((m) => m.role === "user" && m.text);
     const latestCoachTip =
-      [...messages].reverse().find((m) => m.role === "npc" && m.coachTip)?.coachTip || "";
-    if (npcTurns.length > 0 && messages.some((m) => m.role === "user")) {
+      [...currentMessages].reverse().find((m) => m.role === "npc" && m.coachTip)?.coachTip || "";
+
+    if (userTurns.length > 0) {
+      const recapId = `recap_${Date.now()}`;
+      setShowFullTranscript(false);
       setRecap({
+        id: recapId,
+        questId: quest.id,
+        questEmoji: quest.emoji,
         questTitle: quest.title,
-        cleared: questCleared,
-        phrases: npcTurns.map((m) => ({ id: m.id, text: m.text, audioUrl: m.audioUrl || "" })),
+        levelLabel: getDifficultyLevel(voiceLevelRef.current).label,
+        cleared: wasCleared,
+        doneCount,
+        totalObjectives,
+        elapsedSec: bankedSeconds,
+        phrases: npcTurns.slice(-4).map((m) => ({ id: m.id, text: m.text, audioUrl: m.audioUrl || "" })),
         coachNote: latestCoachTip,
+        loadingReview: true,
+        reviewError: "",
+        review: null,
       });
+
+      // Kick off fast Post-Call AI Feedback Scorecard asynchronously
+      fetch("/api/japanese/voice-review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questId: quest.id,
+          level: voiceLevelRef.current,
+          completed: currentCompleted,
+          messages: currentMessages.map((m) => ({ role: m.role, text: m.text })),
+        }),
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.review) {
+            throw new Error(data?.error || "Could not load feedback scorecard.");
+          }
+          setRecap((prev) =>
+            prev && prev.id === recapId ? { ...prev, loadingReview: false, review: data.review } : prev,
+          );
+        })
+        .catch((err) => {
+          setRecap((prev) =>
+            prev && prev.id === recapId
+              ? { ...prev, loadingReview: false, reviewError: err?.message || "Scorecard unavailable." }
+              : prev,
+          );
+        });
     }
-    const wasCleared = questCleared;
+
     setActive(false);
     setPhase("idle");
     setElapsedSec(0);
     if (wasCleared) {
       onCompleteStage?.();
     }
-  }, [elapsedSec, messages, onBankShadowingSeconds, onCompleteStage, onNotify, quest.title, questCleared, stopAudio, stopListening, stopRealtime]);
+  }, [
+    elapsedSec,
+    markQuestClearedPersist,
+    onBankShadowingSeconds,
+    onCompleteStage,
+    onNotify,
+    quest.emoji,
+    quest.id,
+    quest.objectives.length,
+    quest.title,
+    questCleared,
+    stopAudio,
+    stopListening,
+    stopRealtime,
+  ]);
+
+  const pickNextUnplayedQuest = useCallback(() => {
+    hapticTap();
+    setRecap(null);
+    const total = VOICE_QUESTS.length;
+    for (let step = 1; step <= total; step += 1) {
+      const idx = (questIdx + step) % total;
+      if (!clearedQuestIds.includes(VOICE_QUESTS[idx].id)) {
+        setQuestIdx(idx);
+        return;
+      }
+    }
+    setQuestIdx((i) => (i + 1) % total);
+  }, [clearedQuestIds, questIdx]);
+
+  const shuffleQuest = useCallback(() => {
+    hapticTap();
+    const pool =
+      selectedCategory === "all"
+        ? VOICE_QUESTS
+        : VOICE_QUESTS.filter((q) => q.category === selectedCategory);
+    if (pool.length <= 1) {
+      setQuestIdx((i) => (i + 1) % VOICE_QUESTS.length);
+      return;
+    }
+    const candidates = pool.filter((q) => q.id !== quest.id);
+    const next = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
+    const nextIdx = VOICE_QUESTS.findIndex((q) => q.id === next.id);
+    if (nextIdx >= 0) setQuestIdx(nextIdx);
+  }, [quest.id, selectedCategory]);
 
   const handleToggleMute = useCallback(() => {
     const track = mediaStreamRef.current?.getAudioTracks?.()?.[0];
@@ -1176,50 +1350,700 @@ export default function VoiceQuestPanel({
     } catch {}
   }, []);
 
+  const activeLevelObj = getDifficultyLevel(voiceLevel);
+  const completedCount = completed.filter(Boolean).length;
+  const totalObjectives = quest.objectives.length;
   const activeObjectiveIdx = completed.findIndex((done) => !done);
   const currentHintPhrase =
     activeObjectiveIdx >= 0 ? quest.objectiveHints?.[activeObjectiveIdx] || "" : "";
+  const isCurrentQuestPreviouslyCleared = clearedQuestIds.includes(quest.id);
+  const filteredQuests =
+    selectedCategory === "all"
+      ? VOICE_QUESTS
+      : VOICE_QUESTS.filter((q) => q.category === selectedCategory);
 
   const latestNpc = [...messages].reverse().find((m) => m.role === "npc") || null;
   const latestUser = [...messages].reverse().find((m) => m.role === "user") || null;
 
-  // STANDBY VIEW: 1-Tap "Start Conversation" + Today's Mission Card + Orb Preview (Zero auto-fetch!)
-  if (!active) {
+  // POST-CALL FEEDBACK SCORECARD VIEW (Modern Coaching Loop!)
+  if (!active && recap) {
+    const rev = recap.review;
+    const score = rev?.overallScore ?? null;
+    const scoreColor =
+      score === null ? "var(--k-indigo)" : score >= 85 ? "var(--k-emerald)" : score >= 70 ? "var(--k-indigo)" : "var(--k-accent)";
+
     return (
       <div className={styles.card} style={{ display: "grid", gap: "14px" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-            <span style={{ fontSize: "20px", lineHeight: 1 }}>{quest.emoji}</span>
+        {/* Scorecard Header */}
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+            <div
+              style={{
+                width: "42px",
+                height: "42px",
+                borderRadius: "14px",
+                background: recap.cleared ? "var(--k-emerald-soft)" : "var(--k-accent-soft)",
+                display: "grid",
+                placeItems: "center",
+                fontSize: "20px",
+                flexShrink: 0,
+              }}
+            >
+              {recap.questEmoji}
+            </div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: "14.5px", fontWeight: 900, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {quest.title}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "15px", fontWeight: 900 }}>Session Scorecard</span>
+                {recap.cleared && (
+                  <span
+                    style={{
+                      fontSize: "10px",
+                      fontWeight: 900,
+                      padding: "2px 8px",
+                      borderRadius: "999px",
+                      background: "var(--k-emerald-soft)",
+                      color: "var(--k-emerald)",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
+                    MISSION CLEAR
+                  </span>
+                )}
               </div>
-              <div className={styles.cardSub} style={{ fontSize: "11px" }}>
-                {quest.jpTitle} · {quest.level} · Logs to Shadowing
+              <div className={styles.cardSub} style={{ fontSize: "11.5px" }}>
+                {recap.questTitle} · {recap.levelLabel}
               </div>
             </div>
           </div>
           <button
             type="button"
             className={styles.iconBtn}
-            style={{ width: "34px", height: "34px" }}
-            onClick={() => setQuestIdx((i) => (i + 1) % VOICE_QUESTS.length)}
-            title="Different topic"
-            aria-label="Shuffle conversation mission"
+            style={{ width: "32px", height: "32px", flexShrink: 0 }}
+            onClick={() => {
+              hapticTap();
+              setRecap(null);
+            }}
+            aria-label="Close scorecard"
           >
-            <Shuffle size={14} />
+            <X size={15} />
           </button>
         </div>
 
-        {/* Voice Model Toggle: OpenRouter GPT-Audio vs OpenAI GPT Live (Realtime WebRTC) */}
+        {/* Metrics Strip */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
+          <div
+            style={{
+              padding: "10px 8px",
+              borderRadius: "14px",
+              background: "var(--k-surface-soft)",
+              border: "1px solid var(--k-border)",
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: "18px", fontWeight: 900, color: scoreColor, fontVariantNumeric: "tabular-nums" }}>
+              {recap.loadingReview ? "…" : score !== null ? score : "—"}
+            </div>
+            <div style={{ fontSize: "10px", fontWeight: 800, color: "var(--k-text-muted)", marginTop: "2px" }}>
+              {rev?.ratingLabel || "Fluency Score"}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "10px 8px",
+              borderRadius: "14px",
+              background: "var(--k-surface-soft)",
+              border: "1px solid var(--k-border)",
+              textAlign: "center",
+            }}
+          >
+            <div
+              style={{
+                fontSize: "18px",
+                fontWeight: 900,
+                color: recap.cleared ? "var(--k-emerald)" : "var(--k-text)",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {recap.doneCount}/{recap.totalObjectives}
+            </div>
+            <div style={{ fontSize: "10px", fontWeight: 800, color: "var(--k-text-muted)", marginTop: "2px" }}>
+              Objectives
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "10px 8px",
+              borderRadius: "14px",
+              background: "var(--k-surface-soft)",
+              border: "1px solid var(--k-border)",
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: "18px", fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
+              {formatClock(recap.elapsedSec)}
+            </div>
+            <div style={{ fontSize: "10px", fontWeight: 800, color: "var(--k-text-muted)", marginTop: "2px" }}>
+              Speaking Time
+            </div>
+          </div>
+        </div>
+
+        {/* AI Coaching Feedback */}
+        {recap.loadingReview ? (
+          <div
+            style={{
+              padding: "18px 14px",
+              borderRadius: "15px",
+              background: "var(--k-surface-soft)",
+              border: "1px solid var(--k-border)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "9px",
+              fontSize: "12.5px",
+              fontWeight: 800,
+              color: "var(--k-text-muted)",
+            }}
+          >
+            <Loader2 size={16} className="animate-spin" style={{ color: "var(--k-indigo)" }} />
+            <span>Analyzing your Japanese for native phrasing tips…</span>
+          </div>
+        ) : rev ? (
+          <div style={{ display: "grid", gap: "11px" }}>
+            {rev.summary && (
+              <div
+                style={{
+                  padding: "10px 13px",
+                  borderRadius: "14px",
+                  background: "var(--k-surface-soft)",
+                  border: "1px solid var(--k-border)",
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  lineHeight: 1.45,
+                  color: "var(--k-text)",
+                }}
+              >
+                {rev.summary}
+              </div>
+            )}
+
+            {/* What You Nailed */}
+            {rev.nailed?.length > 0 && (
+              <div
+                style={{
+                  padding: "11px 13px",
+                  borderRadius: "15px",
+                  background: "var(--k-emerald-soft)",
+                  border: "1px solid rgba(5,150,105,0.28)",
+                  display: "grid",
+                  gap: "8px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    fontSize: "10.5px",
+                    fontWeight: 900,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    color: "var(--k-emerald)",
+                  }}
+                >
+                  <Award size={13} /> What You Nailed
+                </div>
+                {rev.nailed.map((item, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: "11px",
+                      background: "var(--k-surface)",
+                      border: "1px solid var(--k-border)",
+                      display: "grid",
+                      gap: "3px",
+                    }}
+                  >
+                    <div style={{ fontSize: "13.5px", fontWeight: 800, lineHeight: 1.45 }}>
+                      <TappableText
+                        text={item.jp}
+                        savedWordsSet={savedWordsSet}
+                        activeWord={activeWord}
+                        onTapWord={onTapWord}
+                      />
+                    </div>
+                    {item.note && (
+                      <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--k-text-muted)" }}>
+                        {item.note}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* How a Native Would Say It */}
+            {rev.upgrades?.length > 0 && (
+              <div
+                style={{
+                  padding: "11px 13px",
+                  borderRadius: "15px",
+                  background: "var(--k-indigo-soft)",
+                  border: "1px solid rgba(79,70,229,0.25)",
+                  display: "grid",
+                  gap: "8px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "6px",
+                    fontSize: "10.5px",
+                    fontWeight: 900,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    color: "var(--k-indigo)",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                    <Sparkles size={13} /> How a Native Would Say It
+                  </span>
+                  <span style={{ fontSize: "9.5px", opacity: 0.78, textTransform: "none", letterSpacing: 0 }}>
+                    Tap words to mine
+                  </span>
+                </div>
+                {rev.upgrades.map((u, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: "9px 11px",
+                      borderRadius: "12px",
+                      background: "var(--k-surface)",
+                      border: "1px solid var(--k-border)",
+                      display: "grid",
+                      gap: "4px",
+                    }}
+                  >
+                    {u.said && (
+                      <div style={{ fontSize: "11.5px", color: "var(--k-text-muted)", lineHeight: 1.38 }}>
+                        <span style={{ fontWeight: 800, marginRight: "5px" }}>You:</span>
+                        <span>{u.said}</span>
+                      </div>
+                    )}
+                    <div style={{ fontSize: "14px", fontWeight: 800, color: "var(--k-text)", lineHeight: 1.48 }}>
+                      <TappableText
+                        text={u.native}
+                        savedWordsSet={savedWordsSet}
+                        activeWord={activeWord}
+                        onTapWord={onTapWord}
+                      />
+                    </div>
+                    {u.note && (
+                      <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--k-indigo)", lineHeight: 1.38 }}>
+                        {u.note}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Next Call Focus */}
+            {rev.nextFocus && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "13px",
+                  background: "var(--k-surface-soft)",
+                  border: "1px solid var(--k-border)",
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "8px",
+                  fontSize: "12px",
+                  lineHeight: 1.42,
+                }}
+              >
+                <Lightbulb size={15} style={{ color: "var(--k-accent)", flexShrink: 0, marginTop: "2px" }} />
+                <div>
+                  <span style={{ fontWeight: 900, marginRight: "5px" }}>Next focus:</span>
+                  <span style={{ color: "var(--k-text-soft)", fontWeight: 600 }}>{rev.nextFocus}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          recap.coachNote && (
+            <div
+              style={{
+                padding: "10px 12px",
+                borderRadius: "13px",
+                background: "var(--k-surface-soft)",
+                border: "1px solid var(--k-border)",
+                fontSize: "12px",
+                fontWeight: 700,
+                color: "var(--k-text-soft)",
+              }}
+            >
+              💡 Coach note: {recap.coachNote}
+            </div>
+          )
+        )}
+
+        {/* Collapsible NPC Phrases for Mining */}
+        {recap.phrases?.length > 0 && (
+          <div style={{ display: "grid", gap: "7px" }}>
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap();
+                setShowFullTranscript((v) => !v);
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "8px 11px",
+                borderRadius: "12px",
+                border: "1px solid var(--k-border)",
+                background: "var(--k-surface-soft)",
+                color: "var(--k-text-soft)",
+                fontSize: "11.5px",
+                fontWeight: 800,
+                cursor: "pointer",
+              }}
+            >
+              <span>NPC Key Phrases · Tap words to mine ({recap.phrases.length})</span>
+              {showFullTranscript ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+            <AnimatePresence>
+              {showFullTranscript && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  style={{ overflow: "hidden", display: "grid", gap: "6px" }}
+                >
+                  {recap.phrases.map((p) => (
+                    <div
+                      key={p.id}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: "11px",
+                        background: "var(--k-surface-soft)",
+                        border: "1px solid var(--k-border)",
+                        fontSize: "13px",
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <TappableText
+                        text={p.text}
+                        savedWordsSet={savedWordsSet}
+                        activeWord={activeWord}
+                        onTapWord={onTapWord}
+                      />
+                    </div>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+
+        {/* Seamless Feedback Loop Actions */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: "8px", paddingTop: "2px" }}>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            style={{ width: "100%", padding: "12px 12px", fontSize: "13px" }}
+            onClick={() => {
+              hapticTap();
+              setRecap(null);
+              void handleStartLiveConversation();
+            }}
+          >
+            <RotateCcw size={14} /> Retry
+          </button>
+          <button
+            type="button"
+            className={styles.primaryBtn}
+            style={{ width: "100%", padding: "12px 14px", fontSize: "13.5px" }}
+            onClick={pickNextUnplayedQuest}
+          >
+            <span>Next Quest</span> <ArrowRight size={15} />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // STANDBY VIEW: Modern 24-Quest Browser + JLPT Level Selector + 1-Tap Start (Zero auto-fetch!)
+  if (!active) {
+    return (
+      <div className={styles.card} style={{ display: "grid", gap: "13px" }}>
+        {/* Mission Header + 24-Scenario Library Trigger */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
+            <div
+              style={{
+                width: "40px",
+                height: "40px",
+                borderRadius: "13px",
+                background: isCurrentQuestPreviouslyCleared ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
+                border: `1px solid ${isCurrentQuestPreviouslyCleared ? "rgba(5,150,105,0.3)" : "var(--k-border)"}`,
+                display: "grid",
+                placeItems: "center",
+                fontSize: "20px",
+                flexShrink: 0,
+              }}
+            >
+              {quest.emoji}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span
+                  style={{
+                    fontSize: "14.5px",
+                    fontWeight: 900,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {quest.title}
+                </span>
+                {isCurrentQuestPreviouslyCleared && (
+                  <CheckCircle2 size={14} style={{ color: "var(--k-emerald)", flexShrink: 0 }} />
+                )}
+              </div>
+              <div className={styles.cardSub} style={{ fontSize: "11px" }}>
+                {quest.jpTitle} · {quest.npcName}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            <button
+              type="button"
+              className={showLibrary ? styles.primaryBtn : styles.secondaryBtn}
+              style={{
+                height: "34px",
+                padding: "0 10px",
+                borderRadius: "11px",
+                fontSize: "11.5px",
+                gap: "5px",
+              }}
+              onClick={() => {
+                hapticTap();
+                setShowLibrary((v) => !v);
+              }}
+              aria-label="Browse all 24 scenarios"
+            >
+              <Compass size={13} />
+              <span>{VOICE_QUESTS.length}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              style={{ width: "34px", height: "34px" }}
+              onClick={shuffleQuest}
+              title="Random scenario"
+              aria-label="Shuffle conversation mission"
+            >
+              <Shuffle size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Categorized 24-Scenario Picker Drawer */}
+        <AnimatePresence>
+          {showLibrary && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2 }}
+              style={{ overflow: "hidden" }}
+            >
+              <div
+                style={{
+                  padding: "11px",
+                  borderRadius: "16px",
+                  background: "var(--k-surface-soft)",
+                  border: "1px solid var(--k-border)",
+                  display: "grid",
+                  gap: "10px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                  <span className={styles.eyebrow}>
+                    Scenarios ({clearedQuestIds.length}/{VOICE_QUESTS.length} cleared)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowLibrary(false)}
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "var(--k-text-muted)",
+                      fontSize: "11px",
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      padding: "2px 4px",
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {/* Category Filter Pills */}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+                  {VOICE_QUEST_CATEGORIES.map((cat) => {
+                    const activeCat = selectedCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          hapticTap();
+                          setSelectedCategory(cat.id);
+                        }}
+                        style={{
+                          padding: "5px 9px",
+                          borderRadius: "999px",
+                          border: activeCat ? "1px solid var(--k-accent)" : "1px solid var(--k-border)",
+                          background: activeCat ? "var(--k-accent)" : "var(--k-surface)",
+                          color: activeCat ? "#ffffff" : "var(--k-text-soft)",
+                          fontSize: "11px",
+                          fontWeight: 800,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                        }}
+                      >
+                        <span>{cat.emoji}</span>
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Scrollable Scenario Cards */}
+                <div
+                  style={{
+                    maxHeight: "238px",
+                    overflowY: "auto",
+                    display: "grid",
+                    gap: "6px",
+                    paddingRight: "2px",
+                  }}
+                >
+                  {filteredQuests.map((q) => {
+                    const isSelected = q.id === quest.id;
+                    const isCleared = clearedQuestIds.includes(q.id);
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => {
+                          hapticTap();
+                          const nextIdx = VOICE_QUESTS.findIndex((item) => item.id === q.id);
+                          if (nextIdx >= 0) setQuestIdx(nextIdx);
+                          setShowLibrary(false);
+                        }}
+                        style={{
+                          width: "100%",
+                          textAlign: "left",
+                          padding: "8px 10px",
+                          borderRadius: "12px",
+                          border: isSelected ? "1.5px solid var(--k-accent)" : "1px solid var(--k-border)",
+                          background: isSelected ? "var(--k-accent-soft)" : "var(--k-surface)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "9px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                          <span style={{ fontSize: "17px", lineHeight: 1, flexShrink: 0 }}>{q.emoji}</span>
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: "12.5px",
+                                fontWeight: 800,
+                                color: "var(--k-text)",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {q.title}
+                            </div>
+                            <div style={{ fontSize: "10.5px", color: "var(--k-text-muted)", fontWeight: 600 }}>
+                              {q.jpTitle} · {q.objectives.length} goals
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                          <span
+                            style={{
+                              fontSize: "9.5px",
+                              fontWeight: 900,
+                              padding: "2px 6px",
+                              borderRadius: "999px",
+                              background: "var(--k-surface-soft)",
+                              color: "var(--k-text-muted)",
+                              border: "1px solid var(--k-border)",
+                            }}
+                          >
+                            {q.level}
+                          </span>
+                          {isCleared && <Check size={14} style={{ color: "var(--k-emerald)" }} />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* JLPT Level / Speaking Pace Selector */}
         <div style={{ display: "grid", gap: "6px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
             <span className={styles.eyebrow} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-              <Radio size={11} /> Voice Engine
+              <Gauge size={11} /> Speaking Level
             </span>
-            <span style={{ fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
-              {isRealtimeEngine(voiceEngine) ? "WebRTC · Instant Barge-In" : "OpenRouter · Turn-by-Turn"}
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap();
+                setShowEngineDrawer((v) => !v);
+              }}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "var(--k-text-muted)",
+                fontSize: "10.5px",
+                fontWeight: 800,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                padding: "2px 4px",
+              }}
+            >
+              <Radio size={11} />
+              <span>{getEngineLabel(voiceEngine)}</span>
+              {showEngineDrawer ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
           </div>
           <div
             style={{
@@ -1232,13 +2056,13 @@ export default function VoiceQuestPanel({
               border: "1px solid var(--k-border)",
             }}
           >
-            {VOICE_ENGINES.map((eng) => {
-              const selected = voiceEngine === eng.key;
+            {VOICE_DIFFICULTY_LEVELS.map((lvl) => {
+              const selected = voiceLevel === lvl.id;
               return (
                 <button
-                  key={eng.key}
+                  key={lvl.id}
                   type="button"
-                  onClick={() => selectVoiceEngine(eng.key)}
+                  onClick={() => selectVoiceLevel(lvl.id)}
                   style={{
                     padding: "7px 6px",
                     borderRadius: "10px",
@@ -1254,9 +2078,9 @@ export default function VoiceQuestPanel({
                     transition: "background 160ms ease, color 160ms ease",
                   }}
                 >
-                  <span>{eng.label}</span>
-                  <span style={{ fontSize: "9.5px", fontWeight: 700, opacity: selected ? 0.88 : 0.6 }}>
-                    {eng.sub}
+                  <span>{lvl.label}</span>
+                  <span style={{ fontSize: "9.5px", fontWeight: 700, opacity: selected ? 0.88 : 0.62 }}>
+                    {lvl.sub}
                   </span>
                 </button>
               );
@@ -1264,9 +2088,63 @@ export default function VoiceQuestPanel({
           </div>
         </div>
 
+        {/* Collapsible Voice Engine Switcher (clean & unobtrusive!) */}
+        <AnimatePresence>
+          {showEngineDrawer && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.16 }}
+              style={{ overflow: "hidden" }}
+            >
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  gap: "5px",
+                  padding: "4px",
+                  borderRadius: "13px",
+                  background: "var(--k-surface-soft)",
+                  border: "1px solid var(--k-border)",
+                }}
+              >
+                {VOICE_ENGINES.map((eng) => {
+                  const selected = voiceEngine === eng.key;
+                  return (
+                    <button
+                      key={eng.key}
+                      type="button"
+                      onClick={() => selectVoiceEngine(eng.key)}
+                      style={{
+                        padding: "6px 5px",
+                        borderRadius: "9px",
+                        border: "none",
+                        background: selected ? "var(--k-indigo)" : "transparent",
+                        color: selected ? "#ffffff" : "var(--k-text-soft)",
+                        fontSize: "11px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        display: "grid",
+                        gap: "1px",
+                        textAlign: "center",
+                      }}
+                    >
+                      <span>{eng.label}</span>
+                      <span style={{ fontSize: "9.5px", fontWeight: 700, opacity: selected ? 0.88 : 0.6 }}>
+                        {eng.sub}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <LiveVoiceOrb
           phase="idle"
-          idleLabel={`${isRealtimeEngine(voiceEngine) ? "WebRTC" : "Hands-free"} · ${getEngineLabel(voiceEngine)}`}
+          idleLabel={`${activeLevelObj.label} · ${getEngineLabel(voiceEngine)} · Logs to Shadowing`}
         />
 
         {/* Mission Objectives Preview */}
@@ -1280,9 +2158,24 @@ export default function VoiceQuestPanel({
             gap: "7px",
           }}
         >
-          <div className={styles.eyebrow}>Mission Objectives</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <span className={styles.eyebrow}>Mission Objectives ({totalObjectives})</span>
+            <span style={{ fontSize: "10.5px", fontWeight: 700, color: "var(--k-text-muted)" }}>
+              {quest.setting.split(".")[0]}
+            </span>
+          </div>
           {quest.objectives.map((obj, idx) => (
-            <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "7px", fontSize: "12.5px", fontWeight: 600, lineHeight: 1.38 }}>
+            <div
+              key={idx}
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: "8px",
+                fontSize: "12.5px",
+                fontWeight: 600,
+                lineHeight: 1.38,
+              }}
+            >
               <span
                 style={{
                   width: "18px",
@@ -1311,77 +2204,13 @@ export default function VoiceQuestPanel({
           </div>
         )}
 
-        {/* Post-Conversation Replay & Mine Recap (feeds spoken phrases straight into KaitenKotoba!) */}
-        {recap && (
-          <div
-            style={{
-              padding: "11px 13px",
-              borderRadius: "15px",
-              background: "var(--k-emerald-soft)",
-              border: "1px solid rgba(5,150,105,0.3)",
-              display: "grid",
-              gap: "8px",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-              <span style={{ fontSize: "11px", fontWeight: 900, color: "var(--k-emerald)", letterSpacing: "0.05em", textTransform: "uppercase" }}>
-                {recap.cleared ? "✓ Quest Complete · Tap words to mine" : "Key Phrases · Tap words to mine"}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  hapticTap();
-                  setRecap(null);
-                }}
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  color: "var(--k-text-muted)",
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                  padding: "2px 4px",
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-            <div style={{ display: "grid", gap: "6px" }}>
-              {recap.phrases.map((p) => (
-                <div
-                  key={p.id}
-                  style={{
-                    padding: "7px 10px",
-                    borderRadius: "11px",
-                    background: "var(--k-surface)",
-                    border: "1px solid var(--k-border)",
-                    fontSize: "13px",
-                    lineHeight: 1.5,
-                  }}
-                >
-                  <TappableText
-                    text={p.text}
-                    savedWordsSet={savedWordsSet}
-                    activeWord={activeWord}
-                    onTapWord={onTapWord}
-                  />
-                </div>
-              ))}
-            </div>
-            {recap.coachNote && (
-              <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--k-text-soft)", lineHeight: 1.4 }}>
-                Coach note: {recap.coachNote}
-              </div>
-            )}
-          </div>
-        )}
-
         <button
           type="button"
           className={styles.primaryBtn}
           style={{ width: "100%", padding: "14px 16px", fontSize: "14.5px" }}
           onClick={() => {
             hapticTap();
+            setShowLibrary(false);
             setRecap(null);
             void handleStartLiveConversation();
           }}
@@ -1402,10 +2231,16 @@ export default function VoiceQuestPanel({
             {quest.emoji} {quest.title}
           </div>
           <div className={styles.cardSub} style={{ fontSize: "11px" }}>
-            {quest.npcName} · {getEngineLabel(voiceEngine)}
+            {quest.npcName} · {activeLevelObj.label} · {getEngineLabel(voiceEngine)}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "7px", flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+          <span
+            className={`${styles.badge} ${questCleared ? styles.badgeEmerald : styles.badgeAccent}`}
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {completedCount}/{totalObjectives}
+          </span>
           <span
             className={`${styles.badge} ${phase === "listening" ? styles.badgeEmerald : styles.badgeAccent}`}
             style={{ fontVariantNumeric: "tabular-nums" }}
@@ -1425,20 +2260,39 @@ export default function VoiceQuestPanel({
         </div>
       </div>
 
-      {/* Live Monitored Objective Checklist (highlights the active NEXT goal & pops emerald on chime!) */}
+      {/* Live Monitored Objective Checklist + Smooth Progress Bar */}
       <div
         style={{
-          padding: "9px 12px",
+          padding: "10px 12px",
           borderRadius: "14px",
           background: questCleared ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
           border: `1px solid ${questCleared ? "rgba(5,150,105,0.42)" : "var(--k-border)"}`,
           display: "grid",
-          gap: "6px",
+          gap: "7px",
         }}
       >
+        <div
+          style={{
+            height: "4px",
+            borderRadius: "999px",
+            background: "var(--k-border)",
+            overflow: "hidden",
+          }}
+        >
+          <motion.div
+            animate={{ width: `${Math.round((completedCount / Math.max(1, totalObjectives)) * 100)}%` }}
+            transition={{ type: "spring", stiffness: 220, damping: 24 }}
+            style={{
+              height: "100%",
+              borderRadius: "999px",
+              background: questCleared ? "var(--k-emerald)" : "var(--k-accent)",
+            }}
+          />
+        </div>
+
         {questCleared && (
           <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 900, color: "var(--k-emerald)" }}>
-            <Trophy size={14} /> Mission Complete! Keep chatting or tap End to bank.
+            <Trophy size={14} /> Mission Complete! Keep chatting or tap End for your Scorecard.
           </div>
         )}
         {quest.objectives.map((obj, idx) => {
@@ -1584,7 +2438,7 @@ export default function VoiceQuestPanel({
         </div>
       )}
 
-      {/* Interactive Live Call Controls (Hint · Slower · Mute/Send · End & Bank) */}
+      {/* Interactive Live Call Controls (Hint · Slower · Mute/Send · End & Review) */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: "8px", paddingTop: "2px" }}>
         {currentHintPhrase && (
           <button
@@ -1681,7 +2535,7 @@ export default function VoiceQuestPanel({
           }}
           onClick={handleEndConversation}
         >
-          <PhoneOff size={15} /> End &amp; Bank
+          <PhoneOff size={15} /> End &amp; Review
         </button>
       </div>
     </div>

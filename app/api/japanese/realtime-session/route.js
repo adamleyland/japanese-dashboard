@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { VOICE_QUESTS } from "@/data/voiceQuests";
+import { getDifficultyLevel, VOICE_QUESTS } from "@/data/voiceQuests";
 import { requireAuthenticatedUser } from "@/lib/apiAuth";
 
 export const runtime = "nodejs";
@@ -46,6 +46,7 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     const questId = String(body?.questId || "");
     const engine = String(body?.engine || "live-mini");
+    const levelCfg = getDifficultyLevel(String(body?.level || "n3").toLowerCase());
     const quest = VOICE_QUESTS.find((q) => q.id === questId);
     if (!quest) {
       return NextResponse.json({ error: "Unknown questId" }, { status: 400 });
@@ -53,6 +54,7 @@ export async function POST(request) {
 
     const model = REALTIME_MODELS[engine] || "gpt-realtime-mini";
     const voice = resolveRealtimeVoice(quest.voice);
+    const totalObjectives = quest.objectives.length;
 
     const objectivesList = quest.objectives
       .map((obj, idx) => `${idx + 1}. ${obj}`)
@@ -63,17 +65,19 @@ export async function POST(request) {
       `Setting: ${quest.setting}`,
       quest.npcInstructions,
       "",
-      "Learner's 3 Mission Objectives (guide them through these naturally, one step at a time):",
+      levelCfg.promptGuidance,
+      "",
+      `Learner's ${totalObjectives} Mission Objectives (guide them through these naturally, one step at a time):`,
       objectivesList,
       "",
       "STRICT IMMERSION & LESSON GUARDRAILS:",
       "- Speak ONLY in natural, warm, spoken Japanese (never English, never romaji, never meta commentary or stage directions). Even if the learner hesitates or slips into English, stay 100% in character and reply gently in simpler Japanese.",
-      "- Keep every reply engaging, reactive, and concise (1–2 natural sentences) so the learner speaks often.",
+      "- Keep every reply engaging, reactive, and concise so the learner speaks often.",
       "- Focus on ONE uncompleted objective at a time. If the conversation drifts off-topic for more than 1–2 turns, warmly bridge back in character with a natural question that nudges them toward the next uncompleted objective.",
       "- If the learner seems stuck or gives a very brief/unclear reply, help them naturally in character by offering a simple 2-choice Japanese question (e.g. 「〇〇と〇〇、どちらがいいですか？」) or subtly recasting their phrase into natural Japanese.",
-      "- The INSTANT the learner clearly accomplishes or genuinely attempts one of the 3 numbered objectives in Japanese, immediately call `complete_quest_objective` with its 1-based `objective_index` and an optional ultra-short phrasing upgrade in `coach_tip` (<= 14 words, or empty string if natural), while continuing your in-character Japanese reply seamlessly.",
+      `- The INSTANT the learner clearly accomplishes or genuinely attempts one of the ${totalObjectives} numbered objectives in Japanese, immediately call \`complete_quest_objective\` with its 1-based \`objective_index\` and an optional ultra-short phrasing upgrade in \`coach_tip\` (<= 14 words, or empty string if natural), while continuing your in-character Japanese reply seamlessly.`,
       "- Never mark an objective complete unless the learner actually spoke it in Japanese.",
-      "- Once all 3 objectives are complete, react warmly in character and wrap up the scene naturally.",
+      `- Once all ${totalObjectives} objectives are complete, react warmly in character and wrap up the scene naturally.`,
     ].join("\n");
 
     const res = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
@@ -109,7 +113,7 @@ export async function POST(request) {
               type: "function",
               name: "complete_quest_objective",
               description:
-                "Call this silently whenever the learner accomplishes one of the 3 numbered mission objectives in Japanese.",
+                `Call this silently whenever the learner accomplishes one of the ${totalObjectives} numbered mission objectives in Japanese.`,
               parameters: {
                 type: "object",
                 properties: {

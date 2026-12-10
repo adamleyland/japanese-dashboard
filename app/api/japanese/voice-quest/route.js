@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { VOICE_QUESTS } from "@/data/voiceQuests";
+import { getDifficultyLevel, VOICE_QUESTS } from "@/data/voiceQuests";
 import { requireAuthenticatedUser } from "@/lib/apiAuth";
 
 export const runtime = "nodejs";
@@ -210,6 +210,7 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action || "turn");
     const questId = String(body?.questId || "");
+    const levelCfg = getDifficultyLevel(String(body?.level || "n3").toLowerCase());
     const quest = VOICE_QUESTS.find((q) => q.id === questId);
     if (!quest) {
       return NextResponse.json({ error: "Unknown questId" }, { status: 400 });
@@ -257,6 +258,7 @@ export async function POST(request) {
     const systemPrompt =
       `You are ${quest.npcName}. Setting: ${quest.setting}\n` +
       `${quest.npcInstructions}\n` +
+      `${levelCfg.promptGuidance}\n` +
       `Learner's remaining quest objectives:\n${remainingList || "(All objectives nearly complete — wrap up warmly in character!)"}\n` +
       `STRICT RULES:\n` +
       `- Respond ONLY in natural spoken Japanese (never English, never romaji, never stage directions or brackets).\n` +
