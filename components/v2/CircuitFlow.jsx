@@ -749,6 +749,7 @@ export default function CircuitFlow({
   }
 
   function handleCompleteReading() {
+    hapticBank();
     if (aiStory?.paragraphs?.length) {
       const charCount = aiStory.paragraphs.join("").replace(/\s+/g, "").length;
       const words = Math.max(40, Math.round(charCount / 2.2));
@@ -886,6 +887,7 @@ export default function CircuitFlow({
   }
 
   function handleFinishOutput() {
+    hapticBank();
     setShadowRunning(false);
     shadowRunningRef.current = false;
     stopShadowAudio();

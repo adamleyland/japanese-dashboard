@@ -1,58 +1,36 @@
 "use client";
 
-// Expressive Japanese Brush-Calligraphy Wordmark for Kotonoha (言の葉)
-// Uses Yuji Boku hand-brushed sumi-e typography paired with a traditional vermilion hanko chop seal.
-export function KotonohaLogo() {
+import { useTheme } from "@/components/providers/ThemeProvider";
+
+// Official Pixel-Art Japanese Wordmark for Kotonoha (言の葉)
+// Automatically uses the crisp light-mode or luminous dark-mode transparent PNG asset.
+export function KotonohaLogo({ height = 32 }) {
+  const { isDarkMode } = useTheme();
+  const src = isDarkMode ? "/brand/kotonoha-logo-dark.png" : "/brand/kotonoha-logo-light.png";
+
   return (
     <div
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: "8px",
         userSelect: "none",
         minWidth: 0,
+        flexShrink: 0,
       }}
       aria-label="Kotonoha"
     >
-      {/* Hand-brushed calligraphy wordmark */}
-      <span
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt="言の葉 Kotonoha"
         style={{
-          fontFamily: 'var(--font-kotonoha-jp), "Yuji Boku", "Klee One", "Hiragino Mincho ProN", serif',
-          fontSize: "27px",
-          fontWeight: 400,
-          lineHeight: 0.95,
-          letterSpacing: "-0.02em",
-          color: "var(--k-text)",
-          display: "inline-flex",
-          alignItems: "baseline",
+          height: `${height}px`,
+          width: "auto",
+          display: "block",
+          objectFit: "contain",
+          imageRendering: "auto",
         }}
-      >
-        <span>言</span>
-        <span style={{ fontSize: "21px", margin: "0 -1px", opacity: 0.85 }}>の</span>
-        <span>葉</span>
-      </span>
-
-      {/* Authentic Vermilion Japanese Hanko Chop Seal (印) */}
-      <span
-        aria-hidden="true"
-        style={{
-          width: "19px",
-          height: "19px",
-          borderRadius: "4px",
-          border: "1.6px solid var(--k-accent)",
-          color: "var(--k-accent)",
-          display: "inline-grid",
-          placeItems: "center",
-          fontFamily: 'var(--font-kotonoha-jp), "Hiragino Mincho ProN", serif',
-          fontSize: "10.5px",
-          lineHeight: 1,
-          transform: "rotate(-4deg)",
-          flexShrink: 0,
-          opacity: 0.92,
-        }}
-      >
-        葉
-      </span>
+      />
     </div>
   );
 }

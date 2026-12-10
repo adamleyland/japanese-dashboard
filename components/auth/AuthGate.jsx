@@ -5,6 +5,7 @@ import { Mail, Moon, Sun } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { signInWithGoogle } from "@/lib/auth";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import { KotonohaLogo } from "@/components/v2/KotonohaBrand";
 
 function GoogleMark() {
   return (
@@ -196,44 +197,9 @@ export default function AuthGate({ isLoading = false }) {
           gap: "22px",
         }}
       >
-        {/* Editorial Brush Calligraphy Wordmark + Vermilion Hanko Seal */}
-        <div style={{ display: "grid", justifyItems: "center", textAlign: "center", gap: "10px" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "10px", userSelect: "none" }}>
-            <span
-              style={{
-                fontFamily: 'var(--font-kotonoha-jp), "Yuji Boku", "Hiragino Mincho ProN", serif',
-                fontSize: "42px",
-                fontWeight: 400,
-                lineHeight: 0.95,
-                letterSpacing: "-0.02em",
-                color: palette.text,
-                display: "inline-flex",
-                alignItems: "baseline",
-              }}
-            >
-              <span>言</span>
-              <span style={{ fontSize: "32px", margin: "0 -1px", opacity: 0.85 }}>の</span>
-              <span>葉</span>
-            </span>
-            <span
-              aria-hidden="true"
-              style={{
-                width: "26px",
-                height: "26px",
-                borderRadius: "6px",
-                border: `1.8px solid ${palette.accent}`,
-                color: palette.accent,
-                display: "inline-grid",
-                placeItems: "center",
-                fontFamily: 'var(--font-kotonoha-jp), "Hiragino Mincho ProN", serif',
-                fontSize: "14px",
-                lineHeight: 1,
-                transform: "rotate(-4deg)",
-              }}
-            >
-              葉
-            </span>
-          </div>
+        {/* Official Pixel-Art Kotonoha (言の葉) Wordmark */}
+        <div style={{ display: "grid", justifyItems: "center", textAlign: "center", gap: "12px" }}>
+          <KotonohaLogo height={64} />
 
           <div style={{ display: "grid", gap: "4px" }}>
             <div style={{ fontSize: "12px", fontWeight: 700, letterSpacing: "0.18em", textTransform: "uppercase", color: palette.accent }}>

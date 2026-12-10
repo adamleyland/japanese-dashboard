@@ -28,7 +28,6 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
-import { useWebHaptics } from "web-haptics/react";
 import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
 import {
   DEFAULT_CIRCUIT_SETTINGS,
@@ -84,7 +83,6 @@ export default function KotonohaApp() {
   const router = useRouter();
   const { isDarkMode, toggleTheme } = useTheme();
   const { youtubeConnected, forceReconnectYoutube } = useYoutubeSession();
-  const { trigger: triggerHaptic, isSupported: hapticsSupported } = useWebHaptics();
 
   const [authUser, setAuthUser] = useState(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -124,12 +122,7 @@ export default function KotonohaApp() {
 
   const haptic = useCallback(() => {
     hapticTap();
-    if (hapticsSupported) {
-      try {
-        void triggerHaptic("selection");
-      } catch {}
-    }
-  }, [hapticsSupported, triggerHaptic]);
+  }, []);
 
   const notify = useCallback((message) => {
     setToast(message);
@@ -160,6 +153,52 @@ export default function KotonohaApp() {
     };
   }, []);
 
+  const lastCloudSyncRef = useRef(0);
+
+  const syncCloudProfile = useCallback(async () => {
+    const localDeck = readVocabDeck(userId);
+    const localGoal = readDailyGoalMinutes(userId);
+    const localCircuit = readCircuitSettings(userId);
+    const localLevel = readLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, "N2") || "N2";
+    const localStagesRaw = readLocalJson(circuitStorageKey, []);
+    const localStages = Array.isArray(localStagesRaw) ? localStagesRaw : [];
+
+    if (!isValidSupabaseUserId(userId)) return;
+    const res = await fetchKotonohaLearningCloud(userId);
+    if (res.status !== "ok" || !res.profile) return;
+    const p = res.profile;
+    if (Array.isArray(p.vocabDeck) && p.vocabDeck.length) {
+      const merged = mergeVocabDecks(localDeck, p.vocabDeck);
+      writeLocalJson(`kotonoha_vocab_v1:${userId}`, merged);
+      setVocabDeck(merged);
+    }
+    if (p.circuitSettings && typeof p.circuitSettings === "object") {
+      const mergedSettings = saveCircuitSettings(userId, { ...localCircuit, ...p.circuitSettings });
+      setCircuitSettings(mergedSettings);
+    }
+    if (Number(p.dailyGoalMinutes) > 0) {
+      saveDailyGoalMinutes(userId, Number(p.dailyGoalMinutes));
+      setDailyGoalMinutes(Number(p.dailyGoalMinutes));
+    }
+    if (["N3", "N2", "N1"].includes(p.readerLevel)) {
+      writeLocalJson(`kotonoha_reader_level_v1:${userId}`, p.readerLevel);
+      setReaderLevel(p.readerLevel);
+    }
+    // Cross-device Daily Circuit checkmarks (union remote + local for todayKey!)
+    if (p.dailyCircuit && p.dailyCircuit.date === todayKey && Array.isArray(p.dailyCircuit.stages)) {
+      setCompletedStages((prev) => {
+        const mergedSet = new Set([...prev, ...localStages, ...p.dailyCircuit.stages]);
+        writeLocalJson(circuitStorageKey, [...mergedSet]);
+        return mergedSet;
+      });
+    } else if (localStages.length > 0) {
+      // Seed cloud with today's locally completed stages if remote doesn't have today yet
+      void syncKotonohaLearningCloud(userId, {
+        dailyCircuit: { date: todayKey, stages: [...new Set(localStages)] },
+      });
+    }
+  }, [circuitStorageKey, todayKey, userId]);
+
   useEffect(() => {
     const localDeck = readVocabDeck(userId);
     const localGoal = readDailyGoalMinutes(userId);
@@ -172,33 +211,8 @@ export default function KotonohaApp() {
     const savedStages = readLocalJson(circuitStorageKey, []);
     setCompletedStages(new Set(Array.isArray(savedStages) ? savedStages : []));
 
-    if (!isValidSupabaseUserId(userId)) return undefined;
-    let cancelled = false;
-    fetchKotonohaLearningCloud(userId).then((res) => {
-      if (cancelled || res.status !== "ok" || !res.profile) return;
-      const p = res.profile;
-      if (Array.isArray(p.vocabDeck) && p.vocabDeck.length) {
-        const merged = mergeVocabDecks(localDeck, p.vocabDeck);
-        writeLocalJson(`kotonoha_vocab_v1:${userId}`, merged);
-        setVocabDeck(merged);
-      }
-      if (p.circuitSettings && typeof p.circuitSettings === "object") {
-        const mergedSettings = saveCircuitSettings(userId, { ...localCircuit, ...p.circuitSettings });
-        setCircuitSettings(mergedSettings);
-      }
-      if (Number(p.dailyGoalMinutes) > 0) {
-        saveDailyGoalMinutes(userId, Number(p.dailyGoalMinutes));
-        setDailyGoalMinutes(Number(p.dailyGoalMinutes));
-      }
-      if (["N3", "N2", "N1"].includes(p.readerLevel)) {
-        writeLocalJson(`kotonoha_reader_level_v1:${userId}`, p.readerLevel);
-        setReaderLevel(p.readerLevel);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [circuitStorageKey, userId]);
+    void syncCloudProfile();
+  }, [circuitStorageKey, syncCloudProfile, userId]);
 
   const updateCircuitSetting = useCallback(
     (patch) => {
@@ -228,14 +242,20 @@ export default function KotonohaApp() {
       setCompletedStages((prev) => {
         const next = new Set(prev);
         next.add(stageKey);
-        writeLocalJson(circuitStorageKey, [...next]);
+        const stagesArr = [...next];
+        writeLocalJson(circuitStorageKey, stagesArr);
+        if (isValidSupabaseUserId(userId)) {
+          void syncKotonohaLearningCloud(userId, {
+            dailyCircuit: { date: todayKey, stages: stagesArr },
+          });
+        }
         if (next.size === 4 && prev.size < 4) {
           notify("Today's circuit complete!");
         }
         return next;
       });
     },
-    [circuitStorageKey, notify],
+    [circuitStorageKey, notify, todayKey, userId],
   );
 
   const refreshMetrics = useCallback(async () => {
@@ -245,7 +265,7 @@ export default function KotonohaApp() {
         fetchTrackingTotalsWithSource(userId),
         supabase
           .from("tracking_events")
-          .select("metric, amount, unit, created_at")
+          .select("metric, amount, unit, source, created_at")
           .eq("user_id", userId)
           .gte("created_at", new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString())
           .order("created_at", { ascending: false })
@@ -263,6 +283,7 @@ export default function KotonohaApp() {
 
       const byDay = new Map();
       let minsToday = 0;
+      const inferredTodayStages = new Set();
 
       for (const row of recentRes?.data || []) {
         const amt = Number(row.amount || 0);
@@ -277,19 +298,76 @@ export default function KotonohaApp() {
                 : 0;
         const key = getLocalDayKey(row.created_at);
         byDay.set(key, (byDay.get(key) || 0) + minutes);
-        if (key === todayKey) minsToday += minutes;
+        if (key === todayKey) {
+          minsToday += minutes;
+          const src = String(row.source || "").toLowerCase();
+          if (src === "sushi_recall" || src === "sushi_game") inferredTodayStages.add("recall");
+          else if (src === "kotonoha_reader") inferredTodayStages.add("read");
+          else if (src === "youtube_v2" || src === "shorts" || row.metric === "listening") inferredTodayStages.add("listen");
+          else if (
+            src === "kotonoha_shadowing" ||
+            src === "kotonoha_journal" ||
+            row.metric === "shadowing" ||
+            row.metric === "writing"
+          ) {
+            inferredTodayStages.add("output");
+          }
+        }
       }
 
       setDailyActivity(byDay);
       setTodayMinutes(Math.round(minsToday));
+
+      // Backfill/union any circuit stages already logged today from another device (Desktop <-> Phone!)
+      if (inferredTodayStages.size > 0) {
+        setCompletedStages((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const st of inferredTodayStages) {
+            if (!next.has(st)) {
+              next.add(st);
+              changed = true;
+            }
+          }
+          if (changed) {
+            const arr = [...next];
+            writeLocalJson(circuitStorageKey, arr);
+            if (isValidSupabaseUserId(userId)) {
+              void syncKotonohaLearningCloud(userId, {
+                dailyCircuit: { date: todayKey, stages: arr },
+              });
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
     } catch (err) {
       console.error("[Kotonoha] Failed to load metrics", err);
     }
-  }, [todayKey, userId]);
+  }, [circuitStorageKey, todayKey, userId]);
 
   useEffect(() => {
     void refreshMetrics();
   }, [refreshMetrics]);
+
+  // Auto-sync when returning to the app on Phone or Desktop so circuit ticks, minutes, & vocab stay live across devices!
+  useEffect(() => {
+    if (!userId) return undefined;
+    const handleResume = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastCloudSyncRef.current < 4000) return;
+      lastCloudSyncRef.current = now;
+      void syncCloudProfile();
+      void refreshMetrics();
+    };
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+    return () => {
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
+  }, [refreshMetrics, syncCloudProfile, userId]);
 
   const logMetric = useCallback(
     async ({ metric, amount, source = "manual", note = "" }) => {
@@ -481,6 +559,7 @@ export default function KotonohaApp() {
     const numeric = Number(quickLogAmount);
     if (!Number.isFinite(numeric) || numeric <= 0) return;
 
+    hapticBank();
     const isWordMetric = quickLogMetric === "reading" || quickLogMetric === "writing";
     const amount = isWordMetric ? Math.round(numeric) : Math.round((numeric / 60) * 1000) / 1000;
     void logMetric({ metric: quickLogMetric, amount, source: "kotonoha_quick_log" });
@@ -508,7 +587,7 @@ export default function KotonohaApp() {
         {/* Minimal Editorial Japanese Header (Logo on Mobile, Page Title on Desktop Sidebar layout) */}
         <header className={styles.topHeader}>
           <div className={styles.mobileBrandWrap}>
-            <KotonohaLogo />
+            <KotonohaLogo height={30} />
           </div>
           <h1 className={styles.desktopPageTitle}>
             {activeTab === "circuit"
@@ -521,21 +600,92 @@ export default function KotonohaApp() {
           </h1>
 
           <div className={styles.headerRight}>
+            {/* Daily Study Goal Target Ring (e.g. 24/60m -> fills emerald at 100%) */}
+            {(() => {
+              const goal = Math.max(1, Number(dailyGoalMinutes || 60));
+              const pct = Math.min(1, Math.max(0, todayMinutes / goal));
+              const done = todayMinutes >= goal;
+              const r = 8.5;
+              const c = 2 * Math.PI * r;
+              const dashOffset = c * (1 - pct);
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic();
+                    if (activeTab === "progress") {
+                      setConfirmKaitenReset(false);
+                      setAccountOpen(true);
+                    } else {
+                      setActiveTab("progress");
+                    }
+                  }}
+                  title={`Today's study target: ${todayMinutes} / ${goal} min`}
+                  aria-label={`Daily target ${todayMinutes} of ${goal} minutes`}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    height: "32px",
+                    padding: "0 9px 0 6px",
+                    borderRadius: "999px",
+                    border: done
+                      ? "1px solid rgba(16, 185, 129, 0.42)"
+                      : "1px solid var(--k-border)",
+                    background: done ? "var(--k-emerald-soft)" : "var(--k-surface)",
+                    color: done ? "var(--k-emerald)" : "var(--k-text)",
+                    fontSize: "11.5px",
+                    fontWeight: 800,
+                    fontVariantNumeric: "tabular-nums",
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="21" height="21" viewBox="0 0 22 22" style={{ display: "block", flexShrink: 0 }}>
+                    <circle
+                      cx="11"
+                      cy="11"
+                      r={r}
+                      fill="none"
+                      stroke={done ? "rgba(16, 185, 129, 0.22)" : "var(--k-border-strong)"}
+                      strokeWidth="2.6"
+                    />
+                    <circle
+                      cx="11"
+                      cy="11"
+                      r={r}
+                      fill="none"
+                      stroke={done ? "var(--k-emerald)" : "var(--k-accent)"}
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                      strokeDasharray={c}
+                      strokeDashoffset={dashOffset}
+                      transform="rotate(-90 11 11)"
+                      style={{ transition: "stroke-dashoffset 400ms ease, stroke 260ms ease" }}
+                    />
+                  </svg>
+                  <span>
+                    {todayMinutes}/{goal}m
+                  </span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               className={styles.iconBtn}
-              style={{ width: "34px", height: "34px" }}
+              style={{ width: "32px", height: "32px" }}
               onClick={() => openQuickLogFor("listening")}
               aria-label="Quick log"
               title="Quick log immersion"
             >
-              <Plus size={16} />
+              <Plus size={15} />
             </button>
             {activeTab === "circuit" && (
               <button
                 type="button"
                 className={styles.iconBtn}
-                style={{ width: "34px", height: "34px" }}
+                style={{ width: "32px", height: "32px" }}
                 onClick={() => {
                   haptic();
                   setCircuitSettingsOpen(true);
@@ -543,16 +693,17 @@ export default function KotonohaApp() {
                 aria-label="Circuit settings"
                 title="Adjust circuit session lengths"
               >
-                <SlidersHorizontal size={16} />
+                <SlidersHorizontal size={15} />
               </button>
             )}
-            <div className={styles.streakPill} title="Active streak">
-              <Flame size={13} />
+            <div className={styles.streakPill} style={{ padding: "5px 8px", fontSize: "11.5px" }} title="Active streak">
+              <Flame size={12} />
               <span>{streakDays}d</span>
             </div>
             <button
               type="button"
               className={styles.iconBtn}
+              style={{ width: "32px", height: "32px" }}
               onClick={() => {
                 haptic();
                 setConfirmKaitenReset(false);
@@ -560,7 +711,7 @@ export default function KotonohaApp() {
               }}
               aria-label="Account"
             >
-              <UserCircle2 size={20} />
+              <UserCircle2 size={18} />
             </button>
           </div>
         </header>
@@ -816,7 +967,7 @@ export default function KotonohaApp() {
         contextSentence={lookupState.context}
         savedWordsSet={savedWordsSet}
         onSaveWord={(entry) => {
-          haptic();
+          hapticSuccess();
           const nextDeck = upsertVocabCard(userId, entry);
           setVocabDeck(nextDeck);
           void syncKotonohaLearningCloud(userId, { vocabDeck: nextDeck });
@@ -1335,7 +1486,7 @@ export default function KotonohaApp() {
       {/* Responsive Primary Nav: Bottom Bar on Mobile, Fixed Left Sidebar on Desktop (>= 900px) */}
       <nav className={styles.bottomBar} aria-label="Primary navigation">
         <div className={styles.sidebarBrand}>
-          <KotonohaLogo />
+          <KotonohaLogo height={38} />
         </div>
 
         <div className={styles.sidebarNavList}>
