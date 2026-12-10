@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAuthenticatedUser } from "@/lib/apiAuth";
 import { getOptionalServerEnv } from "@/lib/serverEnv";
 import { MICRO_READINGS } from "@/data/kotonohaContent";
 
@@ -429,6 +430,9 @@ const LENGTH_PROFILES = {
 };
 
 export async function POST(request) {
+  const auth = await requireAuthenticatedUser();
+  if (!auth.ok) return auth.response;
+
   let reqBody = {};
   try {
     reqBody = await request.json();

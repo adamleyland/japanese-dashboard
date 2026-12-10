@@ -169,6 +169,43 @@ export default function WatchTab({
   const [refreshMsg, setRefreshMsg] = useState("");
   const [sheet, setSheet] = useState(null); // "queue" | "channels" | null
   const [channelQuery, setChannelQuery] = useState("");
+  const autoDailyRefreshAttemptedRef = useRef(false);
+
+  // Automatic once-per-day YouTube queue refresh on each new local day!
+  useEffect(() => {
+    if (!youtubeConnected || autoDailyRefreshAttemptedRef.current) return;
+    if (typeof window === "undefined") return;
+    const now = new Date();
+    const localDayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const storageKey = "kotonoha_yt_daily_refresh_v1";
+    let lastRefreshedDay = "";
+    try {
+      lastRefreshedDay = window.localStorage.getItem(storageKey) || "";
+    } catch {}
+    if (lastRefreshedDay === localDayKey) return;
+    autoDailyRefreshAttemptedRef.current = true;
+    try {
+      window.localStorage.setItem(storageKey, localDayKey);
+    } catch {}
+    setRefreshing(true);
+    void generateYoutubeQueue({
+      reason: "daily_auto_refresh",
+      currentVideoIds: queueRef.current.map((v) => v.id).filter(Boolean),
+    })
+      .then((result) => {
+        if (result?.ok && !result?.quotaExceeded) {
+          const firstVideoId = result?.snapshot?.accountVideos?.[0]?.id;
+          if (firstVideoId && readyRef.current && playerRef.current) {
+            loadedIdRef.current = firstVideoId;
+            playerRef.current.cueVideoById?.(firstVideoId);
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        setRefreshing(false);
+      });
+  }, [generateYoutubeQueue, youtubeConnected]);
 
   useEffect(() => {
     setTargetMinutes(defaultTargetMinutes);
@@ -694,8 +731,8 @@ export default function WatchTab({
                   })}
                 </div>
               ) : (
-                <div style={{ display: "grid", gap: "10px" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "10px", width: "100%", maxWidth: "100%", minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", minWidth: 0 }}>
                     <span className={styles.cardSub}>
                       {subscribedChannels.filter((c) => c.enabled !== false).length} of {subscribedChannels.length} active
                     </span>
@@ -705,7 +742,7 @@ export default function WatchTab({
                       </span>
                     ) : null}
                   </div>
-                  <div style={{ position: "relative" }}>
+                  <div style={{ position: "relative", width: "100%", minWidth: 0 }}>
                     <Search
                       size={15}
                       style={{
@@ -751,7 +788,18 @@ export default function WatchTab({
                       </button>
                     ) : null}
                   </div>
-                  <div className={styles.list}>
+                  <div
+                    className={styles.list}
+                    style={{
+                      maxHeight: "52dvh",
+                      overflowY: "auto",
+                      overflowX: "hidden",
+                      width: "100%",
+                      minWidth: 0,
+                      paddingRight: "2px",
+                      boxSizing: "border-box",
+                    }}
+                  >
                     {filteredChannels.length === 0 ? (
                       <div style={{ textAlign: "center", padding: "20px 8px", color: "var(--k-text-muted)", fontSize: "13px" }}>
                         No channels match &ldquo;{channelQuery}&rdquo;
@@ -766,14 +814,21 @@ export default function WatchTab({
                             type="button"
                             className={styles.listRow}
                             style={{
-                              padding: "9px 12px",
+                              padding: "9px 10px",
                               opacity: enabled ? 1 : 0.65,
+                              width: "100%",
+                              maxWidth: "100%",
+                              minWidth: 0,
+                              overflow: "hidden",
                             }}
-                            onClick={() => toggleChannelEnabled?.(chKey)}
+                            onClick={() => {
+                              hapticTap();
+                              toggleChannelEnabled?.(chKey);
+                            }}
                           >
-                            <div style={{ display: "flex", alignItems: "center", gap: "11px", minWidth: 0, flex: 1 }}>
-                              <ChannelAvatar src={ch.thumbnail || ch.avatar} name={ch.name} size={38} />
-                              <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1, overflow: "hidden" }}>
+                              <ChannelAvatar src={ch.thumbnail || ch.avatar} name={ch.name} size={36} />
+                              <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
                                 <div
                                   style={{
                                     fontSize: "13.5px",

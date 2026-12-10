@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { requireAuthenticatedUser } from "@/lib/apiAuth";
 
 // Reliable iPhone/PWA Japanese Speech-to-Text via OpenRouter Gemini 2.5 Flash audio input
 // Works cleanly even where iOS Safari webkitSpeechRecognition fails in standalone PWA mode!
 
 export async function POST(request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
     const body = await request.json().catch(() => ({}));
     const audioBase64 = String(body?.audioBase64 || "").trim();
     const format = String(body?.format || "webm").toLowerCase();

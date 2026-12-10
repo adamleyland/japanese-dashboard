@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAuthenticatedUser } from "@/lib/apiAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -192,6 +193,8 @@ async function fetchGoogleJapaneseMp3(text) {
 
 export async function POST(request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
     const body = await request.json().catch(() => ({}));
     const text = String(body?.text || "").trim().slice(0, 140);
     const persona = String(body?.persona || "word").toLowerCase();

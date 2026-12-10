@@ -195,7 +195,7 @@ function isStrictJapaneseMatch(
 }
 
 function getUpgradeCost(upg, level) {
-  return Math.round(upg.baseCost * Math.pow(1.6, level));
+  return Math.round((upg.baseCost * Math.pow(2.05, level)) / 50) * 50;
 }
 
 function pickRandom(arr) {
@@ -934,33 +934,38 @@ export default function SushiGame({
       const heartGain = isOmakaseClear ? 3 : order.isVip ? 2 : 1;
       const heartLv = getHeartLevel(prevHeartPts);
       const nextHeartLv = getHeartLevel(prevHeartPts + heartGain);
-      const heartMult = 1 + (heartLv - 1) * 0.1;
+      const heartMult = 1 + (heartLv - 1) * 0.05;
 
-      const baseYen = 160 + Math.min(360, combo * 45);
-      // Completing Chef Moreau's 3-word Omakase Platter pays a massive 5x ¥ & 5x XP!
-      const vipMult = isOmakaseClear ? 5 : isOmakaseStepMid ? 1.5 : order.isVip ? 3 : 1;
-      const feverMult = feverActive ? 2 : 1;
-      const lastOrderMult = lastOrderActive ? 2 : 1;
-      const wasabiMult = wasabiCharges > 0 ? 2 : 1;
-      const fastMult = isFast ? 1.35 : 1;
-      const knifeMult = 1 + knifeLv * 0.18;
-      const beltMult = 1 + beltLv * 0.15;
+      // Balanced long-term RPG economy (gradual Lv.1 -> Lv.50 climb & earned shop upgrades!)
+      const baseYen = 35 + Math.min(45, combo * 3);
+      const vipYenMult = isOmakaseClear ? 3 : isOmakaseStepMid ? 1.3 : order.isVip ? 1.8 : 1;
+      const feverYenMult = feverActive ? 1.4 : 1;
+      const wasabiMult = wasabiCharges > 0 ? 1.5 : 1;
+      const fastMult = isFast ? 1.15 : 1;
+      const knifeMult = 1 + knifeLv * 0.1;
 
-      const milestoneYen = isComboMilestone ? 200 + nextCombo * 20 : 0;
-      const earnedYen = Math.round(baseYen * vipMult * feverMult * wasabiMult * fastMult * knifeMult * heartMult) + milestoneYen;
-      const earnedXp = Math.round((22 + Math.min(30, combo * 3)) * vipMult * feverMult * lastOrderMult * fastMult * beltMult);
+      const milestoneYen = isComboMilestone ? 75 + Math.min(125, nextCombo * 5) : 0;
+      const rawYen = Math.round(baseYen * vipYenMult * feverYenMult * wasabiMult * fastMult * knifeMult * heartMult);
+      const earnedYen = Math.min(900, rawYen) + milestoneYen;
+
+      const baseXp = 12 + Math.min(12, Math.floor(combo / 2));
+      const vipXpMult = isOmakaseClear ? 2.5 : isOmakaseStepMid ? 1.25 : order.isVip ? 1.6 : 1;
+      const feverXpMult = feverActive ? 1.35 : 1;
+      const lastOrderXpMult = lastOrderActive ? 1.25 : 1;
+      const beltMult = 1 + beltLv * 0.08;
+      const earnedXp = Math.min(120, Math.round(baseXp * vipXpMult * feverXpMult * lastOrderXpMult * fastMult * beltMult));
 
       if (wasabiCharges > 0 && !isOmakaseStepMid) setWasabiCharges((c) => Math.max(0, c - 1));
 
       if (isOmakaseClear) {
-        triggerBanner(`★★★ OMAKASE PERFECT! 5× +¥${earnedYen}`);
+        triggerBanner(`★★★ OMAKASE PERFECT! 3× +¥${earnedYen}`);
       } else if (isOmakaseStepMid) {
         triggerBanner(`★ COURSE ${omakaseStep + 1}/3 SERVED!`);
       } else if (isComboMilestone) {
         triggerBanner(`🔥 ${nextCombo}× COMBO! +¥${milestoneYen}`);
       } else if (nextHeartLv > heartLv) {
         playHeartUpSfx();
-        triggerBanner(`♥ ${order.character?.jpName || "Regular"} Lv.${nextHeartLv}! +10% tips`);
+        triggerBanner(`♥ ${order.character?.jpName || "Regular"} Lv.${nextHeartLv}! +5% tips`);
       }
 
       if (isOmakaseClear) {
@@ -969,7 +974,7 @@ export default function SushiGame({
           type: "omakase_clear",
           sushiIndex: order.sushiIndex,
           isVip: true,
-          text: `5× OMAKASE +¥${earnedYen}`,
+          text: `3× OMAKASE +¥${earnedYen}`,
         });
       } else if (isOmakaseStepMid) {
         setCanvasEvent({
@@ -1053,24 +1058,24 @@ export default function SushiGame({
         let bountyXp = 0;
         if (nextDailyServed >= 10 && !nextClaimed.serve10) {
           nextClaimed.serve10 = true;
-          bountyYen += 500;
-          bountyXp += 80;
+          bountyYen += 250;
+          bountyXp += 50;
           playBountyClaimSfx();
-          triggerBanner("Bounty Clear! +¥500");
+          triggerBanner("Bounty Clear! +¥250");
         }
         if (nextDailyCombo >= 5 && !nextClaimed.combo5) {
           nextClaimed.combo5 = true;
-          bountyYen += 600;
-          bountyXp += 100;
+          bountyYen += 350;
+          bountyXp += 65;
           playBountyClaimSfx();
-          triggerBanner("Combo Bounty! +¥600");
+          triggerBanner("Combo Bounty! +¥350");
         }
         if (nextDailyVip >= 1 && !nextClaimed.vip1) {
           nextClaimed.vip1 = true;
-          bountyYen += 800;
-          bountyXp += 120;
+          bountyYen += 500;
+          bountyXp += 80;
           playBountyClaimSfx();
-          triggerBanner("VIP Bounty! +¥800");
+          triggerBanner("VIP Bounty! +¥500");
         }
 
         const nextMissed = { ...(prev.missed || {}) };
@@ -1117,7 +1122,7 @@ export default function SushiGame({
 
       // Spawn a clickable Lucky Golden Bell on the counter every 6 served plates so your eyes love watching the bar!
       if (nextServed > 0 && nextServed % 6 === 0 && !isOmakaseStepMid) {
-        const bonusYen = 300 + Math.min(500, nextCombo * 25);
+        const bonusYen = 120 + Math.min(120, nextCombo * 8);
         setCounterBonus({
           id: `bell_${Date.now()}`,
           xPct: 22 + Math.floor(Math.random() * 56),
@@ -1957,8 +1962,8 @@ export default function SushiGame({
                 width: "36px",
                 height: "36px",
                 borderRadius: "11px",
-                border: "1.5px solid rgba(245,158,11,0.5)",
-                background: "linear-gradient(145deg, #271a24, #140e16)",
+                border: "1.5px solid var(--k-border-strong)",
+                background: "transparent",
                 overflow: "hidden",
                 flexShrink: 0,
                 display: "grid",
@@ -2080,9 +2085,9 @@ export default function SushiGame({
           const dCombo = isToday ? save?.dailyMaxCombo || 0 : 0;
           const dVip = isToday ? save?.dailyVipServed || 0 : 0;
           const bounties = [
-            { id: "serve10", icon: <PixelPlateStackIcon size={13} />, label: `${Math.min(10, dServed)}/10`, pct: Math.min(100, (dServed / 10) * 100), reward: "¥500", done: dServed >= 10 },
-            { id: "combo5", icon: <PixelComboFlameIcon size={13} />, label: `${Math.min(5, dCombo)}/5`, pct: Math.min(100, (dCombo / 5) * 100), reward: "¥600", done: dCombo >= 5 },
-            { id: "vip1", icon: <PixelVipCrownIcon size={13} />, label: `${Math.min(1, dVip)}/1`, pct: Math.min(100, (dVip / 1) * 100), reward: "¥800", done: dVip >= 1 },
+            { id: "serve10", icon: <PixelPlateStackIcon size={13} />, label: `${Math.min(10, dServed)}/10`, pct: Math.min(100, (dServed / 10) * 100), reward: "¥250", done: dServed >= 10 },
+            { id: "combo5", icon: <PixelComboFlameIcon size={13} />, label: `${Math.min(5, dCombo)}/5`, pct: Math.min(100, (dCombo / 5) * 100), reward: "¥350", done: dCombo >= 5 },
+            { id: "vip1", icon: <PixelVipCrownIcon size={13} />, label: `${Math.min(1, dVip)}/1`, pct: Math.min(100, (dVip / 1) * 100), reward: "¥500", done: dVip >= 1 },
           ];
           return (
             <div
@@ -2263,8 +2268,8 @@ export default function SushiGame({
                         width: "44px",
                         height: "44px",
                         borderRadius: "12px",
-                        border: "2px solid rgba(245,158,11,0.55)",
-                        background: "linear-gradient(145deg, #2b1a26, #140e16)",
+                        border: "1.5px solid rgba(245,158,11,0.5)",
+                        background: "transparent",
                         overflow: "hidden",
                       }}
                     >
@@ -2313,7 +2318,7 @@ export default function SushiGame({
                           height: "44px",
                           borderRadius: "12px",
                           border: "1.5px dashed var(--k-border-strong)",
-                          background: "linear-gradient(145deg, #1e1824, #0f0d14)",
+                          background: "transparent",
                           overflow: "hidden",
                         }}
                       >

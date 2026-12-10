@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { VOICE_QUESTS } from "@/data/voiceQuests";
+import { requireAuthenticatedUser } from "@/lib/apiAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -198,6 +199,9 @@ Rules:
 
 export async function POST(request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
+
     const apiKey = process.env.OPENROUTER_API_KEY || "";
     if (!apiKey) {
       return NextResponse.json({ error: "OPENROUTER_API_KEY not configured" }, { status: 503 });

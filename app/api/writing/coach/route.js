@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getOptionalServerEnv, getRequiredServerEnv } from "@/lib/serverEnv";
+import { requireAuthenticatedUser } from "@/lib/apiAuth";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -103,6 +104,9 @@ const FALLBACK_GRAMMAR_POINTS = [
 const SUPPORTED_JLPT_LEVELS = new Set(["N5", "N4", "N3", "N2", "N1"]);
 
 export async function POST(request) {
+  const auth = await requireAuthenticatedUser();
+  if (!auth.ok) return auth.response;
+
   let payload;
 
   try {

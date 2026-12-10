@@ -128,9 +128,9 @@ const RANK_TITLES = [
 
 function xpForLevel(level) {
   if (level <= 1) return 0;
-  // Smooth steep RPG curve: Lv.2=500, Lv.5=3.6k, Lv.10=16.5k, Lv.20=82k, Lv.35=330k, Lv.50=900k
+  // Gradual months-long RPG curve: Lv.2=600, Lv.5=4.5k, Lv.10=22k, Lv.20=115k, Lv.35=480k, Lv.50=1.35M
   const n = level - 1;
-  return Math.round((340 * n + 115 * n * n + 5.2 * n * n * n) / 50) * 50;
+  return Math.round((450 * n + 150 * n * n + 8.0 * n * n * n) / 50) * 50;
 }
 
 function vocabTierForLevel(level) {
@@ -154,10 +154,10 @@ export const KAITEN_RANKS = RANK_TITLES.map(([title, jp], idx) => {
 });
 
 export const KAITEN_UPGRADES = [
-  { key: "knife", name: "Yanagiba Knife", stat: "+18% ¥ / plate", baseCost: 900, maxLevel: 12, color: "#f43f5e", sprite: "/sprites/kaiten/shop-knife.png" },
-  { key: "kettle", name: "Matcha Kettle", stat: "+1.5s patience", baseCost: 1000, maxLevel: 12, color: "#10b981", sprite: "/sprites/kaiten/shop-kettle.png" },
-  { key: "cat", name: "Maneki-neko", stat: "+VIP & Fever", baseCost: 1250, maxLevel: 12, color: "#f59e0b", sprite: "/sprites/kaiten/shop-cat.png" },
-  { key: "belt", name: "Golden Belt", stat: "+15% XP gain", baseCost: 1150, maxLevel: 12, color: "#6366f1", sprite: "/sprites/kaiten/shop-belt.png" },
+  { key: "knife", name: "Yanagiba Knife", stat: "+10% ¥ / plate", baseCost: 2500, maxLevel: 12, color: "#f43f5e", sprite: "/sprites/kaiten/shop-knife.png" },
+  { key: "kettle", name: "Matcha Kettle", stat: "+1.2s patience", baseCost: 3000, maxLevel: 12, color: "#10b981", sprite: "/sprites/kaiten/shop-kettle.png" },
+  { key: "cat", name: "Maneki-neko", stat: "+VIP & Fever", baseCost: 4000, maxLevel: 12, color: "#f59e0b", sprite: "/sprites/kaiten/shop-cat.png" },
+  { key: "belt", name: "Golden Belt", stat: "+8% XP gain", baseCost: 3500, maxLevel: 12, color: "#6366f1", sprite: "/sprites/kaiten/shop-belt.png" },
 ];
 
 export const CHEF_FORMS = [

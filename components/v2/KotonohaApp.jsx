@@ -611,17 +611,9 @@ export default function KotonohaApp() {
               return (
                 <button
                   type="button"
-                  onClick={() => {
-                    haptic();
-                    if (activeTab === "progress") {
-                      setConfirmKaitenReset(false);
-                      setAccountOpen(true);
-                    } else {
-                      setActiveTab("progress");
-                    }
-                  }}
-                  title={`Today's study target: ${todayMinutes} / ${goal} min`}
-                  aria-label={`Daily target ${todayMinutes} of ${goal} minutes`}
+                  onClick={() => openQuickLogFor("listening")}
+                  title={`Today's study target: ${todayMinutes} / ${goal} min — tap to log session`}
+                  aria-label={`Daily target ${todayMinutes} of ${goal} minutes — tap to quick log`}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -671,16 +663,6 @@ export default function KotonohaApp() {
                 </button>
               );
             })()}
-            <button
-              type="button"
-              className={styles.iconBtn}
-              style={{ width: "32px", height: "32px" }}
-              onClick={() => openQuickLogFor("listening")}
-              aria-label="Quick log"
-              title="Quick log immersion"
-            >
-              <Plus size={15} />
-            </button>
             {activeTab === "circuit" && (
               <button
                 type="button"
