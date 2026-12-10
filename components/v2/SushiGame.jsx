@@ -83,6 +83,7 @@ import {
   playSpoilSfx,
   playTaikoDrumSfx,
   playVipBell,
+  playVoiceWrongBuzzSfx,
   setBgmFever,
   setBgmMuted,
   setBgmUrgent,
@@ -200,6 +201,80 @@ function getUpgradeCost(upg, level) {
 
 function pickRandom(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function uint8ToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return window.btoa(binary);
+}
+
+// Convert recorded mic blob (mp4/webm) into 16kHz mono PCM16 WAV for rock-solid iPhone & server STT!
+async function encodeBlobToWavPayload(blob, fallbackFormat) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) throw new Error("No AudioContext");
+    const arrBuf = await blob.arrayBuffer();
+    const decodeCtx = new AudioCtx();
+    let decoded;
+    try {
+      decoded = await decodeCtx.decodeAudioData(arrBuf.slice(0));
+    } finally {
+      void decodeCtx.close().catch(() => {});
+    }
+    const targetRate = 16000;
+    const srcRate = decoded.sampleRate || 48000;
+    const srcChannels = decoded.numberOfChannels || 1;
+    const srcLen = decoded.length;
+    const targetLen = Math.max(1, Math.round((srcLen * targetRate) / srcRate));
+    const mono = new Float32Array(srcLen);
+    for (let c = 0; c < srcChannels; c += 1) {
+      const ch = decoded.getChannelData(c);
+      const gain = 1 / srcChannels;
+      for (let i = 0; i < srcLen; i += 1) mono[i] += ch[i] * gain;
+    }
+    const pcmBytes = targetLen * 2;
+    const wavBuf = new ArrayBuffer(44 + pcmBytes);
+    const view = new DataView(wavBuf);
+    const writeStr = (off, s) => {
+      for (let i = 0; i < s.length; i += 1) view.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + pcmBytes, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, pcmBytes, true);
+    const ratio = srcLen / targetLen;
+    for (let i = 0; i < targetLen; i += 1) {
+      const pos = i * ratio;
+      const idx = Math.min(srcLen - 1, Math.floor(pos));
+      const next = Math.min(srcLen - 1, idx + 1);
+      const frac = pos - idx;
+      const sample = Math.max(-1, Math.min(1, mono[idx] + (mono[next] - mono[idx]) * frac));
+      view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+    return { audioBase64: uint8ToBase64(new Uint8Array(wavBuf)), format: "wav" };
+  } catch {
+    const audioBase64 = await blobToBase64(blob);
+    return { audioBase64, format: fallbackFormat };
+  }
+}
+
+function isIosTouchDevice() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
 function blobToBase64(blob) {
@@ -344,12 +419,15 @@ export default function SushiGame({
   const [wasabiCharges, setWasabiCharges] = useState(0);
   const [boostStock, setBoostStock] = useState({ tea: 2, wasabi: 1, hint: 3 });
 
-  // Feedback & Mic Recording
+  // Feedback & Mic Recording (Hands-Free 3-Attempt Voice Mode)
   const [feedback, setFeedback] = useState(null);
   const [milestoneBanner, setMilestoneBanner] = useState("");
   const [voiceState, setVoiceState] = useState("idle"); // "idle" | "recording" | "transcribing"
   const [voiceHeard, setVoiceHeard] = useState("");
+  const [voiceAttempts, setVoiceAttempts] = useState(0); // 0..3 wrong attempts on current word
+  const [voiceBuzzFlash, setVoiceBuzzFlash] = useState(false);
   const milestoneTimerRef = useRef(null);
+  const voiceBuzzTimerRef = useRef(null);
 
   const inputRef = useRef(null);
   const speechRecRef = useRef(null);
@@ -362,6 +440,17 @@ export default function SushiGame({
   const recordStopTimerRef = useRef(null);
   const voiceSessionRef = useRef(0);
   const manualVoiceRef = useRef(false);
+  const useServerVoiceRef = useRef(false);
+  const voiceAttemptsRef = useRef(0);
+  const orderReadyAtRef = useRef(0);
+  const lastWrongRef = useRef({ text: "", at: 0 });
+  const currentOrderRef = useRef(currentOrder);
+  const statusRef = useRef(status);
+  const inputModeRef = useRef(inputMode);
+  const servingBeatRef = useRef(servingBeat);
+  const handleServeRef = useRef(null);
+  const handleSpoilRef = useRef(null);
+  const kanjiReadingsMapRef = useRef(null);
   const sessionStartRef = useRef(0);
   const servedWordsInShiftRef = useRef(0);
   const bankedWordsInShiftRef = useRef(0);
@@ -664,13 +753,29 @@ export default function SushiGame({
         stopIzakayaBgm();
         setInputValue("");
         setVoiceHeard("");
+        setVoiceAttempts(0);
+        voiceAttemptsRef.current = 0;
+        setVoiceBuzzFlash(false);
         setVoiceState("idle");
+        // Pre-warm microphone permission inside user tap gesture (critical on iOS Safari!)
+        if (navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current) {
+          void navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => {
+            if (inputModeRef.current === "voice" || statusRef.current === "playing") {
+              mediaStreamRef.current = s;
+            } else {
+              s.getTracks().forEach((t) => t.stop());
+            }
+          }).catch(() => {});
+        }
         setInputMode("voice");
       } else {
         voiceSessionRef.current += 1;
-        stopRecording(false);
+        stopRecording(true);
         setVoiceState("idle");
         setVoiceHeard("");
+        setVoiceAttempts(0);
+        voiceAttemptsRef.current = 0;
+        setVoiceBuzzFlash(false);
         setInputMode("type");
         if (!bgmOff && status === "playing") startIzakayaBgm();
       }
@@ -1200,16 +1305,126 @@ export default function SushiGame({
     ],
   );
 
-  // INSTANT REAL-TIME JAPANESE VOICE RECOGNITION (Native Web Speech API primary + server STT fallback)
+  // Keep stable refs synced so hands-free voice NEVER restarts on patience ticks or order transitions!
+  useEffect(() => {
+    currentOrderRef.current = currentOrder;
+    // Reset 3-attempt counter & grace window smoothly whenever a new order arrives
+    voiceAttemptsRef.current = 0;
+    setVoiceAttempts(0);
+    setVoiceBuzzFlash(false);
+    setVoiceHeard("");
+    lastWrongRef.current = { text: "", at: 0 };
+    orderReadyAtRef.current = performance.now() + 420;
+  }, [currentOrder?.id]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    inputModeRef.current = inputMode;
+  }, [inputMode]);
+
+  useEffect(() => {
+    servingBeatRef.current = servingBeat;
+  }, [servingBeat]);
+
+  useEffect(() => {
+    handleServeRef.current = handleServe;
+  }, [handleServe]);
+
+  useEffect(() => {
+    handleSpoilRef.current = handleSpoil;
+  }, [handleSpoil]);
+
+  useEffect(() => {
+    kanjiReadingsMapRef.current = kanjiReadingsMap;
+  }, [kanjiReadingsMap]);
+
+  // Unified 3-Attempt Hands-Free Grader:
+  // - Match (interim or final) -> instant ding + move to next word (mic stays live!)
+  // - Wrong word (attempts 1 & 2) -> short buzz + haptic + keep listening (does NOT spoil!)
+  // - Wrong word (attempt 3) -> counts as incorrect, reveals answer, moves to next word (mic stays live!)
+  const evaluateVoiceCandidates = useCallback((candidates, { isFinal = false } = {}) => {
+    const order = currentOrderRef.current;
+    if (!order || statusRef.current !== "playing" || inputModeRef.current !== "voice" || servingBeatRef.current) {
+      return "ignored";
+    }
+    if (performance.now() < orderReadyAtRef.current) {
+      return "ignored";
+    }
+
+    const cleanList = (candidates || []).map((c) => String(c || "").trim()).filter(Boolean);
+    if (!cleanList.length) return "ignored";
+
+    const readingsMap = kanjiReadingsMapRef.current;
+    for (const cand of cleanList) {
+      if (
+        isStrictJapaneseMatch(cand, order.word, order.reading, {
+          allowPoliteTail: true,
+          altReadings: order.altReadings,
+          kanjiReadingsMap: readingsMap,
+        })
+      ) {
+        orderReadyAtRef.current = performance.now() + 750;
+        voiceAttemptsRef.current = 0;
+        setVoiceAttempts(0);
+        setVoiceBuzzFlash(false);
+        setVoiceHeard(cand);
+        handleServeRef.current?.(order);
+        return "matched";
+      }
+    }
+
+    if (!isFinal) return "interim";
+
+    // Only count as a real spoken attempt if it contains Japanese characters
+    const primaryHeard = cleanList.find((c) => /[\u3040-\u30ff\u4e00-\u9faf]/.test(c)) || "";
+    const normHeard = normalizeJp(primaryHeard);
+    if (!normHeard) return "ignored";
+
+    // Prevent double-buzzing the exact same utterance
+    const now = performance.now();
+    if (lastWrongRef.current.text === normHeard && now - lastWrongRef.current.at < 950) {
+      return "ignored";
+    }
+    lastWrongRef.current = { text: normHeard, at: now };
+
+    const nextAttempts = voiceAttemptsRef.current + 1;
+    voiceAttemptsRef.current = nextAttempts;
+    setVoiceAttempts(nextAttempts);
+    setVoiceHeard(primaryHeard);
+
+    if (nextAttempts < 3) {
+      // Buzz gently + give remaining attempts without spoiling or breaking combo!
+      playVoiceWrongBuzzSfx();
+      hapticError();
+      setVoiceBuzzFlash(true);
+      window.clearTimeout(voiceBuzzTimerRef.current);
+      voiceBuzzTimerRef.current = window.setTimeout(() => setVoiceBuzzFlash(false), 700);
+      return "wrong_retry";
+    }
+
+    // 3rd wrong attempt -> reveal reading/meaning & advance cleanly while keeping mic live!
+    orderReadyAtRef.current = performance.now() + 650;
+    voiceAttemptsRef.current = 0;
+    setVoiceAttempts(0);
+    setVoiceBuzzFlash(false);
+    handleSpoilRef.current?.(order, primaryHeard);
+    return "wrong_spoil";
+  }, []);
+
+  // ROCK-SOLID ZERO-TAP HANDS-FREE CONTINUOUS VOICE ENGINE
+  // - Desktop Chrome/Edge: Single persistent Web Speech API session across the whole shift (auto-restarts silently if paused)
+  // - iPhone/iPad Safari & PWA (or fallback): Single persistent MediaStream + fast VAD + 16kHz WAV -> /api/japanese/transcribe
   const startServerFallbackListen = useCallback(
-    async (orderForListen, sessionId, { manual = false } = {}) => {
-      if (!orderForListen || status !== "playing" || sessionId !== voiceSessionRef.current) return;
+    async (sessionId) => {
+      if (statusRef.current !== "playing" || inputModeRef.current !== "voice" || sessionId !== voiceSessionRef.current) return;
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         onNotify?.("Voice recognition is not supported on this browser — switched to typing");
         setInputMode("type");
         return;
       }
-      manualVoiceRef.current = Boolean(manual);
 
       try {
         let stream = mediaStreamRef.current;
@@ -1226,7 +1441,7 @@ export default function SushiGame({
             mediaStreamRef.current = null;
           }
           stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          if (sessionId !== voiceSessionRef.current) {
+          if (sessionId !== voiceSessionRef.current || statusRef.current !== "playing" || inputModeRef.current !== "voice") {
             stream.getTracks().forEach((t) => t.stop());
             return;
           }
@@ -1248,72 +1463,69 @@ export default function SushiGame({
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
 
+        const scheduleNextCapture = (delayMs = 120) => {
+          window.clearTimeout(voiceRestartTimerRef.current);
+          voiceRestartTimerRef.current = window.setTimeout(() => {
+            if (
+              sessionId === voiceSessionRef.current &&
+              statusRef.current === "playing" &&
+              inputModeRef.current === "voice"
+            ) {
+              void startServerFallbackListen(sessionId);
+            }
+          }, delayMs);
+        };
+
         recorder.onstop = async () => {
           window.cancelAnimationFrame(vadRafRef.current);
-          if (sessionId !== voiceSessionRef.current) return;
-
-          const rearm = () => {
-            if (sessionId !== voiceSessionRef.current) return;
-            setVoiceState("idle");
-            voiceRestartTimerRef.current = window.setTimeout(() => {
-              if (sessionId === voiceSessionRef.current) {
-                void startAutoVoiceListenRef.current?.(orderForListen, { manual: false });
-              }
-            }, 260);
-          };
-
-          if (!chunks.length || (!heardSpeech && !manualVoiceRef.current)) {
-            rearm();
+          window.clearTimeout(recordStopTimerRef.current);
+          if (sessionId !== voiceSessionRef.current || statusRef.current !== "playing" || inputModeRef.current !== "voice") {
             return;
           }
+
+          if (!chunks.length || (!heardSpeech && !manualVoiceRef.current)) {
+            manualVoiceRef.current = false;
+            scheduleNextCapture(80);
+            return;
+          }
+          manualVoiceRef.current = false;
           setVoiceState("transcribing");
           try {
             const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
-            const audioBase64 = await blobToBase64(blob);
-            if (sessionId !== voiceSessionRef.current) return;
+            const encoded = await encodeBlobToWavPayload(blob, format);
+            if (sessionId !== voiceSessionRef.current || statusRef.current !== "playing" || inputModeRef.current !== "voice") {
+              return;
+            }
             const res = await fetch("/api/japanese/transcribe", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ audioBase64, format }),
+              body: JSON.stringify({
+                audioBase64: encoded.audioBase64,
+                format: encoded.format,
+              }),
             });
-            if (sessionId !== voiceSessionRef.current) return;
+            if (sessionId !== voiceSessionRef.current || statusRef.current !== "playing" || inputModeRef.current !== "voice") {
+              return;
+            }
             const data = await res.json().catch(() => ({}));
-            if (data?.error === "stt_auth_error") {
+            if (res.status === 401 || data?.error === "stt_auth_error") {
               setVoiceState("idle");
-              onNotify?.("Server voice transcription unavailable — use Chrome/Safari for instant browser voice");
+              onNotify?.("Sign in required for voice transcription");
               return;
             }
-            const heardRaw = data?.hiragana || data?.transcript || "";
-            const transcriptRaw = data?.transcript || "";
-            if (heardRaw || transcriptRaw) setVoiceHeard(heardRaw || transcriptRaw);
-
-            if (!normalizeJp(heardRaw) && !normalizeJp(transcriptRaw)) {
-              rearm();
-              return;
+            const heardRaw = String(data?.hiragana || "").trim();
+            const transcriptRaw = String(data?.transcript || "").trim();
+            const cands = [heardRaw, transcriptRaw].filter(Boolean);
+            if (cands.length) {
+              evaluateVoiceCandidates(cands, { isFinal: true });
             }
-
-            const matched =
-              isStrictJapaneseMatch(heardRaw, orderForListen.word, orderForListen.reading, {
-                allowPoliteTail: true,
-                altReadings: orderForListen.altReadings,
-                kanjiReadingsMap,
-              }) ||
-              isStrictJapaneseMatch(transcriptRaw, orderForListen.word, orderForListen.reading, {
-                allowPoliteTail: true,
-                altReadings: orderForListen.altReadings,
-                kanjiReadingsMap,
-              });
-
-            setVoiceState("idle");
-            if (matched) handleServe(orderForListen);
-            else rearm();
-          } catch {
-            rearm();
-          }
+          } catch {}
+          // Immediately re-arm hands-free capture without EVER requiring a tap!
+          scheduleNextCapture(120);
         };
 
         setVoiceState("recording");
-        recorder.start(250);
+        recorder.start(200);
 
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
@@ -1346,14 +1558,16 @@ export default function SushiGame({
               sum += v * v;
             }
             const rms = Math.sqrt(sum / buf.length);
-            if (rms > 0.015) {
+            if (rms > 0.014) {
               speechFrames += 1;
               if (speechFrames >= 2) heardSpeech = true;
               silenceStart = 0;
             } else if (heardSpeech) {
               if (!silenceStart) silenceStart = performance.now();
-              else if (performance.now() - silenceStart > 540) {
-                stopRecording(false);
+              else if (performance.now() - silenceStart > 460) {
+                try {
+                  if (recorder.state !== "inactive") recorder.stop();
+                } catch {}
                 return;
               }
             }
@@ -1362,33 +1576,39 @@ export default function SushiGame({
           vadRafRef.current = window.requestAnimationFrame(monitor);
         }
 
+        // Recycle capture cleanly every 4.2s so mic never gets stale
         recordStopTimerRef.current = window.setTimeout(() => {
-          stopRecording(false);
-        }, 5500);
+          try {
+            if (mediaRecorderRef.current === recorder && recorder.state !== "inactive") {
+              recorder.stop();
+            }
+          } catch {}
+        }, 4200);
       } catch {
         if (sessionId === voiceSessionRef.current) {
           setVoiceState("idle");
-          onNotify?.("Allow microphone access to use Speaking mode");
+          onNotify?.("Allow microphone access to talk hands-free");
         }
       }
     },
-    [handleServe, kanjiReadingsMap, onNotify, status, stopRecording],
+    [evaluateVoiceCandidates, onNotify],
   );
 
-  const startAutoVoiceListen = useCallback(
-    async (orderForListen, { manual = false, forceFallback = false } = {}) => {
-      if (!orderForListen || status !== "playing") return;
+  const startHandsFreeVoiceEngine = useCallback(
+    async ({ forceServer = false } = {}) => {
+      if (statusRef.current !== "playing" || inputModeRef.current !== "voice") return;
 
       const sessionId = ++voiceSessionRef.current;
-      manualVoiceRef.current = Boolean(manual);
-
       stopCharacterVoice();
       stopBakedVoices();
       stopIzakayaBgm();
       stopRecording(false);
 
+      // On iOS Safari & iPhone Home Screen PWA, webkitSpeechRecognition drops after 1 phrase or throws service-not-allowed,
+      // whereas persistent MediaStream + WAV VAD stays genuinely zero-tap hands-free for the entire shift!
+      const preferServer = forceServer || useServerVoiceRef.current || isIosTouchDevice();
       const SpeechRec =
-        !forceFallback && typeof window !== "undefined"
+        !preferServer && typeof window !== "undefined"
           ? window.SpeechRecognition || window.webkitSpeechRecognition
           : null;
 
@@ -1401,78 +1621,81 @@ export default function SushiGame({
           rec.maxAlternatives = 6;
           speechRecRef.current = rec;
 
-          let matchedThisSession = false;
-
           rec.onstart = () => {
             if (sessionId !== voiceSessionRef.current) return;
             setVoiceState("recording");
           };
 
           rec.onresult = (event) => {
-            if (sessionId !== voiceSessionRef.current || matchedThisSession) return;
+            if (sessionId !== voiceSessionRef.current) return;
             let latestDisplay = "";
-            const candidates = [];
+            const interimCands = [];
+            const finalCands = [];
 
             for (let i = event.resultIndex; i < event.results.length; i += 1) {
               const res = event.results[i];
               if (!res) continue;
+              const isFinal = Boolean(res.isFinal);
               for (let a = 0; a < res.length; a += 1) {
                 const t = String(res[a]?.transcript || "").trim();
                 if (t) {
-                  candidates.push(t);
+                  if (isFinal) finalCands.push(t);
+                  else interimCands.push(t);
                   if (a === 0) latestDisplay = t;
                 }
               }
             }
 
-            if (latestDisplay) {
+            if (latestDisplay && performance.now() >= orderReadyAtRef.current) {
               setVoiceHeard(latestDisplay);
             }
 
-            for (const cand of candidates) {
-              if (
-                isStrictJapaneseMatch(cand, orderForListen.word, orderForListen.reading, {
-                  allowPoliteTail: true,
-                  altReadings: orderForListen.altReadings,
-                  kanjiReadingsMap,
-                })
-              ) {
-                matchedThisSession = true;
-                voiceSessionRef.current += 1;
-                stopRecording(false);
-                setVoiceState("idle");
-                handleServe(orderForListen);
-                return;
-              }
+            // Check final candidates first (enables 3-attempt wrong-word buzz), otherwise check interim for instant match!
+            if (finalCands.length > 0) {
+              evaluateVoiceCandidates(finalCands, { isFinal: true });
+            } else if (interimCands.length > 0) {
+              evaluateVoiceCandidates(interimCands, { isFinal: false });
             }
           };
 
           rec.onerror = (event) => {
-            if (sessionId !== voiceSessionRef.current || matchedThisSession) return;
+            if (sessionId !== voiceSessionRef.current) return;
             const err = String(event?.error || "");
-            if (err === "not-allowed" || err === "service-not-allowed") {
+            if (err === "not-allowed") {
               speechRecRef.current = null;
               setVoiceState("idle");
-              onNotify?.("Microphone blocked — allow mic permission and tap Listen again");
+              onNotify?.("Microphone permission blocked — allow mic access");
               return;
             }
-            if (err === "network" || err === "language-not-supported" || err === "audio-capture") {
+            if (err === "service-not-allowed" || err === "network" || err === "language-not-supported" || err === "audio-capture") {
               speechRecRef.current = null;
-              void startServerFallbackListen(orderForListen, sessionId, { manual });
+              useServerVoiceRef.current = true;
+              void startServerFallbackListen(sessionId);
               return;
             }
-            // "no-speech" / "aborted" -> handled cleanly by onend auto-restart
+            // "no-speech" / "aborted" -> seamlessly auto-restarted by onend!
           };
 
           rec.onend = () => {
             if (speechRecRef.current === rec) speechRecRef.current = null;
-            if (sessionId !== voiceSessionRef.current || matchedThisSession) return;
-            setVoiceState("idle");
+            if (
+              sessionId !== voiceSessionRef.current ||
+              statusRef.current !== "playing" ||
+              inputModeRef.current !== "voice"
+            ) {
+              return;
+            }
+            // Seamlessly keep listening forever with zero taps!
+            window.clearTimeout(voiceRestartTimerRef.current);
             voiceRestartTimerRef.current = window.setTimeout(() => {
-              if (sessionId === voiceSessionRef.current) {
-                void startAutoVoiceListenRef.current?.(orderForListen, { manual: false });
+              if (
+                sessionId === voiceSessionRef.current &&
+                statusRef.current === "playing" &&
+                inputModeRef.current === "voice"
+              ) {
+                void startAutoVoiceListenRef.current?.();
               }
-            }, 180);
+            }, 150);
           };
 
           setVoiceState("recording");
@@ -1480,44 +1703,49 @@ export default function SushiGame({
           return;
         } catch {
           speechRecRef.current = null;
-          // Fall through to server MediaRecorder STT
+          useServerVoiceRef.current = true;
         }
       }
 
-      await startServerFallbackListen(orderForListen, sessionId, { manual });
+      await startServerFallbackListen(sessionId);
     },
-    [handleServe, kanjiReadingsMap, onNotify, startServerFallbackListen, status, stopRecording],
+    [evaluateVoiceCandidates, onNotify, startServerFallbackListen, stopRecording],
   );
 
   useEffect(() => {
-    startAutoVoiceListenRef.current = startAutoVoiceListen;
-  }, [startAutoVoiceListen]);
+    startAutoVoiceListenRef.current = startHandsFreeVoiceEngine;
+  }, [startHandsFreeVoiceEngine]);
 
+  // Start ONE persistent hands-free voice session when entering Voice Mode; tear down ONLY when leaving Voice Mode or ending shift!
   useEffect(() => {
-    if (status !== "playing" || inputMode !== "voice" || !currentOrder) return undefined;
+    if (status !== "playing" || inputMode !== "voice") {
+      return undefined;
+    }
     const t = window.setTimeout(() => {
-      setVoiceHeard("");
-      void startAutoVoiceListen(currentOrder, { manual: false });
-    }, 240);
-    return () => window.clearTimeout(t);
-  }, [currentOrder, inputMode, startAutoVoiceListen, status]);
+      void startHandsFreeVoiceEngine();
+    }, 180);
+    return () => {
+      window.clearTimeout(t);
+      voiceSessionRef.current += 1;
+      stopRecording(false);
+    };
+  }, [inputMode, startHandsFreeVoiceEngine, status, stopRecording]);
 
   const handleToggleVoiceRecord = useCallback(() => {
-    if (!currentOrder) return;
-    if (speechRecRef.current) {
-      // Restart fresh browser recognition session cleanly on tap
-      setVoiceHeard("");
-      void startAutoVoiceListen(currentOrder, { manual: true });
+    hapticTap();
+    if (!currentOrderRef.current) return;
+    if (voiceState === "recording" && mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      // Optional quick tap sends current clip early if user wants
+      manualVoiceRef.current = true;
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
       return;
     }
-    if (voiceState === "recording") {
-      manualVoiceRef.current = true;
-      stopRecording(false);
-    } else {
-      setVoiceHeard("");
-      void startAutoVoiceListen(currentOrder, { manual: true });
+    if (voiceState === "idle") {
+      void startHandsFreeVoiceEngine();
     }
-  }, [currentOrder, startAutoVoiceListen, stopRecording, voiceState]);
+  }, [startHandsFreeVoiceEngine, voiceState]);
 
   function useTeaBoost() {
     if (boostStock.tea <= 0 || !currentOrder) return;
@@ -1591,6 +1819,12 @@ export default function SushiGame({
     if (doorOpening || curtainPhase !== "idle") return;
     unlockAudio();
     playShojiDoorSfx();
+    // Pre-request microphone permission right inside the user tap gesture when entering in Voice Mode!
+    if (inputMode === "voice" && navigator.mediaDevices?.getUserMedia && !mediaStreamRef.current) {
+      void navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => {
+        mediaStreamRef.current = s;
+      }).catch(() => {});
+    }
     setDoorOpening(true);
     // 1. Real shoji doors slide open on crisp exterior -> 2. Noren curtain sweeps down -> 3. Parts open onto live bar!
     window.setTimeout(() => {
@@ -3623,72 +3857,112 @@ export default function SushiGame({
                   ) : (
                     <div style={{ display: "grid", gap: "8px" }}>
                       <div style={{ display: "flex", gap: "8px", alignItems: "stretch" }}>
-                        <button
+                        <motion.button
                           type="button"
+                          animate={voiceBuzzFlash ? { x: [0, -7, 7, -5, 5, 0] } : { x: 0 }}
+                          transition={{ duration: 0.35 }}
                           className={styles.primaryBtn}
                           style={{
                             flex: 1,
-                            padding: isDesktop ? "14px 18px" : "14px",
-                            fontSize: "14.5px",
-                            background:
-                              voiceState === "recording"
+                            padding: isDesktop ? "14px 16px" : "13px 14px",
+                            fontSize: "14px",
+                            justifyContent: "space-between",
+                            background: voiceBuzzFlash
+                              ? "linear-gradient(135deg, #be123c, #e11d48)"
+                              : voiceState === "recording"
                                 ? "linear-gradient(135deg, #059669, #10b981)"
                                 : voiceState === "transcribing"
-                                  ? "#d97706"
-                                  : "#e11d48",
-                            boxShadow:
-                              voiceState === "recording"
-                                ? "0 0 20px rgba(16,185,129,0.35)"
+                                  ? "linear-gradient(135deg, #b45309, #d97706)"
+                                  : "rgba(30,41,59,0.92)",
+                            boxShadow: voiceBuzzFlash
+                              ? "0 0 22px rgba(225,29,72,0.48)"
+                              : voiceState === "recording"
+                                ? "0 0 18px rgba(16,185,129,0.32)"
                                 : "none",
                           }}
-                          onClick={() => handleToggleVoiceRecord()}
+                          onClick={handleToggleVoiceRecord}
                         >
-                          {voiceState === "recording" ? (
-                            <><Mic size={17} /> Listening… Say the reading aloud</>
-                          ) : voiceState === "transcribing" ? (
-                            <><Loader2 size={17} className="animate-spin" /> Checking your answer…</>
-                          ) : (
-                            <><Mic size={18} /> Tap to Start Mic</>
-                          )}
-                        </button>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                            {voiceBuzzFlash ? (
+                              <><Mic size={16} /> Try again!</>
+                            ) : voiceState === "recording" ? (
+                              <><Mic size={16} /> Listening hands-free…</>
+                            ) : voiceState === "transcribing" ? (
+                              <><Loader2 size={16} className="animate-spin" /> Checking…</>
+                            ) : (
+                              <><Mic size={16} /> Tap to reconnect mic</>
+                            )}
+                          </span>
+                          {/* 3-Attempt Forgiveness Dots */}
+                          <span
+                            aria-label={`${Math.max(0, 3 - voiceAttempts)} of 3 attempts left`}
+                            style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}
+                          >
+                            {[0, 1, 2].map((i) => {
+                              const remaining = i < 3 - voiceAttempts;
+                              return (
+                                <span
+                                  key={i}
+                                  style={{
+                                    width: "7px",
+                                    height: "7px",
+                                    borderRadius: "999px",
+                                    background: remaining ? "#ffffff" : "rgba(15,23,42,0.45)",
+                                    border: "1px solid rgba(255,255,255,0.5)",
+                                  }}
+                                />
+                              );
+                            })}
+                          </span>
+                        </motion.button>
                         <button
                           type="button"
-                          onClick={() => handleSpoil(currentOrder)}
+                          onClick={() => {
+                            hapticTap();
+                            orderReadyAtRef.current = performance.now() + 550;
+                            voiceAttemptsRef.current = 0;
+                            setVoiceAttempts(0);
+                            setVoiceBuzzFlash(false);
+                            handleSpoil(currentOrder, "Passed");
+                          }}
                           aria-label="Pass word"
                           title="Pass word (Tab)"
                           style={{
-                            padding: "0 14px",
+                            padding: "0 15px",
                             borderRadius: "14px",
-                            border: "1px solid rgba(251,113,133,0.35)",
-                            background: "rgba(225,29,72,0.22)",
-                            color: "#fda4af",
+                            border: "1px solid rgba(251,113,133,0.42)",
+                            background: "rgba(225,29,72,0.24)",
+                            color: "#fecdd3",
                             display: "inline-flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            gap: "5px",
-                            fontSize: "12.5px",
-                            fontWeight: 800,
+                            gap: "6px",
+                            fontSize: "13px",
+                            fontWeight: 900,
                             cursor: "pointer",
+                            flexShrink: 0,
                           }}
                         >
-                          <SkipForward size={17} />
-                          {isDesktop && <span className={styles.kbdHint}>Tab</span>}
+                          <SkipForward size={16} />
+                          <span>Pass</span>
                         </button>
                       </div>
                       <div
                         style={{
-                          minHeight: "22px",
+                          minHeight: "20px",
                           textAlign: "center",
-                          fontSize: "13px",
+                          fontSize: "12.5px",
                           fontWeight: 700,
-                          color: voiceHeard ? "#fef08a" : "rgba(203,213,225,0.55)",
+                          color: voiceBuzzFlash
+                            ? "#fda4af"
+                            : voiceHeard
+                              ? "#fef08a"
+                              : "rgba(203,213,225,0.65)",
                         }}
                       >
                         {voiceHeard
-                          ? `Heard: 「${voiceHeard}」`
-                          : voiceState === "recording"
-                            ? "Auto-serves the instant you say the reading"
-                            : "Tap the button above if your browser paused the mic"}
+                          ? `Heard: 「${voiceHeard}」${voiceAttempts > 0 ? ` · ${3 - voiceAttempts} ${3 - voiceAttempts === 1 ? "try" : "tries"} left` : ""}`
+                          : "Say the reading out loud · 3 tries per word"}
                       </div>
                     </div>
                   )}

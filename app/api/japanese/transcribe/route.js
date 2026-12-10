@@ -27,8 +27,8 @@ export async function POST(request) {
 
     const candidateModels = [
       process.env.OPENROUTER_STT_MODEL,
-      "google/gemini-3-flash-preview",
       "google/gemini-2.5-flash-lite",
+      "google/gemini-3-flash-preview",
       "openai/gpt-audio-mini",
     ].filter(Boolean);
 
