@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 
 // 60fps Cohesive Pixel-Art Sushi Bar Simulation (256x160 native 1:1 match to interior-day/night-bg.png)
 // True 5-layer depth:
@@ -166,6 +167,28 @@ export default function KaitenCanvas({
   const lastSignalIdRef = useRef(null);
   const lastTypingPulseRef = useRef(0);
   const simRef = useRef(null);
+  const [domPopups, setDomPopups] = useState([]);
+  const popupTimersRef = useRef([]);
+
+  useEffect(
+    () => () => {
+      popupTimersRef.current.forEach((id) => window.clearTimeout(id));
+      popupTimersRef.current = [];
+    },
+    [],
+  );
+
+  const spawnDomPopup = (seat, text, color, { isBig = false, durationMs = 1250 } = {}) => {
+    if (!text) return;
+    const id = `pop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const leftPct = Math.max(18, Math.min(82, ((seat?.x ?? 128) / LOGICAL_W) * 100));
+    const topPct = Math.max(22, (((seat?.seatY ?? 128) - 38) / LOGICAL_H) * 100);
+    setDomPopups((prev) => [...prev.slice(-4), { id, leftPct, topPct, text, color, isBig, durationMs }]);
+    const t = window.setTimeout(() => {
+      setDomPopups((prev) => prev.filter((p) => p.id !== id));
+    }, durationMs);
+    popupTimersRef.current.push(t);
+  };
 
   useEffect(() => {
     propsRef.current = {
@@ -239,13 +262,12 @@ export default function KaitenCanvas({
       });
 
       if (eventSignal.text) {
-        sim.popups.push({
-          x: seat.x,
-          y: seat.seatY - 26,
-          text: eventSignal.text,
-          color: eventSignal.isVip || propsRef.current.feverActive ? "#fde047" : "#34d399",
-          life: 1.35,
-        });
+        spawnDomPopup(
+          seat,
+          eventSignal.text,
+          eventSignal.isVip || propsRef.current.feverActive ? "#fde047" : "#4ade80",
+          { isBig: Boolean(eventSignal.isVip || propsRef.current.feverActive), durationMs: 1250 },
+        );
       }
     } else if (eventSignal.type === "omakase_step") {
       // Mid-platter golden slash + rising plate!
@@ -267,16 +289,10 @@ export default function KaitenCanvas({
         spoiled: false,
       });
       if (eventSignal.text) {
-        sim.popups.push({
-          x: seat.x,
-          y: seat.seatY - 28,
-          text: eventSignal.text,
-          color: "#fde047",
-          life: 1.25,
-        });
+        spawnDomPopup(seat, eventSignal.text, "#fde047", { isBig: true, durationMs: 1200 });
       }
     } else if (eventSignal.type === "omakase_clear") {
-      // MASSIVE 5x OMAKASE PLATTER FINALE: triple golden sushi + 12-coin fountain + Michelin burst!
+      // MASSIVE OMAKASE PLATTER FINALE: triple golden sushi + 12-coin fountain + Michelin burst!
       sim.chef.state = "serving";
       sim.chef.stateTimer = 1.05;
       sim.chef.targetX = Math.max(54, Math.min(176, seat.x));
@@ -308,13 +324,7 @@ export default function KaitenCanvas({
         });
       }
       if (eventSignal.text) {
-        sim.popups.push({
-          x: seat.x,
-          y: seat.seatY - 32,
-          text: eventSignal.text,
-          color: "#fef08a",
-          life: 1.75,
-        });
+        spawnDomPopup(seat, eventSignal.text, "#fef08a", { isBig: true, durationMs: 1650 });
       }
     } else if (eventSignal.type === "spoil") {
       sim.chef.state = "shock";
@@ -341,13 +351,7 @@ export default function KaitenCanvas({
         guest.spoilsHere = (guest.spoilsHere || 0) + 1;
       }
 
-      sim.popups.push({
-        x: seat.x,
-        y: seat.seatY - 24,
-        text: "MISS!",
-        color: "#fb7185",
-        life: 1.0,
-      });
+      spawnDomPopup(seat, "MISS!", "#fb7185", { isBig: false, durationMs: 950 });
     }
   }, [eventSignal]);
 
@@ -1479,18 +1483,6 @@ export default function KaitenCanvas({
         drawPixelHeart(h.x, h.y, h.life);
       }
 
-      // Floating pixel score popups
-      ctx.font = "bold 9px monospace";
-      ctx.textAlign = "center";
-      for (const pop of sim.popups) {
-        ctx.globalAlpha = Math.max(0, Math.min(1, pop.life));
-        ctx.fillStyle = "#090d16";
-        ctx.fillText(pop.text, Math.round(pop.x) + 1, Math.round(pop.y) + 1);
-        ctx.fillStyle = pop.color;
-        ctx.fillText(pop.text, Math.round(pop.x), Math.round(pop.y));
-      }
-      ctx.globalAlpha = 1;
-
       // OMAKASE CRITIQUE BOSS WAVE: Dramatic golden theatrical spotlight cone on Chef Moreau & Chef!
       if (isOmakase && playing) {
         ctx.save();
@@ -1539,18 +1531,70 @@ export default function KaitenCanvas({
   }, []);
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={LOGICAL_W}
-      height={LOGICAL_H}
-      style={{
-        width: "100%",
-        height: "100%",
-        display: "block",
-        imageRendering: "pixelated",
-        objectFit: "contain",
-        background: "#120d0a",
-      }}
-    />
+    <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "#120d0a" }}>
+      <canvas
+        ref={canvasRef}
+        width={LOGICAL_W}
+        height={LOGICAL_H}
+        style={{
+          width: "100%",
+          height: "100%",
+          display: "block",
+          imageRendering: "pixelated",
+          objectFit: "contain",
+          background: "#120d0a",
+        }}
+      />
+
+      {/* Razor-Sharp Retina DOM Payout & Feedback Popups (Zero low-res canvas blur!) */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          overflow: "hidden",
+          zIndex: 3,
+        }}
+      >
+        <AnimatePresence>
+          {domPopups.map((pop) => (
+            <div
+              key={pop.id}
+              style={{
+                position: "absolute",
+                left: `${pop.leftPct}%`,
+                top: `${pop.topPct}%`,
+                transform: "translate(-50%, -50%)",
+              }}
+            >
+              <motion.div
+                initial={{ opacity: 0, y: 6, scale: 0.82 }}
+                animate={{ opacity: [0, 1, 1, 0], y: -30, scale: [0.82, 1.06, 1, 0.96] }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: pop.durationMs / 1000, ease: "easeOut" }}
+                style={{
+                  padding: pop.isBig ? "4px 11px" : "3px 9px",
+                  borderRadius: "999px",
+                  background: "rgba(9, 13, 22, 0.86)",
+                  border: `1.5px solid ${pop.color}`,
+                  color: pop.color,
+                  fontSize: pop.isBig ? "14px" : "12.5px",
+                  fontWeight: 900,
+                  fontVariantNumeric: "tabular-nums",
+                  letterSpacing: "0.02em",
+                  lineHeight: 1.15,
+                  whiteSpace: "nowrap",
+                  boxShadow: "0 4px 14px rgba(0, 0, 0, 0.45)",
+                  textShadow: "0 1px 2px rgba(0, 0, 0, 0.65)",
+                }}
+              >
+                {pop.text}
+              </motion.div>
+            </div>
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
   );
 }
