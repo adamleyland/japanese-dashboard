@@ -17,6 +17,7 @@ import {
   Flame,
   Gamepad2,
   LogOut,
+  MessageSquareText,
   Mic2,
   Moon,
   PenLine,
@@ -75,8 +76,10 @@ import {
   upsertVocabCard,
   writeLocalJson,
 } from "@/lib/kotonohaSrs";
+import { DEFAULT_FEED_ACCOUNTS } from "@/data/japaneseFeedDefaults";
 import { WordLookupSheet } from "./TappableText";
 import CircuitFlow from "./CircuitFlow";
+import JapaneseFeed from "./JapaneseFeed";
 import WatchTab from "./WatchTab";
 import SushiGame from "./SushiGame";
 import { KaitenNavIcon, KotonohaLogo } from "./KotonohaBrand";
@@ -133,6 +136,9 @@ export default function KotonohaApp() {
   const [clearedVoiceQuests, setClearedVoiceQuests] = useState([]);
   const [voiceSettings, setVoiceSettings] = useState(null);
   const [syncedDailyStory, setSyncedDailyStory] = useState(null);
+  const [feedSubTab, setFeedSubTab] = useState("timeline"); // "timeline" | "videos"
+  const [feedAccounts, setFeedAccounts] = useState(DEFAULT_FEED_ACCOUNTS);
+  const [feedIncludeLiveJp, setFeedIncludeLiveJp] = useState(true);
   const [cloudSyncStatus, setCloudSyncStatus] = useState("idle"); // "idle" | "syncing" | "synced" | "live"
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [confirmKaitenReset, setConfirmKaitenReset] = useState(false);
@@ -245,6 +251,14 @@ export default function KotonohaApp() {
       if (p.dailyStory && p.dailyStory.day === todayKey && p.dailyStory.story?.paragraphs?.length) {
         setSyncedDailyStory(p.dailyStory);
       }
+      if (Array.isArray(p.feedAccounts)) {
+        writeLocalJson(`kotonoha_feed_accounts_v1:${userId || "local"}`, p.feedAccounts);
+        setFeedAccounts(p.feedAccounts.length > 0 ? p.feedAccounts : DEFAULT_FEED_ACCOUNTS);
+      }
+      if (typeof p.feedIncludeLiveJp === "boolean") {
+        writeLocalJson(`kotonoha_feed_live_jp_v1:${userId || "local"}`, p.feedIncludeLiveJp);
+        setFeedIncludeLiveJp(p.feedIncludeLiveJp);
+      }
       setLastSyncedAt(new Date());
     },
     [circuitStorageKey, todayKey, userId],
@@ -329,11 +343,15 @@ export default function KotonohaApp() {
     const localCircuit = readCircuitSettings(userId);
     const localLevel = readLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, "N2") || "N2";
     const localCleared = readLocalJson("kotonoha_voice_quests_cleared_v1", []);
+    const localFeedAccounts = readLocalJson(`kotonoha_feed_accounts_v1:${userId || "local"}`, null);
+    const localFeedLive = readLocalJson(`kotonoha_feed_live_jp_v1:${userId || "local"}`, true);
     setVocabDeck(localDeck);
     setDailyGoalMinutes(localGoal);
     setCircuitSettings(localCircuit);
     setReaderLevel(localLevel);
     setClearedVoiceQuests(Array.isArray(localCleared) ? localCleared : []);
+    setFeedAccounts(Array.isArray(localFeedAccounts) && localFeedAccounts.length > 0 ? localFeedAccounts : DEFAULT_FEED_ACCOUNTS);
+    setFeedIncludeLiveJp(typeof localFeedLive === "boolean" ? localFeedLive : true);
     const savedStages = readLocalJson(circuitStorageKey, []);
     setCompletedStages(new Set(Array.isArray(savedStages) ? savedStages : []));
 
@@ -655,6 +673,30 @@ export default function KotonohaApp() {
     [userId],
   );
 
+  const handleUpdateFeedAccounts = useCallback(
+    (nextAccounts) => {
+      const safe = Array.isArray(nextAccounts) ? nextAccounts : DEFAULT_FEED_ACCOUNTS;
+      setFeedAccounts(safe);
+      writeLocalJson(`kotonoha_feed_accounts_v1:${userId || "local"}`, safe);
+      if (isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, { feedAccounts: safe });
+      }
+    },
+    [userId],
+  );
+
+  const handleToggleFeedLiveJp = useCallback(
+    (nextVal) => {
+      const boolVal = Boolean(nextVal);
+      setFeedIncludeLiveJp(boolVal);
+      writeLocalJson(`kotonoha_feed_live_jp_v1:${userId || "local"}`, boolVal);
+      if (isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, { feedIncludeLiveJp: boolVal });
+      }
+    },
+    [userId],
+  );
+
   const logMetric = useCallback(
     async ({ metric, amount, source = "manual", note = "" }) => {
       if (!amount || !Number.isFinite(amount)) return;
@@ -895,7 +937,7 @@ export default function KotonohaApp() {
             {activeTab === "circuit"
               ? "Daily Circuit"
               : activeTab === "watch"
-                ? "Watch & Immersion"
+                ? "Japanese Feed"
                 : activeTab === "play"
                   ? "KaitenKotoba"
                   : "Progress & Stats"}
@@ -1051,7 +1093,7 @@ export default function KotonohaApp() {
             </motion.div>
           )}
 
-          {/* TAB 2: 観る (WATCH) */}
+          {/* TAB 2: FEED (REAL JAPANESE TIMELINE + YOUTUBE VIDEOS) */}
           {activeTab === "watch" && (
             <motion.div
               key="tab-watch"
@@ -1059,12 +1101,56 @@ export default function KotonohaApp() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
+              style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "12px", width: "100%", minWidth: 0 }}
             >
-              <WatchTab
-                onOpenShorts={handleOpenShorts}
-                onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
-                onNotify={notify}
-              />
+              <div className={styles.pillTrack} style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+                <button
+                  type="button"
+                  className={`${styles.pillBtn} ${feedSubTab === "timeline" ? styles.pillBtnActive : ""}`}
+                  onClick={() => {
+                    haptic();
+                    setFeedSubTab("timeline");
+                  }}
+                >
+                  <MessageSquareText size={14} /> Timeline
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.pillBtn} ${feedSubTab === "videos" ? styles.pillBtnActive : ""}`}
+                  onClick={() => {
+                    haptic();
+                    setFeedSubTab("videos");
+                  }}
+                >
+                  <Film size={14} /> Videos
+                </button>
+              </div>
+
+              {feedSubTab === "timeline" ? (
+                <JapaneseFeed
+                  userId={userId}
+                  feedAccounts={feedAccounts}
+                  includeLiveJp={feedIncludeLiveJp}
+                  onUpdateAccounts={handleUpdateFeedAccounts}
+                  onToggleIncludeLiveJp={handleToggleFeedLiveJp}
+                  savedWordsSet={savedWordsSet}
+                  activeWord={lookupState.word}
+                  onTapWord={(word, context) => {
+                    haptic();
+                    setLookupState({ word, context });
+                  }}
+                  onLogReadingWords={(words, note) => {
+                    void logMetric({ metric: "reading", amount: words, source: "kotonoha_feed", note });
+                  }}
+                  onNotify={notify}
+                />
+              ) : (
+                <WatchTab
+                  onOpenShorts={handleOpenShorts}
+                  onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
+                  onNotify={notify}
+                />
+              )}
             </motion.div>
           )}
 
@@ -2125,7 +2211,7 @@ export default function KotonohaApp() {
         <div className={styles.sidebarNavList}>
           {[
             { key: "circuit", label: "Circuit", icon: Compass },
-            { key: "watch", label: "Watch", icon: Film },
+            { key: "watch", label: "Feed", icon: MessageSquareText },
             { key: "play", label: "KaitenKotoba", customIcon: true },
             { key: "progress", label: "Progress", icon: BarChart3 },
           ].map((item) => {
