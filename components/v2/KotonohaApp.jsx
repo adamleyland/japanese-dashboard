@@ -24,13 +24,16 @@ import {
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Target,
   TrendingUp,
+  Trophy,
   UserCircle2,
   X,
 } from "lucide-react";
-import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
+import { hapticBank, hapticBoss, hapticSuccess, hapticTap } from "@/lib/haptics";
+import { playCircuitCompleteFanfare } from "@/lib/sushiAudio";
 import {
   DEFAULT_CIRCUIT_SETTINGS,
   readCircuitSettings,
@@ -110,6 +113,17 @@ export default function KotonohaApp() {
 
   const [totals, setTotals] = useState(createEmptyTrackingTotals);
   const [todayMinutes, setTodayMinutes] = useState(0);
+  const [todayBreakdown, setTodayBreakdown] = useState({
+    kaitenWords: 0,
+    articlesRead: 0,
+    latestArticleTitle: "",
+    readingWords: 0,
+    youtubeVideos: 0,
+    listeningMinutes: 0,
+    outputMinutes: 0,
+    journalWords: 0,
+  });
+  const [circuitCelebrateOpen, setCircuitCelebrateOpen] = useState(false);
   const [dailyActivity, setDailyActivity] = useState(() => new Map());
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(60);
   const [completedStages, setCompletedStages] = useState(() => new Set());
@@ -351,6 +365,27 @@ export default function KotonohaApp() {
     [userId],
   );
 
+  const openCircuitCelebration = useCallback(() => {
+    // Refresh live KaitenKotoba today word count straight from local save before opening
+    const kaitenLocal = readLocalJson(`kotonoha_sushi_rpg_v2:${userId || "local"}`, null);
+    const localDailyServed =
+      kaitenLocal?.dailyDate === todayKey ? Math.max(0, Number(kaitenLocal?.dailyServed || 0)) : 0;
+    const readHistory = readLocalJson(`kotonoha_read_history_v1:${userId || "local"}`, []);
+    const todayHistoryItem = Array.isArray(readHistory)
+      ? readHistory.find((item) => item?.day === todayKey && item?.title)
+      : null;
+
+    setTodayBreakdown((prev) => ({
+      ...prev,
+      kaitenWords: Math.max(prev.kaitenWords, localDailyServed),
+      latestArticleTitle: prev.latestArticleTitle || todayHistoryItem?.title || syncedDailyStory?.story?.title || "",
+    }));
+
+    playCircuitCompleteFanfare();
+    hapticBoss();
+    setCircuitCelebrateOpen(true);
+  }, [syncedDailyStory, todayKey, userId]);
+
   const markStageDone = useCallback(
     (stageKey) => {
       hapticSuccess();
@@ -364,13 +399,10 @@ export default function KotonohaApp() {
             dailyCircuit: { date: todayKey, stages: stagesArr },
           });
         }
-        if (next.size === 4 && prev.size < 4) {
-          notify("Today's circuit complete!");
-        }
         return next;
       });
     },
-    [circuitStorageKey, notify, todayKey, userId],
+    [circuitStorageKey, todayKey, userId],
   );
 
   const refreshMetrics = useCallback(async () => {
@@ -380,7 +412,7 @@ export default function KotonohaApp() {
         fetchTrackingTotalsWithSource(userId),
         supabase
           .from("tracking_events")
-          .select("metric, amount, unit, source, created_at")
+          .select("metric, amount, unit, source, note, created_at")
           .eq("user_id", userId)
           .gte("created_at", new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString())
           .order("created_at", { ascending: false })
@@ -399,6 +431,14 @@ export default function KotonohaApp() {
       const byDay = new Map();
       let minsToday = 0;
       const inferredTodayStages = new Set();
+      let todayKaitenWords = 0;
+      let todayArticlesRead = 0;
+      let todayLatestArticleTitle = "";
+      let todayReadingWords = 0;
+      let todayYoutubeVideos = 0;
+      let todayListeningMins = 0;
+      let todayOutputMins = 0;
+      let todayJournalWords = 0;
 
       for (const row of recentRes?.data || []) {
         const amt = Number(row.amount || 0);
@@ -416,22 +456,49 @@ export default function KotonohaApp() {
         if (key === todayKey) {
           minsToday += minutes;
           const src = String(row.source || "").toLowerCase();
-          if (src === "sushi_recall" || src === "sushi_game") inferredTodayStages.add("recall");
-          else if (src === "kotonoha_reader") inferredTodayStages.add("read");
-          else if (src === "youtube_v2" || src === "shorts" || row.metric === "listening") inferredTodayStages.add("listen");
-          else if (
+          if (src === "sushi_recall" || src === "sushi_game") {
+            inferredTodayStages.add("recall");
+            todayKaitenWords += Math.round(amt);
+          } else if (src === "kotonoha_reader") {
+            inferredTodayStages.add("read");
+            todayArticlesRead += 1;
+            todayReadingWords += Math.round(amt);
+            if (!todayLatestArticleTitle && row.note) {
+              todayLatestArticleTitle = String(row.note).trim();
+            }
+          } else if (src === "youtube_v2" || src === "shorts" || row.metric === "listening") {
+            inferredTodayStages.add("listen");
+            if (src === "youtube_v2" || src === "shorts") todayYoutubeVideos += 1;
+            todayListeningMins += minutes;
+          } else if (
             src === "kotonoha_shadowing" ||
             src === "kotonoha_journal" ||
             row.metric === "shadowing" ||
             row.metric === "writing"
           ) {
             inferredTodayStages.add("output");
+            if (row.metric === "shadowing") todayOutputMins += minutes;
+            if (row.metric === "writing") todayJournalWords += Math.round(amt);
           }
         }
       }
 
+      const kaitenLocal = readLocalJson(`kotonoha_sushi_rpg_v2:${userId || "local"}`, null);
+      const localDailyServed =
+        kaitenLocal?.dailyDate === todayKey ? Math.max(0, Number(kaitenLocal?.dailyServed || 0)) : 0;
+
       setDailyActivity(byDay);
       setTodayMinutes(Math.round(minsToday));
+      setTodayBreakdown({
+        kaitenWords: Math.max(todayKaitenWords, localDailyServed),
+        articlesRead: todayArticlesRead,
+        latestArticleTitle: todayLatestArticleTitle,
+        readingWords: todayReadingWords,
+        youtubeVideos: todayYoutubeVideos,
+        listeningMinutes: Math.round(todayListeningMins),
+        outputMinutes: Math.round(todayOutputMins),
+        journalWords: todayJournalWords,
+      });
 
       // Backfill/union any circuit stages already logged today from another device (Desktop <-> Phone!)
       if (inferredTodayStages.size > 0) {
@@ -610,6 +677,21 @@ export default function KotonohaApp() {
           next.set(todayKey, (next.get(todayKey) || 0) + addedMinutes);
           return next;
         });
+        const src = String(source || "").toLowerCase();
+        setTodayBreakdown((prev) => ({
+          ...prev,
+          kaitenWords:
+            src === "sushi_recall" || src === "sushi_game" ? prev.kaitenWords + Math.round(amount) : prev.kaitenWords,
+          articlesRead: src === "kotonoha_reader" ? prev.articlesRead + 1 : prev.articlesRead,
+          latestArticleTitle: src === "kotonoha_reader" && note ? String(note).trim() : prev.latestArticleTitle,
+          readingWords: src === "kotonoha_reader" ? prev.readingWords + Math.round(amount) : prev.readingWords,
+          youtubeVideos: src === "youtube_v2" || src === "shorts" ? prev.youtubeVideos + 1 : prev.youtubeVideos,
+          listeningMinutes:
+            metric === "listening" ? prev.listeningMinutes + Math.round(addedMinutes) : prev.listeningMinutes,
+          outputMinutes:
+            metric === "shadowing" ? prev.outputMinutes + Math.round(addedMinutes) : prev.outputMinutes,
+          journalWords: metric === "writing" ? prev.journalWords + Math.round(amount) : prev.journalWords,
+        }));
       }
 
       try {
@@ -790,7 +872,8 @@ export default function KotonohaApp() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== "Escape") return;
-      if (quickLogOpen) setQuickLogOpen(false);
+      if (circuitCelebrateOpen) setCircuitCelebrateOpen(false);
+      else if (quickLogOpen) setQuickLogOpen(false);
       else if (circuitSettingsOpen) setCircuitSettingsOpen(false);
       else if (accountOpen) setAccountOpen(false);
       else if (historyMetric) setHistoryMetric("");
@@ -798,7 +881,7 @@ export default function KotonohaApp() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [accountOpen, circuitSettingsOpen, historyMetric, lookupState.word, quickLogOpen]);
+  }, [accountOpen, circuitCelebrateOpen, circuitSettingsOpen, historyMetric, lookupState.word, quickLogOpen]);
 
   return (
     <div className={styles.shell}>
@@ -962,6 +1045,7 @@ export default function KotonohaApp() {
                 onCloudQuestCleared={handleCloudQuestCleared}
                 onCloudVoiceSettings={handleCloudVoiceSettings}
                 onCloudVoiceScore={handleCloudVoiceScore}
+                onCelebrateCircuit={openCircuitCelebration}
                 onNotify={notify}
               />
             </motion.div>
@@ -1690,6 +1774,314 @@ export default function KotonohaApp() {
                   <LogOut size={16} /> Sign out
                 </span>
               </button>
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      {/* Celebratory Daily Circuit Complete Summary Modal */}
+      <AnimatePresence>
+        {circuitCelebrateOpen ? (
+          <motion.div
+            key="circuit-complete-backdrop"
+            className={styles.sheetBackdrop}
+            style={{ alignItems: "center", padding: "18px" }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setCircuitCelebrateOpen(false)}
+          >
+            <motion.div
+              key="circuit-complete-card"
+              initial={{ opacity: 0, scale: 0.9, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "100%",
+                maxWidth: "420px",
+                background: "var(--k-surface)",
+                border: "1px solid var(--k-border-strong)",
+                borderRadius: "26px",
+                padding: "22px 20px 20px",
+                boxShadow: "0 24px 64px rgba(15, 23, 42, 0.28)",
+                display: "grid",
+                gridTemplateColumns: "minmax(0, 1fr)",
+                gap: "16px",
+                position: "relative",
+                overflow: "hidden",
+                boxSizing: "border-box",
+              }}
+            >
+              {/* Soft celebratory top radial glow */}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  top: "-42px",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  width: "260px",
+                  height: "130px",
+                  borderRadius: "999px",
+                  background: "radial-gradient(circle, rgba(16,185,129,0.22) 0%, rgba(225,29,72,0.08) 55%, transparent 75%)",
+                  pointerEvents: "none",
+                }}
+              />
+
+              {/* Hero Emblem + Headline + Streak Pill */}
+              <div style={{ display: "grid", justifyItems: "center", gap: "8px", textAlign: "center", position: "relative" }}>
+                <motion.div
+                  initial={{ scale: 0.5, rotate: -14 }}
+                  animate={{ scale: 1, rotate: 0 }}
+                  transition={{ type: "spring", stiffness: 440, damping: 18, delay: 0.05 }}
+                  style={{
+                    width: "56px",
+                    height: "56px",
+                    borderRadius: "18px",
+                    background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
+                    color: "#ffffff",
+                    display: "grid",
+                    placeItems: "center",
+                    boxShadow: "0 10px 26px rgba(16, 185, 129, 0.38)",
+                  }}
+                >
+                  <Trophy size={27} strokeWidth={2.2} />
+                </motion.div>
+
+                <div style={{ display: "grid", gap: "3px" }}>
+                  <h3 style={{ margin: 0, fontSize: "20px", fontWeight: 900, letterSpacing: "-0.02em" }}>
+                    {completedStages.size >= 4 ? "Circuit Complete!" : "Output Complete!"}
+                  </h3>
+                  <div style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--k-text-muted)" }}>
+                    {completedStages.size >= 4
+                      ? "All 4 daily stages locked in — nice work today."
+                      : `${completedStages.size} of 4 circuit stages completed today.`}
+                  </div>
+                </div>
+
+                {/* Streak + Today Minutes Pill */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "7px", flexWrap: "wrap", marginTop: "2px" }}>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "5px 11px",
+                      borderRadius: "999px",
+                      background: "var(--k-accent-soft)",
+                      color: "var(--k-accent)",
+                      fontSize: "12px",
+                      fontWeight: 900,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    <Flame size={13} />
+                    <span>{Math.max(1, streakDays)}-day streak</span>
+                  </span>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "5px 11px",
+                      borderRadius: "999px",
+                      background: "var(--k-emerald-soft)",
+                      color: "var(--k-emerald)",
+                      fontSize: "12px",
+                      fontWeight: 900,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    <Clock size={12} />
+                    <span>{todayMinutes}m / {dailyGoalMinutes}m today</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Clean 2x2 Today's Summary Bento */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px", minWidth: 0 }}>
+                <div
+                  style={{
+                    padding: "11px 12px",
+                    borderRadius: "15px",
+                    background: "var(--k-surface-soft)",
+                    border: "1px solid var(--k-border)",
+                    display: "grid",
+                    gap: "3px",
+                    minWidth: 0,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "10.5px", fontWeight: 800, color: "var(--k-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    <Sparkles size={12} style={{ color: "var(--k-accent)" }} /> KaitenKotoba
+                  </div>
+                  <div style={{ fontSize: "17px", fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
+                    {todayBreakdown.kaitenWords > 0 ? `${todayBreakdown.kaitenWords} words` : completedStages.has("recall") ? "Done" : "—"}
+                  </div>
+                  <div style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--k-text-muted)" }}>
+                    Reviewed today
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: "11px 12px",
+                    borderRadius: "15px",
+                    background: "var(--k-surface-soft)",
+                    border: "1px solid var(--k-border)",
+                    display: "grid",
+                    gap: "3px",
+                    minWidth: 0,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "10.5px", fontWeight: 800, color: "var(--k-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    <BookOpen size={12} style={{ color: "#3b82f6" }} /> Reading
+                  </div>
+                  <div style={{ fontSize: "17px", fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
+                    {todayBreakdown.articlesRead > 0
+                      ? `${todayBreakdown.articlesRead} ${todayBreakdown.articlesRead === 1 ? "article" : "articles"}`
+                      : completedStages.has("read")
+                        ? "1 article"
+                        : "—"}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      color: "var(--k-text-muted)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={todayBreakdown.latestArticleTitle || undefined}
+                  >
+                    {todayBreakdown.latestArticleTitle
+                      ? todayBreakdown.latestArticleTitle
+                      : todayBreakdown.readingWords > 0
+                        ? `${todayBreakdown.readingWords.toLocaleString()} words`
+                        : "Daily read"}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: "11px 12px",
+                    borderRadius: "15px",
+                    background: "var(--k-surface-soft)",
+                    border: "1px solid var(--k-border)",
+                    display: "grid",
+                    gap: "3px",
+                    minWidth: 0,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "10.5px", fontWeight: 800, color: "var(--k-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    <Ear size={12} style={{ color: "#eab308" }} /> YouTube
+                  </div>
+                  <div style={{ fontSize: "17px", fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
+                    {todayBreakdown.youtubeVideos > 0
+                      ? `${todayBreakdown.youtubeVideos} ${todayBreakdown.youtubeVideos === 1 ? "video" : "videos"}`
+                      : todayBreakdown.listeningMinutes > 0
+                        ? `${todayBreakdown.listeningMinutes}m`
+                        : completedStages.has("listen")
+                          ? "Done"
+                          : "—"}
+                  </div>
+                  <div style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--k-text-muted)" }}>
+                    {todayBreakdown.listeningMinutes > 0 ? `${todayBreakdown.listeningMinutes}m listened` : "Listening today"}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: "11px 12px",
+                    borderRadius: "15px",
+                    background: "var(--k-surface-soft)",
+                    border: "1px solid var(--k-border)",
+                    display: "grid",
+                    gap: "3px",
+                    minWidth: 0,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "10.5px", fontWeight: 800, color: "var(--k-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    <Mic2 size={12} style={{ color: "#10b981" }} /> Output
+                  </div>
+                  <div style={{ fontSize: "17px", fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
+                    {todayBreakdown.outputMinutes > 0
+                      ? `${todayBreakdown.outputMinutes}m spoken`
+                      : todayBreakdown.journalWords > 0
+                        ? `${todayBreakdown.journalWords}w written`
+                        : "Done"}
+                  </div>
+                  <div style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--k-text-muted)" }}>
+                    {todayBreakdown.journalWords > 0 && todayBreakdown.outputMinutes > 0
+                      ? `+ ${todayBreakdown.journalWords}w journal`
+                      : "Shadow · Quest · Journal"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact 4-Stage Pill Strip */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "5px" }}>
+                {[
+                  { key: "recall", label: "Recall" },
+                  { key: "read", label: "Read" },
+                  { key: "listen", label: "Listen" },
+                  { key: "output", label: "Output" },
+                ].map((s) => {
+                  const done = completedStages.has(s.key);
+                  return (
+                    <div
+                      key={s.key}
+                      style={{
+                        padding: "5px 4px",
+                        borderRadius: "999px",
+                        textAlign: "center",
+                        fontSize: "10.5px",
+                        fontWeight: 800,
+                        background: done ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
+                        color: done ? "var(--k-emerald)" : "var(--k-text-muted)",
+                        border: done ? "1px solid rgba(5,150,105,0.28)" : "1px solid var(--k-border)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: "3px",
+                      }}
+                    >
+                      {done && <CheckCircle2 size={11} />}
+                      <span>{s.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Clean Footer Actions */}
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.3fr)", gap: "8px", paddingTop: "2px" }}>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  style={{ width: "100%", padding: "12px 10px", fontSize: "13px" }}
+                  onClick={() => {
+                    haptic();
+                    setCircuitCelebrateOpen(false);
+                    setActiveTab("progress");
+                  }}
+                >
+                  <BarChart3 size={14} /> Progress
+                </button>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  style={{ width: "100%", padding: "12px 14px", fontSize: "13.5px", background: "var(--k-emerald)" }}
+                  onClick={() => {
+                    haptic();
+                    setCircuitCelebrateOpen(false);
+                  }}
+                >
+                  Done
+                </button>
+              </div>
             </motion.div>
           </motion.div>
         ) : null}

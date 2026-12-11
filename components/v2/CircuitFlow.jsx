@@ -101,6 +101,7 @@ export default function CircuitFlow({
   onCloudQuestCleared,
   onCloudVoiceSettings,
   onCloudVoiceScore,
+  onCelebrateCircuit,
   onNotify,
 }) {
   const initialStage = useMemo(() => {
@@ -922,7 +923,6 @@ export default function CircuitFlow({
   }
 
   function handleFinishOutput() {
-    hapticBank();
     setShadowRunning(false);
     shadowRunningRef.current = false;
     stopShadowAudio();
@@ -934,11 +934,18 @@ export default function CircuitFlow({
       const words = Math.max(5, Math.round(trimmed.replace(/\s+/g, "").length / 2));
       onBankWritingWords(words);
       setJournalDraft("");
-      onNotify(`Saved journal (+${words} words)`);
+    }
+    setShadowPhase("idle");
+    setShadowIndex(0);
+    setShadowRep(1);
+    onMarkStageDone("output");
+    if (onCelebrateCircuit) {
+      onCelebrateCircuit();
+    } else if (trimmed) {
+      onNotify("Saved journal entry");
     } else if (bankedSec >= 10) {
       onNotify(`Banked ${Math.max(1, Math.round(bankedSec / 60))}m shadowing`);
     }
-    onMarkStageDone("output");
   }
 
   return (
@@ -1216,6 +1223,7 @@ export default function CircuitFlow({
                 onCloudQuestCleared={onCloudQuestCleared}
                 onCloudVoiceSettings={onCloudVoiceSettings}
                 onCloudVoiceScore={onCloudVoiceScore}
+                onCelebrateCircuit={onCelebrateCircuit}
                 onNotify={onNotify}
               />
             ) : outputMode === "shadow" ? (

@@ -365,6 +365,7 @@ export default function VoiceQuestPanel({
   onCloudQuestCleared,
   onCloudVoiceSettings,
   onCloudVoiceScore,
+  onCelebrateCircuit,
 }) {
   const [questIdx, setQuestIdx] = useState(() => Math.floor(Date.now() / 86400000) % VOICE_QUESTS.length);
   const quest = VOICE_QUESTS[questIdx % VOICE_QUESTS.length];
@@ -1871,14 +1872,29 @@ export default function VoiceQuestPanel({
           >
             <RotateCcw size={14} /> Retry
           </button>
-          <button
-            type="button"
-            className={styles.primaryBtn}
-            style={{ width: "100%", padding: "12px 14px", fontSize: "13.5px" }}
-            onClick={pickNextUnplayedQuest}
-          >
-            <span>Next Quest</span> <ArrowRight size={15} />
-          </button>
+          {recap.cleared && onCelebrateCircuit ? (
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              style={{ width: "100%", padding: "12px 14px", fontSize: "13.5px", background: "var(--k-emerald)" }}
+              onClick={() => {
+                hapticTap();
+                setRecap(null);
+                onCelebrateCircuit();
+              }}
+            >
+              <Trophy size={15} /> <span>Finish Circuit</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              style={{ width: "100%", padding: "12px 14px", fontSize: "13.5px" }}
+              onClick={pickNextUnplayedQuest}
+            >
+              <span>Next Quest</span> <ArrowRight size={15} />
+            </button>
+          )}
         </div>
       </div>
     );
