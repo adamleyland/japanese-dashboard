@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Cloud,
   Compass,
   Ear,
   Film,
@@ -20,6 +21,7 @@ import {
   Moon,
   PenLine,
   Plus,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sun,
@@ -37,8 +39,12 @@ import {
 import {
   fetchKotonohaLearningCloud,
   isValidSupabaseUserId,
+  mergeJournalEntries,
+  mergeReadStoryHistory,
+  mergeStringSets,
   mergeVocabDecks,
   resetKaitenCloudSave,
+  subscribeToKotonohaCloudSync,
   syncKotonohaLearningCloud,
 } from "@/lib/kaitenCloudSync";
 import { supabase } from "@/lib/supabase";
@@ -47,6 +53,7 @@ import {
   addTrackingEvent,
   createEmptyTrackingTotals,
   fetchTrackingTotalsWithSource,
+  flushPendingTrackingEvents,
   getPendingTrackingTotals,
   reduceTrackingEvent,
 } from "@/lib/trackingEvents";
@@ -56,7 +63,9 @@ import useGamingData from "@/hooks/useGamingData";
 import useGamingTotals from "@/hooks/useGamingTotals";
 import ShortsFeed from "@/components/features/listening/shorts/ShortsFeed";
 import {
+  getKotonohaStorageKeys,
   readDailyGoalMinutes,
+  readJournalEntries,
   readLocalJson,
   readVocabDeck,
   saveDailyGoalMinutes,
@@ -107,6 +116,11 @@ export default function KotonohaApp() {
 
   const [lookupState, setLookupState] = useState({ word: "", context: "" });
   const [vocabDeck, setVocabDeck] = useState([]);
+  const [clearedVoiceQuests, setClearedVoiceQuests] = useState([]);
+  const [voiceSettings, setVoiceSettings] = useState(null);
+  const [syncedDailyStory, setSyncedDailyStory] = useState(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState("idle"); // "idle" | "syncing" | "synced" | "live"
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [confirmKaitenReset, setConfirmKaitenReset] = useState(false);
   const [resettingKaiten, setResettingKaiten] = useState(false);
   const [toast, setToast] = useState("");
@@ -154,63 +168,164 @@ export default function KotonohaApp() {
   }, []);
 
   const lastCloudSyncRef = useRef(0);
+  const realtimeRefreshTimerRef = useRef(null);
+
+  const applyRemoteProfile = useCallback(
+    (p) => {
+      if (!p || typeof p !== "object") return;
+      const localDeck = readVocabDeck(userId);
+      const localCircuit = readCircuitSettings(userId);
+      const localStagesRaw = readLocalJson(circuitStorageKey, []);
+      const localStages = Array.isArray(localStagesRaw) ? localStagesRaw : [];
+      const localJournal = readJournalEntries(userId);
+      const readHistoryKey = `kotonoha_read_history_v1:${userId || "local"}`;
+      const localReadHistory = readLocalJson(readHistoryKey, []);
+      const localClearedQuests = readLocalJson("kotonoha_voice_quests_cleared_v1", []);
+
+      if (Array.isArray(p.vocabDeck) && p.vocabDeck.length) {
+        const merged = mergeVocabDecks(localDeck, p.vocabDeck);
+        writeLocalJson(`kotonoha_vocab_v1:${userId || "local"}`, merged);
+        setVocabDeck(merged);
+      }
+      if (p.circuitSettings && typeof p.circuitSettings === "object") {
+        const mergedSettings = saveCircuitSettings(userId, { ...localCircuit, ...p.circuitSettings });
+        setCircuitSettings(mergedSettings);
+      }
+      if (Number(p.dailyGoalMinutes) > 0) {
+        saveDailyGoalMinutes(userId, Number(p.dailyGoalMinutes));
+        setDailyGoalMinutes(Number(p.dailyGoalMinutes));
+      }
+      if (["N3", "N2", "N1"].includes(p.readerLevel)) {
+        writeLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, p.readerLevel);
+        setReaderLevel(p.readerLevel);
+      }
+      // Cross-device Daily Circuit checkmarks (union remote + local for todayKey!)
+      if (p.dailyCircuit && p.dailyCircuit.date === todayKey && Array.isArray(p.dailyCircuit.stages)) {
+        setCompletedStages((prev) => {
+          const mergedSet = new Set([...prev, ...localStages, ...p.dailyCircuit.stages]);
+          writeLocalJson(circuitStorageKey, [...mergedSet]);
+          return mergedSet;
+        });
+      }
+      // Cross-device Voice Quests cleared (union across all 24 scenarios!)
+      if (Array.isArray(p.clearedVoiceQuests)) {
+        const mergedQuests = mergeStringSets(localClearedQuests, p.clearedVoiceQuests);
+        writeLocalJson("kotonoha_voice_quests_cleared_v1", mergedQuests);
+        setClearedVoiceQuests(mergedQuests);
+      }
+      // Cross-device Voice Speaking Level & Engine preferences
+      if (p.voiceSettings && typeof p.voiceSettings === "object") {
+        setVoiceSettings(p.voiceSettings);
+      }
+      // Cross-device Journal entries
+      if (Array.isArray(p.journalEntries) && p.journalEntries.length) {
+        const mergedJournal = mergeJournalEntries(localJournal, p.journalEntries);
+        const { journal } = getKotonohaStorageKeys(userId);
+        writeLocalJson(journal, mergedJournal);
+      }
+      // Cross-device Reading anti-repeat history & today's article
+      if (Array.isArray(p.readStoryHistory) && p.readStoryHistory.length) {
+        const mergedHistory = mergeReadStoryHistory(localReadHistory, p.readStoryHistory);
+        writeLocalJson(readHistoryKey, mergedHistory);
+      }
+      if (p.dailyStory && p.dailyStory.day === todayKey && p.dailyStory.story?.paragraphs?.length) {
+        setSyncedDailyStory(p.dailyStory);
+      }
+      setLastSyncedAt(new Date());
+    },
+    [circuitStorageKey, todayKey, userId],
+  );
 
   const syncCloudProfile = useCallback(async () => {
+    if (!isValidSupabaseUserId(userId)) return;
+    setCloudSyncStatus((prev) => (prev === "live" ? "live" : "syncing"));
+
     const localDeck = readVocabDeck(userId);
-    const localGoal = readDailyGoalMinutes(userId);
-    const localCircuit = readCircuitSettings(userId);
-    const localLevel = readLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, "N2") || "N2";
     const localStagesRaw = readLocalJson(circuitStorageKey, []);
     const localStages = Array.isArray(localStagesRaw) ? localStagesRaw : [];
+    const localJournal = readJournalEntries(userId);
+    const localClearedQuests = readLocalJson("kotonoha_voice_quests_cleared_v1", []);
+    const readHistoryKey = `kotonoha_read_history_v1:${userId || "local"}`;
+    const localReadHistory = readLocalJson(readHistoryKey, []);
 
-    if (!isValidSupabaseUserId(userId)) return;
     const res = await fetchKotonohaLearningCloud(userId);
-    if (res.status !== "ok" || !res.profile) return;
-    const p = res.profile;
-    if (Array.isArray(p.vocabDeck) && p.vocabDeck.length) {
-      const merged = mergeVocabDecks(localDeck, p.vocabDeck);
-      writeLocalJson(`kotonoha_vocab_v1:${userId}`, merged);
-      setVocabDeck(merged);
+    if (res.status === "ok" && res.profile) {
+      applyRemoteProfile(res.profile);
+
+      // Push back any newer local-only items not yet present in cloud (seamless upgrade & offline recovery!)
+      const p = res.profile;
+      const seedPatch = {};
+      if (localStages.length > 0) {
+        const remoteTodayStages = p.dailyCircuit?.date === todayKey && Array.isArray(p.dailyCircuit.stages) ? p.dailyCircuit.stages : [];
+        if (localStages.some((s) => !remoteTodayStages.includes(s))) {
+          seedPatch.dailyCircuit = { date: todayKey, stages: [...new Set([...remoteTodayStages, ...localStages])] };
+        }
+      }
+      if (Array.isArray(localClearedQuests) && localClearedQuests.length > 0) {
+        const remoteQuests = Array.isArray(p.clearedVoiceQuests) ? p.clearedVoiceQuests : [];
+        if (localClearedQuests.some((id) => !remoteQuests.includes(id))) {
+          seedPatch.clearedVoiceQuests = mergeStringSets(localClearedQuests, remoteQuests);
+        }
+      }
+      if (localJournal.length > 0) {
+        const remoteIds = new Set((Array.isArray(p.journalEntries) ? p.journalEntries : []).map((e) => e?.id));
+        if (localJournal.some((e) => e?.id && !remoteIds.has(e.id))) {
+          seedPatch.journalEntries = localJournal;
+        }
+      }
+      if (localDeck.length > 0) {
+        const remoteWords = new Set((Array.isArray(p.vocabDeck) ? p.vocabDeck : []).map((c) => c?.word));
+        if (localDeck.some((c) => c?.word && !remoteWords.has(c.word))) {
+          seedPatch.vocabDeck = localDeck;
+        }
+      }
+      if (Array.isArray(localReadHistory) && localReadHistory.length > 0) {
+        const remoteTitles = new Set((Array.isArray(p.readStoryHistory) ? p.readStoryHistory : []).map((h) => h?.title));
+        if (localReadHistory.some((h) => h?.title && !remoteTitles.has(h.title))) {
+          seedPatch.readStoryHistory = localReadHistory;
+        }
+      }
+      if (Object.keys(seedPatch).length > 0) {
+        void syncKotonohaLearningCloud(userId, seedPatch);
+      }
+      setCloudSyncStatus((prev) => (prev === "live" ? "live" : "synced"));
+    } else if (res.status === "empty") {
+      // First-time cloud seed for this user account
+      const initialSeed = {
+        vocabDeck: localDeck,
+        circuitSettings: readCircuitSettings(userId),
+        dailyGoalMinutes: readDailyGoalMinutes(userId),
+        readerLevel: readLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, "N2") || "N2",
+        clearedVoiceQuests: Array.isArray(localClearedQuests) ? localClearedQuests : [],
+        journalEntries: localJournal,
+        readStoryHistory: Array.isArray(localReadHistory) ? localReadHistory : [],
+        ...(localStages.length > 0 ? { dailyCircuit: { date: todayKey, stages: [...new Set(localStages)] } } : {}),
+      };
+      const up = await syncKotonohaLearningCloud(userId, initialSeed);
+      if (up.status === "ok") {
+        setLastSyncedAt(new Date());
+        setCloudSyncStatus((prev) => (prev === "live" ? "live" : "synced"));
+      }
     }
-    if (p.circuitSettings && typeof p.circuitSettings === "object") {
-      const mergedSettings = saveCircuitSettings(userId, { ...localCircuit, ...p.circuitSettings });
-      setCircuitSettings(mergedSettings);
-    }
-    if (Number(p.dailyGoalMinutes) > 0) {
-      saveDailyGoalMinutes(userId, Number(p.dailyGoalMinutes));
-      setDailyGoalMinutes(Number(p.dailyGoalMinutes));
-    }
-    if (["N3", "N2", "N1"].includes(p.readerLevel)) {
-      writeLocalJson(`kotonoha_reader_level_v1:${userId}`, p.readerLevel);
-      setReaderLevel(p.readerLevel);
-    }
-    // Cross-device Daily Circuit checkmarks (union remote + local for todayKey!)
-    if (p.dailyCircuit && p.dailyCircuit.date === todayKey && Array.isArray(p.dailyCircuit.stages)) {
-      setCompletedStages((prev) => {
-        const mergedSet = new Set([...prev, ...localStages, ...p.dailyCircuit.stages]);
-        writeLocalJson(circuitStorageKey, [...mergedSet]);
-        return mergedSet;
-      });
-    } else if (localStages.length > 0) {
-      // Seed cloud with today's locally completed stages if remote doesn't have today yet
-      void syncKotonohaLearningCloud(userId, {
-        dailyCircuit: { date: todayKey, stages: [...new Set(localStages)] },
-      });
-    }
-  }, [circuitStorageKey, todayKey, userId]);
+  }, [applyRemoteProfile, circuitStorageKey, todayKey, userId]);
 
   useEffect(() => {
     const localDeck = readVocabDeck(userId);
     const localGoal = readDailyGoalMinutes(userId);
     const localCircuit = readCircuitSettings(userId);
     const localLevel = readLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, "N2") || "N2";
+    const localCleared = readLocalJson("kotonoha_voice_quests_cleared_v1", []);
     setVocabDeck(localDeck);
     setDailyGoalMinutes(localGoal);
     setCircuitSettings(localCircuit);
     setReaderLevel(localLevel);
+    setClearedVoiceQuests(Array.isArray(localCleared) ? localCleared : []);
     const savedStages = readLocalJson(circuitStorageKey, []);
     setCompletedStages(new Set(Array.isArray(savedStages) ? savedStages : []));
 
+    if (isValidSupabaseUserId(userId)) {
+      void flushPendingTrackingEvents(userId).catch(() => {});
+    }
     void syncCloudProfile();
   }, [circuitStorageKey, syncCloudProfile, userId]);
 
@@ -350,24 +465,128 @@ export default function KotonohaApp() {
     void refreshMetrics();
   }, [refreshMetrics]);
 
-  // Auto-sync when returning to the app on Phone or Desktop so circuit ticks, minutes, & vocab stay live across devices!
+  // Live cross-device Supabase Realtime subscription (updates Desktop <-> iPhone within ~1s!)
+  useEffect(() => {
+    if (!isValidSupabaseUserId(userId)) return undefined;
+    const unsubscribe = subscribeToKotonohaCloudSync(userId, {
+      onSaveChange: (row) => {
+        if (row?.save_data?.kotonohaProfile) {
+          applyRemoteProfile(row.save_data.kotonohaProfile);
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("kotonoha:cloud-save-updated", { detail: row }));
+        }
+      },
+      onTrackingChange: () => {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+        realtimeRefreshTimerRef.current = window.setTimeout(() => {
+          void refreshMetrics();
+          setHistoryRefreshToken((t) => t + 1);
+          setLastSyncedAt(new Date());
+        }, 350);
+      },
+      onStatus: (status) => {
+        if (status === "SUBSCRIBED") {
+          setCloudSyncStatus("live");
+        }
+      },
+    });
+    return () => {
+      window.clearTimeout(realtimeRefreshTimerRef.current);
+      unsubscribe();
+    };
+  }, [applyRemoteProfile, refreshMetrics, userId]);
+
+  // Auto-sync on app resume / tab focus / network reconnect so circuit ticks, minutes, quests & vocab stay seamless!
   useEffect(() => {
     if (!userId) return undefined;
     const handleResume = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
-      if (now - lastCloudSyncRef.current < 4000) return;
+      if (now - lastCloudSyncRef.current < 3000) return;
       lastCloudSyncRef.current = now;
+      void flushPendingTrackingEvents(userId).catch(() => {});
       void syncCloudProfile();
       void refreshMetrics();
     };
     document.addEventListener("visibilitychange", handleResume);
     window.addEventListener("focus", handleResume);
+    window.addEventListener("online", handleResume);
     return () => {
       document.removeEventListener("visibilitychange", handleResume);
       window.removeEventListener("focus", handleResume);
+      window.removeEventListener("online", handleResume);
     };
   }, [refreshMetrics, syncCloudProfile, userId]);
+
+  const handleManualSyncNow = useCallback(async () => {
+    hapticTap();
+    if (!isValidSupabaseUserId(userId)) {
+      notify("Sign in to sync across devices");
+      return;
+    }
+    setCloudSyncStatus("syncing");
+    try {
+      await flushPendingTrackingEvents(userId).catch(() => {});
+      await Promise.all([syncCloudProfile(), refreshMetrics()]);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("kotonoha:force-sync"));
+      }
+      setLastSyncedAt(new Date());
+      setCloudSyncStatus("live");
+      hapticSuccess();
+      notify("Synced across devices");
+    } catch {
+      setCloudSyncStatus("synced");
+      notify("Sync finished");
+    }
+  }, [notify, refreshMetrics, syncCloudProfile, userId]);
+
+  const handleCloudQuestCleared = useCallback(
+    (nextClearedList) => {
+      setClearedVoiceQuests(nextClearedList);
+      if (isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, { clearedVoiceQuests: nextClearedList });
+      }
+    },
+    [userId],
+  );
+
+  const handleCloudVoiceSettings = useCallback(
+    (nextSettings) => {
+      setVoiceSettings(nextSettings);
+      if (isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, { voiceSettings: nextSettings });
+      }
+    },
+    [userId],
+  );
+
+  const handleCloudVoiceScore = useCallback(
+    (scoreEntry) => {
+      if (!scoreEntry || !isValidSupabaseUserId(userId)) return;
+      void syncKotonohaLearningCloud(userId, { voiceScoreHistory: [scoreEntry] });
+    },
+    [userId],
+  );
+
+  const handleCloudDailyStory = useCallback(
+    (patch) => {
+      if (patch?.dailyStory) setSyncedDailyStory(patch.dailyStory);
+      if (isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, patch);
+      }
+    },
+    [userId],
+  );
+
+  const handleCloudJournalEntries = useCallback(
+    (entries) => {
+      if (!Array.isArray(entries) || !isValidSupabaseUserId(userId)) return;
+      void syncKotonohaLearningCloud(userId, { journalEntries: entries });
+    },
+    [userId],
+  );
 
   const logMetric = useCallback(
     async ({ metric, amount, source = "manual", note = "" }) => {
@@ -735,6 +954,14 @@ export default function KotonohaApp() {
                 onBankWritingWords={(words) => {
                   void logMetric({ metric: "writing", amount: words, source: "kotonoha_journal" });
                 }}
+                syncedDailyStory={syncedDailyStory}
+                onCloudDailyStory={handleCloudDailyStory}
+                onCloudJournalEntries={handleCloudJournalEntries}
+                syncedClearedQuests={clearedVoiceQuests}
+                syncedVoiceSettings={voiceSettings}
+                onCloudQuestCleared={handleCloudQuestCleared}
+                onCloudVoiceSettings={handleCloudVoiceSettings}
+                onCloudVoiceScore={handleCloudVoiceScore}
                 onNotify={notify}
               />
             </motion.div>
@@ -1346,6 +1573,38 @@ export default function KotonohaApp() {
                   ))}
                 </div>
               </div>
+
+              {/* Cross-Device Cloud Sync Status + 1-Tap Sync Now */}
+              <button
+                type="button"
+                className={styles.listRow}
+                onClick={() => void handleManualSyncNow()}
+                disabled={cloudSyncStatus === "syncing"}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "10px", fontWeight: 700, fontSize: "14px" }}>
+                  <Cloud size={16} color={cloudSyncStatus === "live" || cloudSyncStatus === "synced" ? "var(--k-emerald)" : "var(--k-text-muted)"} />
+                  <span>
+                    {cloudSyncStatus === "syncing"
+                      ? "Syncing across devices…"
+                      : cloudSyncStatus === "live"
+                        ? "Live Cloud Sync"
+                        : "Cloud Sync"}
+                  </span>
+                </span>
+                <span
+                  className={`${styles.badge} ${cloudSyncStatus === "live" || cloudSyncStatus === "synced" ? styles.badgeEmerald : ""}`}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+                >
+                  <RefreshCw size={11} className={cloudSyncStatus === "syncing" ? "animate-spin" : undefined} />
+                  <span>
+                    {cloudSyncStatus === "syncing"
+                      ? "Syncing"
+                      : lastSyncedAt
+                        ? lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                        : "Sync Now"}
+                  </span>
+                </span>
+              </button>
 
               <button type="button" className={styles.listRow} onClick={toggleTheme}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: "10px", fontWeight: 700, fontSize: "14px" }}>

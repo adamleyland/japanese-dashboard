@@ -93,6 +93,14 @@ export default function CircuitFlow({
   onLogReadingWords,
   onBankWritingWords,
   onBankRecallWords,
+  syncedDailyStory,
+  onCloudDailyStory,
+  onCloudJournalEntries,
+  syncedClearedQuests,
+  syncedVoiceSettings,
+  onCloudQuestCleared,
+  onCloudVoiceSettings,
+  onCloudVoiceScore,
   onNotify,
 }) {
   const initialStage = useMemo(() => {
@@ -161,7 +169,7 @@ export default function CircuitFlow({
   const [storyImgFailed, setStoryImgFailed] = useState(false);
 
   const recordStoryInHistory = useCallback(
-    (storyObj) => {
+    (storyObj, { syncDaily = false } = {}) => {
       if (!storyObj?.title) return;
       const prev = readLocalJson(readHistoryKey, []);
       const list = Array.isArray(prev) ? prev : [];
@@ -176,14 +184,40 @@ export default function CircuitFlow({
         ...filtered,
       ].slice(0, 40);
       writeLocalJson(readHistoryKey, next);
+      onCloudDailyStory?.({
+        readStoryHistory: next,
+        ...(syncDaily
+          ? {
+              dailyStory: {
+                day: todayDayKey,
+                readLength,
+                readerLevel,
+                story: storyObj,
+                updatedAt: Date.now(),
+              },
+            }
+          : {}),
+      });
     },
-    [readHistoryKey, todayDayKey],
+    [onCloudDailyStory, readHistoryKey, readLength, readerLevel, todayDayKey],
   );
 
   useEffect(() => {
-    setAiStory(readLocalJson(storyCacheKey, null));
+    const localCached = readLocalJson(storyCacheKey, null);
+    if (localCached) {
+      setAiStory(localCached);
+    } else if (
+      syncedDailyStory?.day === todayDayKey &&
+      syncedDailyStory?.readLength === readLength &&
+      syncedDailyStory?.story?.paragraphs?.length
+    ) {
+      writeLocalJson(storyCacheKey, syncedDailyStory.story);
+      setAiStory(syncedDailyStory.story);
+    } else {
+      setAiStory(null);
+    }
     setReadTapCount(0);
-  }, [storyCacheKey]);
+  }, [readLength, storyCacheKey, syncedDailyStory, todayDayKey]);
 
   const generateStory = useCallback(async () => {
     setStoryLoading(true);
@@ -219,9 +253,10 @@ export default function CircuitFlow({
       const data = await res.json();
       if (data?.story?.paragraphs?.length) {
         setAiStory(data.story);
-        recordStoryInHistory(data.story);
+        const isLiveStory = data.source !== "fallback";
+        recordStoryInHistory(data.story, { syncDaily: isLiveStory });
         // Only cache non-offline stories for the full day so live articles always replace emergency fallbacks
-        if (data.source !== "fallback") {
+        if (isLiveStory) {
           writeLocalJson(storyCacheKey, data.story);
         }
       }
@@ -894,7 +929,8 @@ export default function CircuitFlow({
     const bankedSec = flushShadowingSeconds();
     const trimmed = journalDraft.trim();
     if (trimmed) {
-      addJournalEntry(userId, trimmed);
+      const nextEntries = addJournalEntry(userId, trimmed);
+      onCloudJournalEntries?.(nextEntries);
       const words = Math.max(5, Math.round(trimmed.replace(/\s+/g, "").length / 2));
       onBankWritingWords(words);
       setJournalDraft("");
@@ -1175,6 +1211,11 @@ export default function CircuitFlow({
                 onTapWord={onTapWord}
                 onBankShadowingSeconds={onBankShadowingSeconds}
                 onCompleteStage={() => onMarkStageDone?.("output")}
+                syncedClearedQuests={syncedClearedQuests}
+                syncedVoiceSettings={syncedVoiceSettings}
+                onCloudQuestCleared={onCloudQuestCleared}
+                onCloudVoiceSettings={onCloudVoiceSettings}
+                onCloudVoiceScore={onCloudVoiceScore}
                 onNotify={onNotify}
               />
             ) : outputMode === "shadow" ? (

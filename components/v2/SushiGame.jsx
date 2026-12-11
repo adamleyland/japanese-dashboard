@@ -490,7 +490,7 @@ export default function SushiGame({
         return;
       }
       const now = Date.now();
-      if (!force && now - lastCloudPullRef.current < 15000) return;
+      if (!force && now - lastCloudPullRef.current < 3000) return;
       lastCloudPullRef.current = now;
 
       setCloudSyncState("syncing");
@@ -551,8 +551,45 @@ export default function SushiGame({
     });
 
     const handleResumeSync = () => {
-      if (document.visibilityState === "hidden") return;
+      if (document.visibilityState === "hidden") {
+        if (cloudPushTimerRef.current) {
+          window.clearTimeout(cloudPushTimerRef.current);
+          cloudPushTimerRef.current = null;
+          if (isValidSupabaseUserId(userId) && !cloudMissingTableRef.current && saveRef.current) {
+            void upsertKaitenCloudSave(userId, saveRef.current, DEFAULT_SAVE);
+          }
+        }
+        return;
+      }
       void pullAndMergeCloudSave({ force: false });
+    };
+    const handlePageHideFlush = () => {
+      if (cloudPushTimerRef.current) {
+        window.clearTimeout(cloudPushTimerRef.current);
+        cloudPushTimerRef.current = null;
+        if (isValidSupabaseUserId(userId) && !cloudMissingTableRef.current && saveRef.current) {
+          void upsertKaitenCloudSave(userId, saveRef.current, DEFAULT_SAVE);
+        }
+      }
+    };
+    const handleLiveCloudUpdate = (ev) => {
+      const row = ev?.detail;
+      const remoteData = row?.save_data;
+      if (!remoteData || typeof remoteData !== "object") return;
+      const remoteNormalized = {
+        ...remoteData,
+        xp: Math.max(Number(remoteData.xp || 0), Number(row?.xp || 0)),
+        yen: Math.max(Number(remoteData.yen || 0), Number(row?.yen || 0)),
+        totalServed: Math.max(Number(remoteData.totalServed || 0), Number(row?.total_served || 0)),
+      };
+      const merged = mergeKaitenSaves(saveRef.current, remoteNormalized, DEFAULT_SAVE);
+      writeLocalJson(storageKey, merged);
+      saveRef.current = merged;
+      setSave(merged);
+      setCloudSyncState("synced");
+    };
+    const handleForceSync = () => {
+      void pullAndMergeCloudSave({ force: true });
     };
     const handleKaitenReset = () => {
       const fresh = { ...DEFAULT_SAVE, upgrades: { ...DEFAULT_SAVE.upgrades } };
@@ -563,11 +600,19 @@ export default function SushiGame({
 
     document.addEventListener("visibilitychange", handleResumeSync);
     window.addEventListener("focus", handleResumeSync);
+    window.addEventListener("pagehide", handlePageHideFlush);
+    window.addEventListener("online", handleForceSync);
+    window.addEventListener("kotonoha:cloud-save-updated", handleLiveCloudUpdate);
+    window.addEventListener("kotonoha:force-sync", handleForceSync);
     window.addEventListener("kotonoha:kaiten-reset", handleKaitenReset);
 
     return () => {
       document.removeEventListener("visibilitychange", handleResumeSync);
       window.removeEventListener("focus", handleResumeSync);
+      window.removeEventListener("pagehide", handlePageHideFlush);
+      window.removeEventListener("online", handleForceSync);
+      window.removeEventListener("kotonoha:cloud-save-updated", handleLiveCloudUpdate);
+      window.removeEventListener("kotonoha:force-sync", handleForceSync);
       window.removeEventListener("kotonoha:kaiten-reset", handleKaitenReset);
     };
   }, [pullAndMergeCloudSave, storageKey, userId]);
@@ -644,6 +689,7 @@ export default function SushiGame({
   const flushCloudSave = useCallback(
     (explicitSave = null) => {
       window.clearTimeout(cloudPushTimerRef.current);
+      cloudPushTimerRef.current = null;
       if (!isValidSupabaseUserId(userId) || cloudMissingTableRef.current) return;
       const target = explicitSave || saveRef.current;
       if (!target) return;

@@ -360,27 +360,40 @@ export default function VoiceQuestPanel({
   onBankShadowingSeconds,
   onCompleteStage,
   onNotify,
+  syncedClearedQuests,
+  syncedVoiceSettings,
+  onCloudQuestCleared,
+  onCloudVoiceSettings,
+  onCloudVoiceScore,
 }) {
   const [questIdx, setQuestIdx] = useState(() => Math.floor(Date.now() / 86400000) % VOICE_QUESTS.length);
   const quest = VOICE_QUESTS[questIdx % VOICE_QUESTS.length];
 
   const [voiceEngine, setVoiceEngine] = useState(() => {
+    if (VOICE_ENGINES.some((e) => e.key === syncedVoiceSettings?.engine)) {
+      return syncedVoiceSettings.engine;
+    }
     if (typeof window === "undefined") return "live-mini";
     const saved = window.localStorage.getItem(VOICE_ENGINE_STORAGE_KEY);
     return VOICE_ENGINES.some((e) => e.key === saved) ? saved : "live-mini";
   });
   const [voiceLevel, setVoiceLevel] = useState(() => {
+    if (VOICE_DIFFICULTY_LEVELS.some((l) => l.id === syncedVoiceSettings?.level)) {
+      return syncedVoiceSettings.level;
+    }
     if (typeof window === "undefined") return "n3";
     const saved = window.localStorage.getItem(VOICE_LEVEL_STORAGE_KEY);
     return VOICE_DIFFICULTY_LEVELS.some((l) => l.id === saved) ? saved : "n3";
   });
   const [clearedQuestIds, setClearedQuestIds] = useState(() => {
-    if (typeof window === "undefined") return [];
+    const base = Array.isArray(syncedClearedQuests) ? syncedClearedQuests : [];
+    if (typeof window === "undefined") return base;
     try {
       const parsed = JSON.parse(window.localStorage.getItem(VOICE_CLEARED_STORAGE_KEY) || "[]");
-      return Array.isArray(parsed) ? parsed : [];
+      const localArr = Array.isArray(parsed) ? parsed : [];
+      return [...new Set([...localArr, ...base])];
     } catch {
-      return [];
+      return base;
     }
   });
   const [showLibrary, setShowLibrary] = useState(false);
@@ -403,29 +416,71 @@ export default function VoiceQuestPanel({
   const celebrateTimerRef = useRef(null);
   const voiceLevelRef = useRef(voiceLevel);
 
-  const markQuestClearedPersist = useCallback((questId) => {
-    if (!questId) return;
-    setClearedQuestIds((prev) => {
-      if (prev.includes(questId)) return prev;
-      const next = [...prev, questId];
+  const markQuestClearedPersist = useCallback(
+    (questId) => {
+      if (!questId) return;
+      setClearedQuestIds((prev) => {
+        const next = prev.includes(questId) ? prev : [...prev, questId];
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(VOICE_CLEARED_STORAGE_KEY, JSON.stringify(next));
+          } catch {}
+        }
+        onCloudQuestCleared?.(next);
+        return next;
+      });
+    },
+    [onCloudQuestCleared],
+  );
+
+  const selectVoiceLevel = useCallback(
+    (nextLevel) => {
+      hapticTap();
+      setVoiceLevel(nextLevel);
       if (typeof window !== "undefined") {
         try {
-          window.localStorage.setItem(VOICE_CLEARED_STORAGE_KEY, JSON.stringify(next));
+          window.localStorage.setItem(VOICE_LEVEL_STORAGE_KEY, nextLevel);
         } catch {}
       }
-      return next;
-    });
-  }, []);
+      onCloudVoiceSettings?.({ level: nextLevel, engine: voiceEngine });
+    },
+    [onCloudVoiceSettings, voiceEngine],
+  );
 
-  const selectVoiceLevel = useCallback((nextLevel) => {
-    hapticTap();
-    setVoiceLevel(nextLevel);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(VOICE_LEVEL_STORAGE_KEY, nextLevel);
-      } catch {}
+  // Hydrate live cross-device cloud updates (Desktop <-> Phone!)
+  useEffect(() => {
+    if (!Array.isArray(syncedClearedQuests) || syncedClearedQuests.length === 0) return;
+    setClearedQuestIds((prev) => {
+      const merged = [...new Set([...prev, ...syncedClearedQuests])];
+      if (merged.length === prev.length) return prev;
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(VOICE_CLEARED_STORAGE_KEY, JSON.stringify(merged));
+        } catch {}
+      }
+      return merged;
+    });
+  }, [syncedClearedQuests]);
+
+  useEffect(() => {
+    if (!syncedVoiceSettings || typeof syncedVoiceSettings !== "object") return;
+    if (VOICE_DIFFICULTY_LEVELS.some((l) => l.id === syncedVoiceSettings.level)) {
+      setVoiceLevel(syncedVoiceSettings.level);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(VOICE_LEVEL_STORAGE_KEY, syncedVoiceSettings.level);
+        } catch {}
+      }
     }
-  }, []);
+    if (VOICE_ENGINES.some((e) => e.key === syncedVoiceSettings.engine)) {
+      setVoiceEngine(syncedVoiceSettings.engine);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(VOICE_ENGINE_STORAGE_KEY, syncedVoiceSettings.engine);
+        } catch {}
+      }
+    }
+  }, [syncedVoiceSettings]);
 
   const triggerObjectiveCelebrate = useCallback((bannerText, { isVictory = false, stepNum = 1 } = {}) => {
     setCelebrateBanner(bannerText);
@@ -464,15 +519,19 @@ export default function VoiceQuestPanel({
   const createdUrlsRef = useRef([]);
   const startHandsFreeListenRef = useRef(null);
 
-  const selectVoiceEngine = useCallback((nextKey) => {
-    hapticTap();
-    setVoiceEngine(nextKey);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(VOICE_ENGINE_STORAGE_KEY, nextKey);
-      } catch {}
-    }
-  }, []);
+  const selectVoiceEngine = useCallback(
+    (nextKey) => {
+      hapticTap();
+      setVoiceEngine(nextKey);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(VOICE_ENGINE_STORAGE_KEY, nextKey);
+        } catch {}
+      }
+      onCloudVoiceSettings?.({ level: voiceLevelRef.current, engine: nextKey });
+    },
+    [onCloudVoiceSettings],
+  );
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1288,6 +1347,17 @@ export default function VoiceQuestPanel({
           setRecap((prev) =>
             prev && prev.id === recapId ? { ...prev, loadingReview: false, review: data.review } : prev,
           );
+          onCloudVoiceScore?.({
+            id: recapId,
+            questId: quest.id,
+            questTitle: quest.title,
+            score: Number(data.review.overallScore || 0),
+            ratingLabel: data.review.ratingLabel || "",
+            cleared: wasCleared,
+            level: voiceLevelRef.current,
+            elapsedSec: bankedSeconds,
+            createdAt: new Date().toISOString(),
+          });
         })
         .catch((err) => {
           setRecap((prev) =>
@@ -1308,6 +1378,7 @@ export default function VoiceQuestPanel({
     elapsedSec,
     markQuestClearedPersist,
     onBankShadowingSeconds,
+    onCloudVoiceScore,
     onCompleteStage,
     onNotify,
     quest.emoji,
