@@ -1159,3 +1159,74 @@
     border-top: 1px solid var(--k-border);
   }
 }
+
+/* Native-feel Japanese Feed Viewport (pinned header + isolated scroll container so iOS PTR never drags the top logo!) */
+.feedViewport {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: calc(100dvh - 210px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  min-height: 440px;
+  border-radius: 22px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-border);
+  box-shadow: var(--k-shadow);
+  overflow: hidden;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.feedPinnedBar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--k-surface-elevated);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--k-border);
+  z-index: 6;
+  min-width: 0;
+}
+
+.feedScrollArea {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  position: relative;
+}
+
+.feedShimmer {
+  background: linear-gradient(
+    90deg,
+    var(--k-surface-soft) 25%,
+    var(--k-border) 50%,
+    var(--k-surface-soft) 75%
+  );
+  background-size: 200% 100%;
+  animation: kFeedShimmer 1.2s ease-in-out infinite;
+  border-radius: 8px;
+}
+
+@keyframes kFeedShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (min-width: 900px) {
+  .feedViewport {
+    height: calc(100dvh - 156px);
+    min-height: 540px;
+  }
+}

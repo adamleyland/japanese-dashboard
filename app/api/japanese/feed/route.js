@@ -133,7 +133,7 @@ function buildBskyPostUrl(handle, uri = "") {
   return `https://bsky.app/profile/${encodeURIComponent(handle)}/post/${encodeURIComponent(rkey)}`;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 5500) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 3400) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -159,7 +159,7 @@ async function fetchBlueskyAccountPosts(handle, { limit = 6, cursor = "", mediaO
     const res = await fetchWithTimeout(
       `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?${params.toString()}`,
       { headers: { Accept: "application/json" } },
-      5500,
+      3400,
     );
     if (!res.ok) return { posts: [], nextCursor: "" };
     const data = await res.json();
@@ -226,7 +226,7 @@ async function fetchMstdnJpPosts({ limit = 26, maxId = "", mediaOnly = false } =
     const res = await fetchWithTimeout(
       `https://mstdn.jp/api/v1/timelines/public?${params.toString()}`,
       { headers: { Accept: "application/json" } },
-      5500,
+      3400,
     );
     if (!res.ok) return { posts: [], nextMaxId: "" };
     const list = await res.json();
@@ -326,7 +326,7 @@ async function fetchMisskeyPosts({ limit = 22, untilId = "", mediaOnly = false }
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(payload),
       },
-      5500,
+      3400,
     );
     if (!res.ok) return { posts: [], nextUntilId: "" };
     const list = await res.json();
