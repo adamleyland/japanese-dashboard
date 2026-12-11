@@ -767,7 +767,7 @@ export default function JapaneseFeed({
   return (
     <div className={styles.feedViewport}>
       {/* SOLID PINNED TIMELINE HEADER (Never moves or bounces when pulling down!) */}
-      <div className={styles.feedPinnedBar}>
+      <div className={styles.feedPinnedBar} data-no-feed-swipe="true">
         <div
           style={{
             display: "flex",

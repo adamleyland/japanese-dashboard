@@ -136,7 +136,9 @@ export default function KotonohaApp() {
   const [clearedVoiceQuests, setClearedVoiceQuests] = useState([]);
   const [voiceSettings, setVoiceSettings] = useState(null);
   const [syncedDailyStory, setSyncedDailyStory] = useState(null);
-  const [feedSubTab, setFeedSubTab] = useState("timeline"); // "timeline" | "videos"
+  const [feedSubTab, setFeedSubTab] = useState("videos"); // "videos" | "timeline"
+  const [feedSlideDir, setFeedSlideDir] = useState(1);
+  const feedSwipeStartRef = useRef(null);
   const [feedAccounts, setFeedAccounts] = useState(DEFAULT_FEED_ACCOUNTS);
   const [feedIncludeLiveJp, setFeedIncludeLiveJp] = useState(true);
   const [cloudSyncStatus, setCloudSyncStatus] = useState("idle"); // "idle" | "syncing" | "synced" | "live"
@@ -1093,7 +1095,7 @@ export default function KotonohaApp() {
             </motion.div>
           )}
 
-          {/* TAB 2: FEED (REAL JAPANESE TIMELINE + YOUTUBE VIDEOS) */}
+          {/* TAB 2: FEED (VIDEOS DEFAULT | REAL JAPANESE TIMELINE — SWIPE LEFT/RIGHT TO SWITCH) */}
           {activeTab === "watch" && (
             <motion.div
               key="tab-watch"
@@ -1102,55 +1104,106 @@ export default function KotonohaApp() {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
               style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "12px", width: "100%", minWidth: 0 }}
+              onTouchStart={(e) => {
+                if (e.target?.closest?.('[data-no-feed-swipe="true"], input, textarea, video')) {
+                  feedSwipeStartRef.current = null;
+                  return;
+                }
+                const t = e.touches?.[0];
+                if (!t) return;
+                feedSwipeStartRef.current = { x: t.clientX, y: t.clientY, ts: Date.now() };
+              }}
+              onTouchEnd={(e) => {
+                const start = feedSwipeStartRef.current;
+                feedSwipeStartRef.current = null;
+                if (!start) return;
+                const t = e.changedTouches?.[0];
+                if (!t) return;
+                const dx = t.clientX - start.x;
+                const dy = t.clientY - start.y;
+                const dt = Date.now() - start.ts;
+                if (dt > 550 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+                if (dx < 0 && feedSubTab === "videos") {
+                  haptic();
+                  setFeedSlideDir(1);
+                  setFeedSubTab("timeline");
+                } else if (dx > 0 && feedSubTab === "timeline") {
+                  haptic();
+                  setFeedSlideDir(-1);
+                  setFeedSubTab("videos");
+                }
+              }}
             >
               <div className={styles.pillTrack} style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-                <button
-                  type="button"
-                  className={`${styles.pillBtn} ${feedSubTab === "timeline" ? styles.pillBtnActive : ""}`}
-                  onClick={() => {
-                    haptic();
-                    setFeedSubTab("timeline");
-                  }}
-                >
-                  <MessageSquareText size={14} /> Timeline
-                </button>
                 <button
                   type="button"
                   className={`${styles.pillBtn} ${feedSubTab === "videos" ? styles.pillBtnActive : ""}`}
                   onClick={() => {
                     haptic();
+                    setFeedSlideDir(-1);
                     setFeedSubTab("videos");
                   }}
                 >
                   <Film size={14} /> Videos
                 </button>
+                <button
+                  type="button"
+                  className={`${styles.pillBtn} ${feedSubTab === "timeline" ? styles.pillBtnActive : ""}`}
+                  onClick={() => {
+                    haptic();
+                    setFeedSlideDir(1);
+                    setFeedSubTab("timeline");
+                  }}
+                >
+                  <MessageSquareText size={14} /> Timeline
+                </button>
               </div>
 
-              {feedSubTab === "timeline" ? (
-                <JapaneseFeed
-                  userId={userId}
-                  feedAccounts={feedAccounts}
-                  includeLiveJp={feedIncludeLiveJp}
-                  onUpdateAccounts={handleUpdateFeedAccounts}
-                  onToggleIncludeLiveJp={handleToggleFeedLiveJp}
-                  savedWordsSet={savedWordsSet}
-                  activeWord={lookupState.word}
-                  onTapWord={(word, context) => {
-                    haptic();
-                    setLookupState({ word, context });
-                  }}
-                  onLogReadingWords={(words, note) => {
-                    void logMetric({ metric: "reading", amount: words, source: "kotonoha_feed", note });
-                  }}
-                  onNotify={notify}
-                />
-              ) : (
-                <WatchTab
-                  onOpenShorts={handleOpenShorts}
-                  onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
-                  onNotify={notify}
-                />
-              )}
+              <AnimatePresence mode="wait" initial={false}>
+                {feedSubTab === "videos" ? (
+                  <motion.div
+                    key="feed-videos"
+                    initial={{ opacity: 0, x: feedSlideDir * 24 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: feedSlideDir * -24 }}
+                    transition={{ duration: 0.18 }}
+                    style={{ width: "100%", minWidth: 0 }}
+                  >
+                    <WatchTab
+                      onOpenShorts={handleOpenShorts}
+                      onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
+                      onNotify={notify}
+                    />
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="feed-timeline"
+                    initial={{ opacity: 0, x: feedSlideDir * 24 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: feedSlideDir * -24 }}
+                    transition={{ duration: 0.18 }}
+                    style={{ width: "100%", minWidth: 0 }}
+                  >
+                    <JapaneseFeed
+                      userId={userId}
+                      feedAccounts={feedAccounts}
+                      includeLiveJp={feedIncludeLiveJp}
+                      onUpdateAccounts={handleUpdateFeedAccounts}
+                      onToggleIncludeLiveJp={handleToggleFeedLiveJp}
+                      savedWordsSet={savedWordsSet}
+                      activeWord={lookupState.word}
+                      onTapWord={(word, context) => {
+                        haptic();
+                        setLookupState({ word, context });
+                      }}
+                      onLogReadingWords={(words, note) => {
+                        void logMetric({ metric: "reading", amount: words, source: "kotonoha_feed", note });
+                      }}
+                      onNotify={notify}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           )}
 
