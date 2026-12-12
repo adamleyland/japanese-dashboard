@@ -128,6 +128,7 @@ function shouldBypassCache(reason) {
     reason === "manual-connect" ||
     reason === "google-auth-return" ||
     reason === "manual_queue_refresh" ||
+    reason === "daily_auto_refresh" ||
     reason === "reset-youtube-state" ||
     reason === "end_of_queue"
   );
@@ -269,7 +270,7 @@ async function getAccount(request, user) {
     selectedChannelIds: parseCsvParam(requestUrl.searchParams, "selectedChannelIds", 250),
     excludedChannelIds: parseCsvParam(requestUrl.searchParams, "excludedChannelIds", 250),
     excludeVideoIds: parseCsvParam(requestUrl.searchParams, "excludeVideoIds", 100),
-    recentVideoIds: parseCsvParam(requestUrl.searchParams, "recentVideoIds", 100),
+    recentVideoIds: parseCsvParam(requestUrl.searchParams, "recentVideoIds", 250),
     preferredChannelIds: parseCsvListParam(requestUrl.searchParams, "preferredChannelIds", 100),
     preferredVideoIds: parseCsvParam(requestUrl.searchParams, "preferredVideoIds", 100),
   };
@@ -341,7 +342,9 @@ async function getAccount(request, user) {
     const shouldUpdateCache =
       !response.payload.quotaExceeded &&
       (inflightAccountBundleRequests.get(cacheKey) === responsePromise ||
-        ((requestReason === "manual_queue_refresh" || requestReason === "end_of_queue") &&
+        ((requestReason === "manual_queue_refresh" ||
+          requestReason === "daily_auto_refresh" ||
+          requestReason === "end_of_queue") &&
           Array.isArray(response.payload.accountVideos) &&
           response.payload.accountVideos.length > 0));
     if (shouldUpdateCache) {

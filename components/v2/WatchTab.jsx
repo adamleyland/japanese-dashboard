@@ -60,6 +60,19 @@ function formatClock(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+function formatPublishedAge(publishedRaw) {
+  if (!publishedRaw) return "";
+  const ts = Date.parse(publishedRaw);
+  if (!Number.isFinite(ts)) return "";
+  const days = Math.max(0, Math.floor((Date.now() - ts) / 86400000));
+  if (days < 1) return "today";
+  if (days < 7) return `${days}d ago`;
+  if (days < 35) return `${Math.floor(days / 7)}w ago`;
+  if (days < 365) return `${Math.max(1, Math.floor(days / 30))}mo ago`;
+  const years = Math.floor(days / 365);
+  return `${years}y ago`;
+}
+
 function ChannelAvatar({ src, name, size = 36 }) {
   const [failed, setFailed] = useState(false);
   if (src && !failed) {
@@ -169,7 +182,14 @@ export default function WatchTab({
   const [refreshMsg, setRefreshMsg] = useState("");
   const [sheet, setSheet] = useState(null); // "queue" | "channels" | null
   const [channelQuery, setChannelQuery] = useState("");
+  const generateQueueRef = useRef(generateYoutubeQueue);
+  const youtubeConnectedRef = useRef(youtubeConnected);
   const autoDailyRefreshAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    generateQueueRef.current = generateYoutubeQueue;
+    youtubeConnectedRef.current = youtubeConnected;
+  }, [generateYoutubeQueue, youtubeConnected]);
 
   // Automatic once-per-day YouTube queue refresh on each new local day!
   useEffect(() => {
@@ -177,7 +197,7 @@ export default function WatchTab({
     if (typeof window === "undefined") return;
     const now = new Date();
     const localDayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const storageKey = "kotonoha_yt_daily_refresh_v1";
+    const storageKey = "kotonoha_yt_daily_refresh_v2";
     let lastRefreshedDay = "";
     try {
       lastRefreshedDay = window.localStorage.getItem(storageKey) || "";
@@ -259,13 +279,33 @@ export default function WatchTab({
               setIsPlaying(playing);
               if (event.data === YTState.ENDED) {
                 const list = queueRef.current;
-                if (list.length > 1) {
-                  const nextVideo = list[(indexRef.current + 1) % list.length];
+                const nextIdx = indexRef.current + 1;
+                if (nextIdx < list.length) {
+                  const nextVideo = list[nextIdx];
                   if (nextVideo?.id) {
                     loadedIdRef.current = nextVideo.id;
                     setSelectedVideoIdRef.current?.(nextVideo.id);
                     event.target?.loadVideoById?.(nextVideo.id);
                   }
+                } else if (youtubeConnectedRef.current && generateQueueRef.current) {
+                  // Reached the end of the queue -> pull a brand-new multi-era batch automatically!
+                  void generateQueueRef
+                    .current({
+                      reason: "end_of_queue",
+                      currentVideoIds: list.map((v) => v.id).filter(Boolean),
+                    })
+                    .then((res) => {
+                      const firstId = res?.snapshot?.accountVideos?.[0]?.id;
+                      if (firstId && playerRef.current) {
+                        loadedIdRef.current = firstId;
+                        playerRef.current.loadVideoById?.(firstId);
+                      }
+                    })
+                    .catch(() => {});
+                } else if (list.length > 1 && list[0]?.id) {
+                  loadedIdRef.current = list[0].id;
+                  setSelectedVideoIdRef.current?.(list[0].id);
+                  event.target?.loadVideoById?.(list[0].id);
                 }
               }
             },
@@ -519,7 +559,9 @@ export default function WatchTab({
               {currentVideo.title}
             </div>
             <div className={styles.cardSub}>
-              {currentVideo.channel} · {currentIndex + 1} / {queue.length}
+              {currentVideo.channel}
+              {formatPublishedAge(currentVideo.published) ? ` · ${formatPublishedAge(currentVideo.published)}` : ""}
+              {` · ${currentIndex + 1} / ${queue.length}`}
             </div>
           </div>
         </div>
@@ -723,7 +765,11 @@ export default function WatchTab({
                       >
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: "13px", fontWeight: 700, lineHeight: 1.35 }}>{video.title}</div>
-                          <div className={styles.cardSub}>{video.channel}</div>
+                          <div className={styles.cardSub}>
+                            {video.channel}
+                            {formatPublishedAge(video.published) ? ` · ${formatPublishedAge(video.published)}` : ""}
+                            {video.duration ? ` · ${video.duration}` : ""}
+                          </div>
                         </div>
                         {active ? <span className={`${styles.badge} ${styles.badgeAccent}`}>Now</span> : null}
                       </button>

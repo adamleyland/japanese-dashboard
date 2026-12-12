@@ -48,6 +48,8 @@ const DISCOVER_CACHE_STORAGE_KEY = "jp_youtube_discover_cache_v1";
 const DISCOVER_QUOTA_COOLDOWN_STORAGE_KEY = "jp_youtube_discover_quota_cooldown_v1";
 const YOUTUBE_WORKSPACE_RESUME_STORAGE_KEY = "jp_youtube_workspace_resume_v1";
 const YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY = "jp_youtube_recent_video_ids_v1";
+const YOUTUBE_RECENT_HISTORY_MAX = 250;
+const YOUTUBE_RECENT_QUERY_LIMIT = 200;
 const ACCOUNT_DATA_TTL_MS = 5 * 60 * 1000;
 const AUTO_BOOTSTRAP_DEDUPE_WINDOW_MS = 10 * 1000;
 const AUTO_BOOTSTRAP_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
@@ -121,6 +123,26 @@ function readJsonStorage(storageKey) {
 function writeJsonStorage(storageKey, value) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(storageKey, JSON.stringify(value));
+}
+
+function readRecentYoutubeVideoIds(limit = YOUTUBE_RECENT_HISTORY_MAX) {
+  const stored = readJsonStorage(YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY);
+  if (!Array.isArray(stored)) return [];
+  return [...new Set(stored.map((id) => String(id || "").trim()).filter(Boolean))].slice(0, limit);
+}
+
+function rememberRecentYoutubeVideoIds(videoIds = []) {
+  if (typeof window === "undefined") return [];
+  const incoming = Array.isArray(videoIds)
+    ? videoIds.map((id) => String(id || "").trim()).filter((id) => id && id !== DEFAULT_VIDEO_ID)
+    : [];
+  if (!incoming.length) return readRecentYoutubeVideoIds();
+  const existing = readRecentYoutubeVideoIds(YOUTUBE_RECENT_HISTORY_MAX);
+  const merged = [...new Set([...incoming, ...existing])].slice(0, YOUTUBE_RECENT_HISTORY_MAX);
+  try {
+    writeJsonStorage(YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY, merged);
+  } catch {}
+  return merged;
 }
 
 function removeStorageKey(storageKey) {
@@ -680,6 +702,9 @@ export function YoutubeSessionProvider({ children }) {
 
   const setSelectedVideoId = useCallback((videoId) => {
     const nextVideoId = videoId || DEFAULT_VIDEO_ID;
+    if (nextVideoId && nextVideoId !== DEFAULT_VIDEO_ID) {
+      rememberRecentYoutubeVideoIds([nextVideoId]);
+    }
 
     setState((currentState) => {
       if (currentState.selectedVideoId === nextVideoId) {
@@ -905,13 +930,20 @@ export function YoutubeSessionProvider({ children }) {
             ? options.excludedChannelIds
             : currentSnapshotState.excludedChannelIds || []
         ).filter((channelId) => /^UC[\w-]{22}$/.test(String(channelId || "")));
+        const mergedRecentVideoIds = [
+          ...new Set([
+            ...(Array.isArray(options.recentVideoIds) ? options.recentVideoIds : []),
+            ...readRecentYoutubeVideoIds(YOUTUBE_RECENT_QUERY_LIMIT),
+          ]),
+        ].slice(0, YOUTUBE_RECENT_QUERY_LIMIT);
+
         const snapshot = await fetchYoutubeAccountSnapshot({
           reason: options.reason || "refresh",
           caller: options.caller || "YoutubeSessionProvider.refreshYoutubeAccountData",
           selectedChannelIds,
           excludedChannelIds,
           excludeVideoIds: Array.isArray(options.excludeVideoIds) ? options.excludeVideoIds : [],
-          recentVideoIds: Array.isArray(options.recentVideoIds) ? options.recentVideoIds : [],
+          recentVideoIds: mergedRecentVideoIds,
           preferredChannelIds: Array.isArray(options.preferredChannelIds)
             ? options.preferredChannelIds
             : [],
@@ -1413,13 +1445,23 @@ export function YoutubeSessionProvider({ children }) {
       const excludedChannelIds = (currentState.excludedChannelIds || []).filter((channelId) =>
         /^UC[\w-]{22}$/.test(String(channelId || "")),
       );
+      // Persist outgoing queue + active video so refreshed queues NEVER recycle videos from recent days!
+      const outgoingQueueIds = [
+        ...(Array.isArray(currentVideoIds) ? currentVideoIds : []),
+        ...(currentState.accountVideos || []).map((v) => v?.id).filter(Boolean),
+        currentState.selectedVideoId || "",
+      ].filter((id) => id && id !== DEFAULT_VIDEO_ID);
+      const persistedRecentIds = rememberRecentYoutubeVideoIds([
+        ...outgoingQueueIds,
+        ...(Array.isArray(recentVideoIds) ? recentVideoIds : []),
+      ]).slice(0, YOUTUBE_RECENT_QUERY_LIMIT);
 
       console.info("[YouTube Queue] Requesting fresh queue", {
         reason,
         selectedChannelCount: selectedChannelIds.length,
         excludedChannelCount: excludedChannelIds.length,
         currentQueueVideoCount: currentVideoIds.length,
-        recentVideoCount: recentVideoIds.length,
+        recentVideoCount: persistedRecentIds.length,
         preferredChannelCount: preferredChannelIds.length,
         preferredVideoCount: preferredVideoIds.length,
       });
@@ -1432,7 +1474,7 @@ export function YoutubeSessionProvider({ children }) {
         selectedChannelIds,
         excludedChannelIds,
         excludeVideoIds: currentVideoIds,
-        recentVideoIds,
+        recentVideoIds: persistedRecentIds,
         preferredChannelIds,
         preferredVideoIds,
       });
