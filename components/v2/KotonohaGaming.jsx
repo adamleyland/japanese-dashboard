@@ -3,13 +3,13 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  CheckCircle2,
+  EyeOff,
   Gamepad2,
-  History,
   Library,
   Loader2,
   Lock,
   LockOpen,
-  Plus,
   RefreshCw,
   Search,
   Trophy,
@@ -26,10 +26,11 @@ import {
 } from "@/lib/gaming/gaming-utils";
 import styles from "./Kotonoha.module.css";
 
-function KotonohaGameDetailSheet({ game, onClose }) {
+function KotonohaGameDetailSheet({ game, onToggleIncluded, onClose }) {
   const data = useAchievements(game);
   const art = useGameArtwork(game);
   const metadata = game?.raw?.metadata || {};
+  const isIncluded = game?.includeInOverallTotal !== false;
   const achievements = data.game?.achievements || [];
   const unlocked = achievements.filter((item) => item.unlocked).length;
   const pct = achievements.length ? Math.round((unlocked / achievements.length) * 100) : 0;
@@ -117,13 +118,18 @@ function KotonohaGameDetailSheet({ game, onClose }) {
             </div>
 
             <div style={{ position: "absolute", left: "16px", right: "16px", bottom: "14px", display: "grid", gap: "6px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                 <span className={styles.badge} style={{ background: "rgba(139,92,246,0.3)", color: "#e9d5ff" }}>
                   {getPlatformLabel(game.platform || game.source)}
                 </span>
                 {game.minutesPlayedRecent > 0 && (
                   <span className={styles.badge} style={{ background: "rgba(16,185,129,0.28)", color: "#a7f3d0" }}>
                     {formatPlaytimeCompact(game.minutesPlayedRecent)} recent
+                  </span>
+                )}
+                {!isIncluded && (
+                  <span className={styles.badge} style={{ background: "rgba(225,29,72,0.34)", color: "#fecdd3" }}>
+                    Excluded
                   </span>
                 )}
               </div>
@@ -151,6 +157,73 @@ function KotonohaGameDetailSheet({ game, onClose }) {
 
           {/* Stats & Achievements Body */}
           <div style={{ padding: "16px", display: "grid", gap: "14px" }}>
+            {/* Count in Gaming Total Toggle (synced to Supabase excluded_games) */}
+            {onToggleIncluded && (
+              <button
+                type="button"
+                onClick={() => onToggleIncluded(game)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  width: "100%",
+                  padding: "11px 13px",
+                  borderRadius: "14px",
+                  border: isIncluded
+                    ? "1px solid rgba(16,185,129,0.32)"
+                    : "1px solid var(--k-border-strong)",
+                  background: isIncluded ? "var(--k-emerald-soft)" : "var(--k-surface-soft)",
+                  color: "var(--k-text)",
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+                  {isIncluded ? (
+                    <CheckCircle2 size={18} color="var(--k-emerald)" style={{ flexShrink: 0 }} />
+                  ) : (
+                    <EyeOff size={18} color="var(--k-text-muted)" style={{ flexShrink: 0 }} />
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: "13.5px", fontWeight: 800, lineHeight: 1.25 }}>
+                      {isIncluded ? "Counted in Gaming Total" : "Excluded from Gaming Total"}
+                    </div>
+                    <div style={{ fontSize: "11.5px", color: "var(--k-text-muted)", marginTop: "1px" }}>
+                      {isIncluded
+                        ? "Playtime counts toward your immersion hours"
+                        : "Hidden from total hours · tap to include"}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "40px",
+                    height: "23px",
+                    borderRadius: "999px",
+                    background: isIncluded ? "var(--k-emerald)" : "var(--k-border-strong)",
+                    padding: "2px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: isIncluded ? "flex-end" : "flex-start",
+                    flexShrink: 0,
+                    transition: "background 160ms ease",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: "19px",
+                      height: "19px",
+                      borderRadius: "999px",
+                      background: "#ffffff",
+                      boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+                    }}
+                  />
+                </span>
+              </button>
+            )}
+
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
               <div style={{ padding: "10px", borderRadius: "14px", background: "var(--k-surface-soft)", display: "grid", gap: "2px" }}>
                 <span className={styles.eyebrow}>Playtime</span>
@@ -271,8 +344,9 @@ function KotonohaGameDetailSheet({ game, onClose }) {
   );
 }
 
-function GameCoverCard({ game, onSelect }) {
+function GameCoverCard({ game, onSelect, showStatusPill = false }) {
   const storageKey = getGameStorageKey(game);
+  const isIncluded = game?.includeInOverallTotal !== false;
   const minutes = Number(game.minutesPlayedTotal || 0);
   const timeLabel = minutes >= 60 ? formatPlaytimeCompact(minutes) : `${Math.round(minutes)}m`;
 
@@ -280,19 +354,22 @@ function GameCoverCard({ game, onSelect }) {
     <button
       type="button"
       onClick={() => onSelect(game)}
-      aria-label={`${game.title} — ${timeLabel}`}
+      aria-label={`${game.title} — ${timeLabel}${isIncluded ? "" : " (excluded)"}`}
       style={{
         position: "relative",
         width: "100%",
         aspectRatio: "2 / 3",
         borderRadius: "16px",
         overflow: "hidden",
-        border: "1px solid var(--k-border-strong)",
+        border: isIncluded
+          ? "1px solid var(--k-border-strong)"
+          : "1px dashed rgba(225,29,72,0.5)",
         background: "#0f172a",
         padding: 0,
         cursor: "pointer",
         textAlign: "left",
         boxShadow: "0 8px 20px rgba(15,23,42,0.16)",
+        opacity: isIncluded ? 1 : 0.62,
       }}
     >
       <GameArtworkImage
@@ -300,7 +377,13 @@ function GameCoverCard({ game, onSelect }) {
         game={game}
         alt={game.title}
         variant="portrait"
-        imageStyle={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+        imageStyle={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          display: "block",
+          filter: isIncluded ? "none" : "grayscale(0.65)",
+        }}
         placeholder={
           <div
             style={{
@@ -322,7 +405,27 @@ function GameCoverCard({ game, onSelect }) {
         }
       />
 
-      {/* Clean bottom playtime pill only (no title or achievement overlays) */}
+      {showStatusPill && !isIncluded && (
+        <span
+          style={{
+            position: "absolute",
+            top: "8px",
+            right: "8px",
+            padding: "3px 7px",
+            borderRadius: "999px",
+            background: "rgba(225,29,72,0.88)",
+            color: "#ffffff",
+            fontSize: "9.5px",
+            fontWeight: 800,
+            letterSpacing: "0.02em",
+            pointerEvents: "none",
+          }}
+        >
+          Excluded
+        </span>
+      )}
+
+      {/* Clean bottom playtime pill only */}
       <span
         style={{
           position: "absolute",
@@ -352,28 +455,66 @@ export default function KotonohaGaming({
   gamingHrs,
   gamingData,
   gamingTotals,
-  onOpenLogs,
-  onQuickLog,
+  onNotify,
   haptic,
 }) {
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [selectedGame, setSelectedGame] = useState(null);
+  const [libraryFilter, setLibraryFilter] = useState("included"); // "included" | "excluded" | "all"
+  const [selectedGameKey, setSelectedGameKey] = useState("");
   const [query, setQuery] = useState("");
 
-  const allGames = useMemo(() => {
-    const sourceList = gamingTotals.trackableGames?.length
-      ? gamingTotals.trackableGames
-      : gamingData.games || [];
-    return [...sourceList].sort(
+  // Full visible library (Steam + Xbox + Steam Deck, excluding hidden desktop local records)
+  const allLibraryGames = useMemo(() => {
+    const raw = (gamingData.games || []).filter((g) => g?.source !== "local");
+    return [...raw].sort(
       (a, b) => Number(b.minutesPlayedTotal || 0) - Number(a.minutesPlayedTotal || 0),
     );
-  }, [gamingData.games, gamingTotals.trackableGames]);
+  }, [gamingData.games]);
 
-  const filteredGames = useMemo(() => {
+  const includedGames = useMemo(
+    () => allLibraryGames.filter((g) => g.includeInOverallTotal !== false),
+    [allLibraryGames],
+  );
+
+  const excludedGames = useMemo(
+    () => allLibraryGames.filter((g) => g.includeInOverallTotal === false),
+    [allLibraryGames],
+  );
+
+  // Main Progress card shows counted games with tracked playtime first (or all included games)
+  const showcaseGames = useMemo(() => {
+    const trackable = gamingTotals.trackableGames?.length
+      ? [...gamingTotals.trackableGames].sort(
+          (a, b) => Number(b.minutesPlayedTotal || 0) - Number(a.minutesPlayedTotal || 0),
+        )
+      : includedGames;
+    return trackable;
+  }, [gamingTotals.trackableGames, includedGames]);
+
+  const filteredLibraryGames = useMemo(() => {
+    const base =
+      libraryFilter === "included"
+        ? includedGames
+        : libraryFilter === "excluded"
+          ? excludedGames
+          : allLibraryGames;
     const q = query.trim().toLowerCase();
-    if (!q) return allGames;
-    return allGames.filter((g) => String(g.title || "").toLowerCase().includes(q));
-  }, [allGames, query]);
+    if (!q) return base;
+    return base.filter((g) => String(g.title || "").toLowerCase().includes(q));
+  }, [allLibraryGames, excludedGames, includedGames, libraryFilter, query]);
+
+  const selectedGame = useMemo(() => {
+    if (!selectedGameKey) return null;
+    return allLibraryGames.find((g) => getGameStorageKey(g) === selectedGameKey) || null;
+  }, [allLibraryGames, selectedGameKey]);
+
+  const handleToggleGameIncluded = (game) => {
+    if (!game || !gamingData?.toggleGameIncluded) return;
+    haptic?.();
+    const willInclude = game.includeInOverallTotal === false;
+    gamingData.toggleGameIncluded(game);
+    onNotify?.(willInclude ? `Included ${game.title} in total` : `Excluded ${game.title} from total`);
+  };
 
   return (
     <>
@@ -386,7 +527,8 @@ export default function KotonohaGaming({
             <div>
               <div style={{ fontSize: "14px", fontWeight: 800 }}>Gaming · {gamingHrs.toFixed(1)}h</div>
               <div className={styles.cardSub}>
-                {allGames.length} games
+                {includedGames.length} included
+                {excludedGames.length > 0 ? ` · ${excludedGames.length} excluded` : ""}
               </div>
             </div>
           </div>
@@ -400,35 +542,48 @@ export default function KotonohaGaming({
                 setLibraryOpen(true);
               }}
               aria-label="All games"
-              title="Browse full library"
+              title="Browse included & excluded games"
             >
               <Library size={15} />
             </button>
           </div>
         </div>
 
-        {gamingData.loading && !allGames.length ? (
+        {gamingData.loading && !allLibraryGames.length ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "14px 2px", color: "var(--k-text-muted)", fontSize: "12.5px" }}>
             <Loader2 size={14} className="animate-spin" /> Loading game library…
           </div>
-        ) : allGames.length > 0 ? (
+        ) : showcaseGames.length > 0 ? (
           <div className={styles.gamingPosterGrid}>
-            {allGames.slice(0, 8).map((game) => (
+            {showcaseGames.slice(0, 8).map((game) => (
               <GameCoverCard
                 key={getGameStorageKey(game)}
                 game={game}
                 onSelect={(g) => {
                   haptic?.();
-                  setSelectedGame(g);
+                  setSelectedGameKey(getGameStorageKey(g));
                 }}
               />
             ))}
           </div>
+        ) : excludedGames.length > 0 ? (
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            style={{ width: "100%", padding: "10px", fontSize: "12.5px" }}
+            onClick={() => {
+              haptic?.();
+              setLibraryFilter("excluded");
+              setLibraryOpen(true);
+            }}
+          >
+            <EyeOff size={14} /> All {excludedGames.length} games excluded — tap to manage
+          </button>
         ) : (
           <p className={styles.cardSub}>No synced games yet.</p>
         )}
 
-        {allGames.length > 8 && (
+        {(allLibraryGames.length > 8 || excludedGames.length > 0) && showcaseGames.length > 0 && (
           <button
             type="button"
             className={styles.secondaryBtn}
@@ -438,12 +593,13 @@ export default function KotonohaGaming({
               setLibraryOpen(true);
             }}
           >
-            <Library size={14} /> View all {allGames.length} games
+            <Library size={14} /> Manage all {allLibraryGames.length} games
+            {excludedGames.length > 0 ? ` (${excludedGames.length} excluded)` : ""}
           </button>
         )}
       </section>
 
-      {/* Full Cover-Art Library Sheet */}
+      {/* Full Cover-Art Library Sheet with Included / Excluded / All Filters */}
       <AnimatePresence>
         {libraryOpen && (
           <motion.div
@@ -474,6 +630,52 @@ export default function KotonohaGaming({
                 </button>
               </div>
 
+              {/* Included / Excluded / All Filter Tabs */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  gap: "5px",
+                  padding: "4px",
+                  borderRadius: "13px",
+                  background: "var(--k-surface-soft)",
+                  border: "1px solid var(--k-border)",
+                }}
+              >
+                {[
+                  { key: "included", label: `Included (${includedGames.length})` },
+                  { key: "excluded", label: `Excluded (${excludedGames.length})` },
+                  { key: "all", label: `All (${allLibraryGames.length})` },
+                ].map((tab) => {
+                  const activeTab = libraryFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => {
+                        haptic?.();
+                        setLibraryFilter(tab.key);
+                      }}
+                      style={{
+                        padding: "7px 6px",
+                        borderRadius: "9px",
+                        border: "none",
+                        background: activeTab ? "var(--k-accent)" : "transparent",
+                        color: activeTab ? "#ffffff" : "var(--k-text-soft)",
+                        fontSize: "11.5px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div style={{ position: "relative" }}>
                 <Search
                   size={15}
@@ -489,29 +691,39 @@ export default function KotonohaGaming({
                 />
               </div>
 
-              <div className={styles.gamingPosterGrid}>
-                {filteredGames.slice(0, 48).map((game) => (
-                  <GameCoverCard
-                    key={getGameStorageKey(game)}
-                    game={game}
-                    onSelect={(g) => {
-                      haptic?.();
-                      setSelectedGame(g);
-                    }}
-                  />
-                ))}
-              </div>
+              {filteredLibraryGames.length > 0 ? (
+                <div className={styles.gamingPosterGrid}>
+                  {filteredLibraryGames.slice(0, 200).map((game) => (
+                    <GameCoverCard
+                      key={getGameStorageKey(game)}
+                      game={game}
+                      showStatusPill={libraryFilter !== "included"}
+                      onSelect={(g) => {
+                        haptic?.();
+                        setSelectedGameKey(getGameStorageKey(g));
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div style={{ textAlign: "center", padding: "26px 10px", color: "var(--k-text-muted)", fontSize: "13px" }}>
+                  {libraryFilter === "excluded"
+                    ? "No excluded games yet. Tap any game to exclude it from your total."
+                    : "No matching games found."}
+                </div>
+              )}
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Clicked Game Detail & Achievements Sheet */}
+      {/* Clicked Game Detail, Count Toggle & Achievements Sheet */}
       <AnimatePresence>
         {selectedGame && (
           <KotonohaGameDetailSheet
             game={selectedGame}
-            onClose={() => setSelectedGame(null)}
+            onToggleIncluded={handleToggleGameIncluded}
+            onClose={() => setSelectedGameKey("")}
           />
         )}
       </AnimatePresence>

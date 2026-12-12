@@ -794,12 +794,12 @@ export default function KotonohaApp() {
       if (metric === "shadowing") return `${Number(totals.shadowing || 0).toFixed(1)}h`;
       if (metric === "writing") return `${Math.round(Number(totals.writing || 0)).toLocaleString()} words`;
       if (metric === "gaming") {
-        const hrs = gamingTotals.totalHours > 0 ? gamingTotals.totalHours : Number(totals.gaming || 0);
+        const hrs = gamingTotals.totalCount > 0 ? gamingTotals.totalHours : Number(totals.gaming || 0);
         return `${hrs.toFixed(1)}h`;
       }
       return "";
     },
-    [gamingTotals.totalHours, totals.gaming, totals.listening, totals.reading, totals.shadowing, totals.writing],
+    [gamingTotals.totalCount, gamingTotals.totalHours, totals.gaming, totals.listening, totals.reading, totals.shadowing, totals.writing],
   );
 
   const handleOpenShorts = useCallback(() => {
@@ -849,9 +849,9 @@ export default function KotonohaApp() {
   const listeningHrs = Number(totals.listening || 0);
   const readingHrs = Number(totals.reading || 0) / 10000;
   const shadowingHrs = Number(totals.shadowing || 0);
-  // Real Gaming Hours: use synced Steam/Xbox/Local totalHours if available, else fallback to tracking_events
+  // Real Gaming Hours: use synced Steam/Xbox/Steam Deck totalHours whenever synced games exist (so excluding all games shows 0.0h)
   const gamingHrs =
-    gamingTotals.totalHours > 0 ? gamingTotals.totalHours : Number(totals.gaming || 0);
+    gamingTotals.totalCount > 0 ? gamingTotals.totalHours : Number(totals.gaming || 0);
   const writingHrs = Number(totals.writing || 0) / 1500;
   const totalImmersionHours = listeningHrs + readingHrs + shadowingHrs + gamingHrs + writingHrs;
 
@@ -1327,6 +1327,7 @@ export default function KotonohaApp() {
                   gamingHrs={gamingHrs}
                   gamingData={gamingData}
                   gamingTotals={gamingTotals}
+                  onNotify={notify}
                   haptic={haptic}
                 />
 
