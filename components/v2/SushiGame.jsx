@@ -45,6 +45,7 @@ import {
   mergeKaitenSaves,
   upsertKaitenCloudSave,
 } from "@/lib/kaitenCloudSync";
+import { plateRewards, unlocksBetween } from "@/lib/kaitenRewards.mjs";
 import { pickSmartFsrsWord, updateFsrsCard } from "@/lib/kaitenFsrs";
 import {
   hapticBoss,
@@ -73,7 +74,6 @@ import {
   playFeverFanfare,
   playHeartUpSfx,
   playImpatientSfx,
-  playKeyTapSfx,
   playLevelUpSfx,
   playOmakasePerfectSfx,
   playOmakaseWaveSfx,
@@ -93,6 +93,8 @@ import {
   stopIzakayaBgm,
   unlockAudio,
 } from "@/lib/sushiAudio";
+import counter from "./KaitenCounter.module.css";
+import { PixelArt, Evolution, DailyBoard } from "./KaitenPortrait";
 import KaitenCanvas from "./KaitenCanvas";
 import KaitenExterior, { getCurrentSeason, isNightTime } from "./KaitenExterior";
 import KanaFlickKeyboard from "./KanaFlickKeyboard";
@@ -135,7 +137,8 @@ function getHeartLevel(points = 0) {
 }
 
 function getTodayIso() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
 function toHiragana(str = "") {
@@ -309,10 +312,7 @@ export default function SushiGame({
 }) {
   const effectiveCircuitGoal = Math.max(3, Number(circuitGoalPlates || CIRCUIT_GOAL_PLATES));
   const storageKey = `kotonoha_sushi_rpg_v2:${userId || "local"}`;
-  const [save, setSave] = useState(() => ({
-    ...DEFAULT_SAVE,
-    ...readLocalJson(storageKey, DEFAULT_SAVE),
-  }));
+  const [save, setSave] = useState(DEFAULT_SAVE);
 
   // Lock fullscreen container to exact viewport + detect desktop fine pointer for normal keyboard mode
   const [viewport, setViewport] = useState({ width: 390, height: 844, offsetTop: 0, finePointer: false });
@@ -339,7 +339,7 @@ export default function SushiGame({
     };
   }, []);
 
-  const isDesktop = viewport.width >= 820 && viewport.finePointer;
+  const isDesktop = viewport.width >= 560 && viewport.finePointer;
   const isLandscape = viewport.width > viewport.height && viewport.width >= 540;
   const isSideSplit = isLandscape && !isDesktop;
   const isKeyboardCompact = !isSideSplit && !isDesktop && viewport.height < 560;
@@ -373,6 +373,12 @@ export default function SushiGame({
   const [gameMode, setGameMode] = useState(circuitMode ? "circuit" : "rush");
   const [inputMode, setInputMode] = useState("type"); // "type" | "voice"
   const [status, setStatus] = useState("idle"); // "idle" | "playing" | "gameover"
+  const [evolution, setEvolution] = useState(null);
+  useEffect(() => {
+    if (!evolution) return;
+    const timer = setTimeout(() => setEvolution(null), 1700);
+    return () => clearTimeout(timer);
+  }, [evolution]);
   const [shopOpen, setShopOpen] = useState(false);
   const [sfxOff, setSfxOff] = useState(false);
   const [bgmOff, setBgmOff] = useState(false);
@@ -391,6 +397,7 @@ export default function SushiGame({
   // Live Run State
   const [timeLeft, setTimeLeft] = useState(75);
   const [score, setScore] = useState(0);
+  const [runBonusYen, setRunBonusYen] = useState(0);
   const [runXp, setRunXp] = useState(0);
   const [combo, setCombo] = useState(0);
   const [bestCombo, setBestCombo] = useState(0);
@@ -406,7 +413,7 @@ export default function SushiGame({
   const [hintRevealed, setHintRevealed] = useState(false);
   const [portraitEating, setPortraitEating] = useState(false);
   const [servingBeat, setServingBeat] = useState(false);
-  const [counterBonus, setCounterBonus] = useState(null); // { id, xPct, yPct, yen } clickable Lucky Bell in the bar!
+  const [counterBonus, setCounterBonus] = useState(null);
   const [typingPulse, setTypingPulse] = useState(0);
   const [canvasEvent, setCanvasEvent] = useState(null);
   const serveBeatTimerRef = useRef(null);
@@ -908,7 +915,7 @@ export default function SushiGame({
         retryQueueRef.current = retryQueueRef.current.map((q) => ({ ...q, wait: q.wait - 1 }));
         const dueIdx = retryQueueRef.current.findIndex((q) => q.wait <= 0 && q.item.word !== avoidWord);
         if (dueIdx >= 0) {
-          chosen = retryQueueRef.current[dueIdx].item;
+          chosen = { ...retryQueueRef.current[dueIdx].item, retry: true };
           retryQueueRef.current.splice(dueIdx, 1);
         }
       }
@@ -967,6 +974,7 @@ export default function SushiGame({
 
   const finishGame = useCallback(() => {
     voiceSessionRef.current += 1;
+    window.clearTimeout(serveBeatTimerRef.current);
     setStatus("gameover");
     stopIzakayaBgm();
     stopCharacterVoice();
@@ -990,7 +998,7 @@ export default function SushiGame({
 
   const handleSpoil = useCallback(
     (order, customHeard = "") => {
-      if (!order) return;
+      if (!order || servingBeatRef.current) return;
       playSpoilSfx();
       hapticError();
       setPortraitEating(false);
@@ -1011,7 +1019,9 @@ export default function SushiGame({
       setCombo(0);
       setHintRevealed(false);
       setRunMissedList((prev) =>
-        prev.some((m) => m.word === order.word) ? prev : [...prev, order],
+        prev.some((m) => m.word === order.word)
+          ? prev.map(m => m.word === order.word ? { ...m, recovered: false } : m)
+          : [...prev, order],
       );
       setFeedback({
         kind: "miss",
@@ -1037,14 +1047,19 @@ export default function SushiGame({
         },
       }));
 
-      const next = pickNextOrder(order.word);
-      setCurrentOrder(next);
-      orderStartedAtRef.current = performance.now();
-      setOrderProgress(100);
       setInputValue("");
       setVoiceHeard("");
+      // Hold the correction at the same focal point before moving to the next guest.
+      servingBeatRef.current = true;
+      setServingBeat(true);
+      serveBeatTimerRef.current = window.setTimeout(() => {
+        setCurrentOrder(pickNextOrder(order.word));
+        orderStartedAtRef.current = performance.now();
+        setOrderProgress(100);
+        setServingBeat(false);
+      }, gameMode === "rush" ? 850 : 1400);
     },
-    [inputMode, persistSave, pickNextOrder, sfxOff],
+    [gameMode, hintRevealed, persistSave, pickNextOrder],
   );
 
   const triggerBanner = useCallback((msg) => {
@@ -1055,7 +1070,9 @@ export default function SushiGame({
 
   const handleServe = useCallback(
     (order) => {
-      if (!order || servingBeat) return;
+      if (!order || servingBeat || servingBeatRef.current) return;
+      servingBeatRef.current = true;
+      setServingBeat(true);
       const nextCombo = combo + 1;
       const isFast = orderProgress >= 72;
       const isComboMilestone = nextCombo > 0 && nextCombo % 5 === 0;
@@ -1064,18 +1081,9 @@ export default function SushiGame({
       const isOmakaseStepMid = isOmakase && omakaseStep < order.omakaseCourses.length - 1;
       const isOmakaseClear = isOmakase && omakaseStep >= order.omakaseCourses.length - 1;
 
-      if (isOmakaseClear) {
-        playOmakasePerfectSfx();
-        hapticBoss();
-      } else {
-        playServeChime(nextCombo, order.isVip || isOmakase, isFast || isOmakase);
-        if (isComboMilestone) {
-          hapticCombo();
-          window.setTimeout(() => playComboMilestoneSfx(nextCombo), 90);
-        } else {
-          hapticSuccess();
-        }
-      }
+      if (isOmakaseClear) hapticBoss();
+      else if (isComboMilestone) hapticCombo();
+      else hapticSuccess();
 
       const knifeLv = Number(upgradesRef.current?.knife || 0);
       const beltLv = Number(upgradesRef.current?.belt || 0);
@@ -1104,7 +1112,8 @@ export default function SushiGame({
       const feverXpMult = feverActive ? 1.35 : 1;
       const lastOrderXpMult = lastOrderActive ? 1.25 : 1;
       const beltMult = 1 + beltLv * 0.08;
-      const earnedXp = Math.min(120, Math.round(baseXp * vipXpMult * feverXpMult * lastOrderXpMult * fastMult * beltMult));
+      const rewards = plateRewards(saveRef.current, getTodayIso(), order, nextCombo, hintRevealed);
+      const earnedXp = rewards.studyXp + rewards.bountyXp + Math.min(120, Math.round(baseXp * vipXpMult * feverXpMult * lastOrderXpMult * fastMult * beltMult));
 
       if (wasabiCharges > 0 && !isOmakaseStepMid) setWasabiCharges((c) => Math.max(0, c - 1));
 
@@ -1115,7 +1124,6 @@ export default function SushiGame({
       } else if (isComboMilestone) {
         triggerBanner(`🔥 ${nextCombo}× COMBO! +¥${milestoneYen}`);
       } else if (nextHeartLv > heartLv) {
-        playHeartUpSfx();
         triggerBanner(`♥ ${order.character?.jpName || "Regular"} Lv.${nextHeartLv}! +5% tips`);
       }
 
@@ -1147,24 +1155,18 @@ export default function SushiGame({
 
       setPortraitEating(true);
 
-      if (!feverActive) {
-        const gain = 20 + catLv * 3 + (order.isVip ? 15 : 0);
-        setFeverGauge((prev) => {
-          const nextG = prev + gain;
-          if (nextG >= 100) {
-            playFeverFanfare();
-            setFeverActive(true);
-            setBgmFever(true);
-            window.clearTimeout(feverTimerRef.current);
-            feverTimerRef.current = window.setTimeout(() => {
-              setFeverActive(false);
-              setBgmFever(false);
-              setFeverGauge(0);
-            }, 10000);
-            return 100;
-          }
-          return nextG;
-        });
+      const gauge = feverGauge + 20 + catLv * 3 + (order.isVip ? 15 : 0);
+      const startsFever = !feverActive && gauge >= 100;
+      if (!feverActive) setFeverGauge(Math.min(100, gauge));
+      if (startsFever) {
+        setFeverActive(true);
+        setBgmFever(true);
+        window.clearTimeout(feverTimerRef.current);
+        feverTimerRef.current = window.setTimeout(() => {
+          setFeverActive(false);
+          setBgmFever(false);
+          setFeverGauge(0);
+        }, 10000);
       }
 
       const nextServed = servedCount + 1;
@@ -1179,6 +1181,10 @@ export default function SushiGame({
       setBestCombo((b) => Math.max(b, nextCombo));
       setScore(nextScore);
       setRunXp((x) => x + earnedXp);
+      setRunBonusYen(yen => yen + rewards.bountyYen);
+      if (rewards.recovery) {
+        setRunMissedList(prev => prev.map(m => m.word === order.word ? { ...m, recovered: true } : m));
+      }
       setHintRevealed(false);
 
       setFeedback({
@@ -1188,49 +1194,36 @@ export default function SushiGame({
         meaning: order.meaning,
         yen: earnedYen,
         xp: earnedXp,
+        study: rewards.label,
       });
 
       const prevLevel = getKaitenRankForXp(saveRef.current?.xp || 0).current.level;
       const newLevelObj = getKaitenRankForXp((saveRef.current?.xp || 0) + earnedXp).current;
+      // Play one musical phrase per plate, even when several milestones coincide.
+      if (newLevelObj.level > prevLevel) playLevelUpSfx();
+      else if (isOmakaseClear) playOmakasePerfectSfx();
+      else if (startsFever) playFeverFanfare();
+      else if (isComboMilestone) playComboMilestoneSfx(nextCombo);
+      else if (rewards.bountyYen) playBountyClaimSfx();
+      else if (nextHeartLv > heartLv) playHeartUpSfx();
+      else playServeChime(nextCombo, order.isVip || isOmakase, isFast || isOmakase);
+
       if (newLevelObj.level > prevLevel) {
-        playLevelUpSfx();
-        setLeveledUpTo(newLevelObj);
+        const before = getChefPortraitForLevel(prevLevel);
+        const after = getChefPortraitForLevel(newLevelObj.level);
+        if (after.tier > before.tier) {
+          setEvolution({ from: before.tier, to: after.tier, name: after.badge });
+        }
+        const unlocks = unlocksBetween(prevLevel, newLevelObj.level);
+        setLeveledUpTo(prev => ({ ...newLevelObj, unlocks: [...(prev?.unlocks || []), ...unlocks] }));
+        triggerBanner([`Lv.${newLevelObj.level} · ${newLevelObj.title}`, ...unlocks].join("  ✦  "));
+      } else if (rewards.bountyYen) {
+        triggerBanner(`Daily bonus · +¥${rewards.bountyYen} · +${rewards.bountyXp} XP`);
       }
 
       persistSave((prev) => {
-        const today = getTodayIso();
-        const sameDay = prev.dailyDate === today;
-        const nextDailyServed = (sameDay ? prev.dailyServed || 0 : 0) + 1;
-        const nextDailyCombo = Math.max(sameDay ? prev.dailyMaxCombo || 0 : 0, nextCombo);
-        const nextDailyVip = (sameDay ? prev.dailyVipServed || 0 : 0) + (order.isVip ? 1 : 0);
-        const nextClaimed = sameDay ? { ...(prev.dailyClaimed || {}) } : {};
-
-        let bountyYen = 0;
-        let bountyXp = 0;
-        if (nextDailyServed >= 10 && !nextClaimed.serve10) {
-          nextClaimed.serve10 = true;
-          bountyYen += 250;
-          bountyXp += 50;
-          playBountyClaimSfx();
-          triggerBanner("Bounty Clear! +¥250");
-        }
-        if (nextDailyCombo >= 5 && !nextClaimed.combo5) {
-          nextClaimed.combo5 = true;
-          bountyYen += 350;
-          bountyXp += 65;
-          playBountyClaimSfx();
-          triggerBanner("Combo Bounty! +¥350");
-        }
-        if (nextDailyVip >= 1 && !nextClaimed.vip1) {
-          nextClaimed.vip1 = true;
-          bountyYen += 500;
-          bountyXp += 80;
-          playBountyClaimSfx();
-          triggerBanner("VIP Bounty! +¥500");
-        }
-
         const nextMissed = { ...(prev.missed || {}) };
-        if (nextMissed[order.word]) {
+        if (!hintRevealed && nextMissed[order.word]) {
           nextMissed[order.word] = Math.max(0, nextMissed[order.word] - 1);
           if (nextMissed[order.word] === 0) delete nextMissed[order.word];
         }
@@ -1244,17 +1237,13 @@ export default function SushiGame({
         );
         return {
           ...prev,
-          xp: (prev.xp || 0) + earnedXp + bountyXp,
-          yen: (prev.yen || 0) + earnedYen + bountyYen,
+          xp: (prev.xp || 0) + earnedXp,
+          yen: (prev.yen || 0) + earnedYen + rewards.bountyYen,
           bestScore: Math.max(prev.bestScore || 0, nextScore),
           totalServed: (prev.totalServed || 0) + 1,
           starRating: nextStar,
           friendship: nextFriendship,
-          dailyDate: today,
-          dailyServed: nextDailyServed,
-          dailyMaxCombo: nextDailyCombo,
-          dailyVipServed: nextDailyVip,
-          dailyClaimed: nextClaimed,
+          ...rewards.daily,
           missed: nextMissed,
           mastered: {
             ...(prev.mastered || {}),
@@ -1272,12 +1261,10 @@ export default function SushiGame({
       });
 
       // Spawn a clickable Lucky Golden Bell on the counter every 6 served plates so your eyes love watching the bar!
-      if (nextServed > 0 && nextServed % 6 === 0 && !isOmakaseStepMid) {
+      if (nextServed % 6 === 0 && !isOmakaseStepMid && !(gameMode === "circuit" && nextServed >= effectiveCircuitGoal)) {
         const bonusYen = 120 + Math.min(120, nextCombo * 8);
         setCounterBonus({
           id: `bell_${Date.now()}`,
-          xPct: 22 + Math.floor(Math.random() * 56),
-          yPct: 48,
           yen: bonusYen,
         });
         window.clearTimeout(bonusExpireTimerRef.current);
@@ -1285,12 +1272,10 @@ export default function SushiGame({
       }
 
       if (gameMode === "circuit" && nextServed >= effectiveCircuitGoal) {
-        window.setTimeout(() => finishGame(), 700);
+        serveBeatTimerRef.current = window.setTimeout(finishGame, 850);
         return;
       }
 
-      // Snappy 360ms Serve Payoff Beat: lets your eyes enjoy the knife slash, flying sushi & customer bite before the next word snaps in!
-      setServingBeat(true);
       setInputValue("");
       setVoiceHeard("");
       window.clearTimeout(serveBeatTimerRef.current);
@@ -1317,7 +1302,7 @@ export default function SushiGame({
 
         const next = pickNextOrder(order.word, { nextPlateIndex: nextServed + 1, allowOmakase: true });
         if (next.isOmakase) {
-          triggerBanner("★ OMAKASE CRITIQUE · 3-COURSE 5×!");
+          triggerBanner("★ OMAKASE CRITIQUE · THREE COURSES");
         }
         setCurrentOrder(next);
         orderStartedAtRef.current = performance.now();
@@ -1325,12 +1310,13 @@ export default function SushiGame({
         if (inputMode === "type" && useSystemKeyboard) {
           window.setTimeout(() => inputRef.current?.focus?.(), 40);
         }
-      }, 360);
+      }, 520);
     },
     [
       combo,
       effectiveCircuitGoal,
       feverActive,
+      feverGauge,
       finishGame,
       flushReadingWords,
       gameMode,
@@ -1344,7 +1330,6 @@ export default function SushiGame({
       score,
       servedCount,
       servingBeat,
-      sfxOff,
       triggerBanner,
       useSystemKeyboard,
       wasabiCharges,
@@ -1361,7 +1346,7 @@ export default function SushiGame({
     setVoiceHeard("");
     lastWrongRef.current = { text: "", at: 0 };
     orderReadyAtRef.current = performance.now() + 420;
-  }, [currentOrder?.id]);
+  }, [currentOrder]);
 
   useEffect(() => {
     statusRef.current = status;
@@ -1464,7 +1449,7 @@ export default function SushiGame({
   // - Desktop Chrome/Edge: Single persistent Web Speech API session across the whole shift (auto-restarts silently if paused)
   // - iPhone/iPad Safari & PWA (or fallback): Single persistent MediaStream + fast VAD + 16kHz WAV -> /api/japanese/transcribe
   const startServerFallbackListen = useCallback(
-    async (sessionId) => {
+    async function listen(sessionId) {
       if (statusRef.current !== "playing" || inputModeRef.current !== "voice" || sessionId !== voiceSessionRef.current) return;
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         onNotify?.("Voice recognition is not supported on this browser — switched to typing");
@@ -1517,7 +1502,7 @@ export default function SushiGame({
               statusRef.current === "playing" &&
               inputModeRef.current === "voice"
             ) {
-              void startServerFallbackListen(sessionId);
+              void listen(sessionId);
             }
           }, delayMs);
         };
@@ -1794,7 +1779,7 @@ export default function SushiGame({
   }, [startHandsFreeVoiceEngine, voiceState]);
 
   function useTeaBoost() {
-    if (boostStock.tea <= 0 || !currentOrder) return;
+    if (servingBeatRef.current || boostStock.tea <= 0 || !currentOrder) return;
     hapticTap();
     playBoostSfx();
     setBoostStock((b) => ({ ...b, tea: b.tea - 1 }));
@@ -1803,7 +1788,7 @@ export default function SushiGame({
   }
 
   function useWasabiBoost() {
-    if (boostStock.wasabi <= 0) return;
+    if (servingBeatRef.current || boostStock.wasabi <= 0) return;
     hapticTap();
     playBoostSfx();
     setBoostStock((b) => ({ ...b, wasabi: b.wasabi - 1 }));
@@ -1828,7 +1813,7 @@ export default function SushiGame({
   }
 
   function useHintBoost() {
-    if (boostStock.hint <= 0 || hintRevealed || !currentOrder) return;
+    if (servingBeatRef.current || boostStock.hint <= 0 || hintRevealed || !currentOrder) return;
     hapticTap();
     playBoostSfx();
     setBoostStock((b) => ({ ...b, hint: b.hint - 1 }));
@@ -1847,6 +1832,7 @@ export default function SushiGame({
     hapticSuccess();
     unlockAudio();
     playPurchaseSfx();
+    setEvolution({ item: upg.key, from: curLv, to: curLv + 1, name: upg.name });
     persistSave(
       (prev) => ({
         ...prev,
@@ -1891,6 +1877,7 @@ export default function SushiGame({
     if (!bgmOff && inputMode !== "voice") startIzakayaBgm();
     setScore(0);
     setRunXp(0);
+    setRunBonusYen(0);
     setCombo(0);
     setBestCombo(0);
     setServedCount(0);
@@ -1904,6 +1891,8 @@ export default function SushiGame({
     setWasabiCharges(0);
     setBoostStock({ tea: 2, wasabi: 1, hint: 3 });
     setLeveledUpTo(null);
+    setMilestoneBanner("");
+    servingBeatRef.current = false;
     setRunMissedList([]);
     setFeedback(null);
     setInputValue("");
@@ -1932,6 +1921,7 @@ export default function SushiGame({
   }
 
   function exitFullscreen() {
+    window.clearTimeout(serveBeatTimerRef.current);
     voiceSessionRef.current += 1;
     flushReadingWords();
     flushCloudSave();
@@ -1974,7 +1964,7 @@ export default function SushiGame({
     if (status !== "playing" || !currentOrder) return undefined;
     const duration = getOrderDurationMs(currentOrder);
     const id = window.setInterval(() => {
-      if (voiceState === "transcribing" || voiceState === "recording") return;
+      if (servingBeatRef.current || voiceState === "transcribing" || voiceState === "recording") return;
       const elapsed = performance.now() - orderStartedAtRef.current;
       const pct = Math.max(0, 100 - (elapsed / duration) * 100);
       setOrderProgress(pct);
@@ -2017,9 +2007,9 @@ export default function SushiGame({
 
   // Strict auto-serve as soon as typed Kana/Kanji exactly matches (supports both live romaji & native Japanese IME!)
   function checkAndUpdateInput(nextRaw, { skipRomaji = false } = {}) {
+    if (servingBeatRef.current) return;
     const converted = useSystemKeyboard && !skipRomaji ? convertRomajiLive(nextRaw) : nextRaw;
-    if (converted.length > inputValue.length) {
-      playKeyTapSfx();
+    if (nextRaw.length > inputValue.length) {
       setTypingPulse((p) => p + 1);
     }
     setInputValue(converted);
@@ -2050,7 +2040,7 @@ export default function SushiGame({
 
   function handleSubmit(e) {
     e?.preventDefault?.();
-    if (!currentOrder || status !== "playing") return;
+    if (servingBeatRef.current || isComposingRef.current || !currentOrder || status !== "playing") return;
     const candidate = useSystemKeyboard ? finalizeRomaji(inputValue) : inputValue;
     if (!normalizeJp(candidate)) return;
     setInputValue("");
@@ -2131,6 +2121,11 @@ export default function SushiGame({
 
       if (isComposingRef.current) return;
 
+      if (servingBeatRef.current && ["Tab", "1", "2", "3"].includes(e.key)) {
+        e.preventDefault();
+        return;
+      }
+
       if (e.key === "Tab") {
         e.preventDefault();
         if (a.currentOrder) a.handleSpoil(a.currentOrder);
@@ -2190,14 +2185,34 @@ export default function SushiGame({
       ? Math.round((servedCount / (servedCount + spoiledCount)) * 100)
       : 100;
 
-  const portraitSrc =
-    portraitEating && currentOrder?.character?.eatSprite
-      ? currentOrder.character.eatSprite
-      : currentOrder?.character?.sprite || "/sprites/kaiten/cust-shiba.png";
+  const customer = currentOrder?.character?.id || "shiba";
+  const mood = servingBeat && feedback?.kind === "miss" ? "miss"
+    : portraitEating ? "hit" : orderProgress < 30 ? "rush" : "idle";
 
   const orderSushiSrc = currentOrder?.isVip
     ? "/sprites/kaiten/sushi-vip.png"
     : `/sprites/kaiten/sushi-${(currentOrder?.sushiIndex || 0) % 6}.png`;
+
+  const atCounter = isDesktop && inputMode === "type" && useSystemKeyboard && status === "playing";
+  const readingField = (
+    <input
+      aria-label="Kanji reading"
+      ref={inputRef}
+      type="text"
+      autoFocus
+      value={servingBeat ? currentOrder?.reading || "" : inputValue}
+      onChange={handleInputChange}
+      onCompositionStart={handleCompositionStart}
+      onCompositionEnd={handleCompositionEnd}
+      placeholder={atCounter ? "Type romaji or かな" : "Type romaji or かな…"}
+      autoComplete="off"
+      autoCorrect="off"
+      autoCapitalize="off"
+      spellCheck={false}
+      data-result={servingBeat ? feedback?.kind : undefined}
+      className={atCounter ? counter.input : counter.mobile}
+    />
+  );
 
   const masteredCount = Object.keys(save?.mastered || {}).length;
   const missedWords = useMemo(
@@ -2220,9 +2235,9 @@ export default function SushiGame({
         className={renderCareerPanel ? styles.desktopPlaySticky : undefined}
         style={!renderCareerPanel && isDesktop ? { maxWidth: "420px", margin: "0 auto", width: "100%" } : undefined}
       >
-      {/* STANDBY SCREEN: CLEAN, BALANCED TOKYO SUSHI SHOP EXTERIOR */}
+      {/* Storefront */}
       <section
-        className={styles.card}
+        className={styles.card + " " + counter.store}
         style={{
           display: "grid",
           gridTemplateColumns: "minmax(0, 1fr)",
@@ -2250,13 +2265,9 @@ export default function SushiGame({
                 placeItems: "center",
               }}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={chefPortrait.src}
-                alt={rankInfo.current.title}
-                onError={(e) => {
-                  e.currentTarget.src = "/sprites/kaiten/chef-idle.png";
-                }}
+              <PixelArt actor="chef" level={chefPortrait.tier}
+                aria-label={rankInfo.current.title}
+
                 style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
               />
             </div>
@@ -2347,6 +2358,7 @@ export default function SushiGame({
         >
           <div style={{ position: "absolute", inset: 0 }}>
             <KaitenExterior
+              practice={missedWords.map(entry => entry.info).filter(Boolean)}
               forceMode={currentTimeMode}
               forceSeason={currentSeason}
               opening={doorOpening}
@@ -2358,85 +2370,12 @@ export default function SushiGame({
           </div>
         </div>
 
-        {/* Sleek Unified Daily Stamp Strip (Clean Japanese stamp card, zero clunky boxes!) */}
-        {(() => {
-          const isToday = save?.dailyDate === getTodayIso();
-          const dServed = isToday ? save?.dailyServed || 0 : 0;
-          const dCombo = isToday ? save?.dailyMaxCombo || 0 : 0;
-          const dVip = isToday ? save?.dailyVipServed || 0 : 0;
-          const bounties = [
-            { id: "serve10", icon: <PixelPlateStackIcon size={13} />, label: `${Math.min(10, dServed)}/10`, pct: Math.min(100, (dServed / 10) * 100), reward: "¥250", done: dServed >= 10 },
-            { id: "combo5", icon: <PixelComboFlameIcon size={13} />, label: `${Math.min(5, dCombo)}/5`, pct: Math.min(100, (dCombo / 5) * 100), reward: "¥350", done: dCombo >= 5 },
-            { id: "vip1", icon: <PixelVipCrownIcon size={13} />, label: `${Math.min(1, dVip)}/1`, pct: Math.min(100, (dVip / 1) * 100), reward: "¥500", done: dVip >= 1 },
-          ];
-          return (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                borderRadius: "13px",
-                background: "var(--k-surface-soft)",
-                border: "1px solid var(--k-border)",
-                overflow: "hidden",
-              }}
-            >
-              {bounties.map((b, idx) => (
-                <div
-                  key={b.id}
-                  style={{
-                    padding: "7px 8px",
-                    borderLeft: idx > 0 ? "1px solid var(--k-border)" : "none",
-                    background: b.done ? "var(--k-emerald-soft)" : "transparent",
-                    display: "grid",
-                    gap: "4px",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", fontWeight: 800, color: b.done ? "var(--k-emerald)" : "var(--k-text)", fontVariantNumeric: "tabular-nums" }}>
-                      {b.icon}
-                      {b.label}
-                    </span>
-                    {b.done ? (
-                      <span
-                        style={{
-                          width: "15px",
-                          height: "15px",
-                          borderRadius: "999px",
-                          background: "var(--k-emerald)",
-                          color: "#ffffff",
-                          display: "inline-grid",
-                          placeItems: "center",
-                        }}
-                      >
-                        <Check size={10} strokeWidth={3} />
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: "9.5px", fontWeight: 800, color: "#d97706", fontVariantNumeric: "tabular-nums" }}>
-                        {b.reward}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ height: "2.5px", borderRadius: "999px", background: b.done ? "rgba(5,150,105,0.22)" : "var(--k-border)", overflow: "hidden" }}>
-                    <div
-                      style={{
-                        height: "100%",
-                        width: `${b.pct}%`,
-                        background: b.done ? "var(--k-emerald)" : "#f59e0b",
-                        borderRadius: "999px",
-                        transition: "width 280ms ease",
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          );
-        })()}
+        <DailyBoard save={save?.dailyDate === getTodayIso() ? save : {}} />
 
-        {/* Crisp Icon-Only Mode & Input Toggles */}
+        {/* Shift and input selection */}
         <div style={{ display: "grid", gridTemplateColumns: circuitMode ? "1fr" : "1fr 1fr", gap: "8px" }}>
           {!circuitMode && (
-            <div className={styles.pillTrack}>
+            <div className={styles.pillTrack + " " + counter.mode}>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${gameMode === "rush" ? styles.pillBtnActive : ""}`}
@@ -2444,7 +2383,7 @@ export default function SushiGame({
                 aria-label="Timed 75s mode"
                 title="Timed 75s Rush"
               >
-                <Timer size={16} />
+                <Timer size={16} /> 75s
               </button>
               <button
                 type="button"
@@ -2453,11 +2392,11 @@ export default function SushiGame({
                 aria-label="Endless mode"
                 title="Endless Mode"
               >
-                <InfinityIcon size={18} />
+                <InfinityIcon size={16} /> Endless
               </button>
             </div>
           )}
-          <div className={styles.pillTrack}>
+          <div className={styles.pillTrack + " " + counter.mode}>
             <button
               type="button"
               className={`${styles.pillBtn} ${inputMode === "type" ? styles.pillBtnActive : ""}`}
@@ -2465,7 +2404,7 @@ export default function SushiGame({
               aria-label="Type mode"
               title="Keyboard Mode"
             >
-              <Keyboard size={16} />
+              <Keyboard size={16} /> Type
             </button>
             <button
               type="button"
@@ -2474,10 +2413,13 @@ export default function SushiGame({
               aria-label="Voice mode"
               title="Voice Mode"
             >
-              <Mic size={16} />
+              <Mic size={16} /> Voice
             </button>
           </div>
         </div>
+        <button className={counter.open} type="button" onClick={handleEnterRestaurant} disabled={doorOpening}>
+          {doorOpening ? "Opening…" : "Start shift"} <ArrowRight size={17} />
+        </button>
       </section>
       </div>
 
@@ -2553,10 +2495,8 @@ export default function SushiGame({
                         overflow: "hidden",
                       }}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={chefPortrait.src}
-                        alt={chefPortrait.badge}
+                      <PixelArt actor="chef" level={chefPortrait.tier}
+                        aria-label={chefPortrait.badge}
                         style={{ ...PIXEL_IMG_STYLE, width: "100%", height: "100%", objectFit: "cover" }}
                       />
                     </div>
@@ -2602,10 +2542,8 @@ export default function SushiGame({
                           overflow: "hidden",
                         }}
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={chefPortrait.nextSrc}
-                          alt={chefPortrait.nextBadge || "Next form"}
+                        <PixelArt actor="chef" level={chefPortrait.tier + 1}
+                          aria-label={chefPortrait.nextBadge || "Next form"}
                           style={{
                             ...PIXEL_IMG_STYLE,
                             width: "100%",
@@ -2698,7 +2636,8 @@ export default function SushiGame({
                               fontVariantNumeric: "tabular-nums",
                             }}
                           >
-                            {rt.minLevel}
+                            <div className={counter.signThumb} style={{ backgroundImage: `url(/sprites/kaiten/atelier/sign${rt.tier}.png)` }} />
+                            Lv.{rt.minLevel}
                           </div>
                         );
                       })}
@@ -2729,10 +2668,8 @@ export default function SushiGame({
                       color: "var(--k-text)",
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={upg.sprite}
-                      alt={upg.name}
+                    <PixelArt item={upg.key} level={lv}
+                      aria-label={upg.name}
                       style={{
                         ...PIXEL_IMG_STYLE,
                         width: "34px",
@@ -2776,10 +2713,8 @@ export default function SushiGame({
                       textAlign: "center",
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={char.sprite}
-                      alt={char.name}
+                    <PixelArt actor={char.id}
+                      aria-label={char.name}
                       style={{ ...PIXEL_IMG_STYLE, width: "44px", height: "44px", objectFit: "contain" }}
                     />
                     <div style={{ fontSize: "11.5px", fontWeight: 800, lineHeight: 1.15 }}>{char.jpName}</div>
@@ -2914,6 +2849,8 @@ export default function SushiGame({
         {status !== "idle" && (
           <motion.div
             key="kaiten-viewport-locked"
+            className={counter.backdrop}
+            data-docked={atCounter}
             data-no-circuit-swipe="true"
             onTouchStart={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
@@ -2932,9 +2869,7 @@ export default function SushiGame({
               overflow: "hidden",
               overscrollBehavior: "none",
               touchAction: "none",
-              background: isDesktop
-                ? "radial-gradient(circle at 50% 20%, #241621 0%, #0d090f 75%)"
-                : "#1a1116",
+              backgroundColor: "#17131f",
               color: "#f8fafc",
               display: "flex",
               justifyContent: "center",
@@ -2943,8 +2878,9 @@ export default function SushiGame({
             <div
               style={{
                 width: "100%",
-                maxWidth: isDesktop ? "1040px" : "100%",
-                height: "100%",
+                maxWidth: atCounter ? "clamp(640px, calc((100dvh - 258px) * 1.6), 1280px)" : isDesktop ? "1040px" : "100%",
+                height: atCounter ? "min(100%, calc(62.5vw + 258px), 1058px)" : "100%",
+                alignSelf: "center",
                 display: "flex",
                 flexDirection: isSideSplit ? "row" : "column",
                 background: "#1a1116",
@@ -2959,13 +2895,14 @@ export default function SushiGame({
               style={{
                 position: "relative",
                 flex: isSideSplit ? "1.35 1 0%" : "1 1 0%",
-                minHeight: isSideSplit ? "100%" : isDesktop ? "320px" : "195px",
+                minHeight: isSideSplit ? "100%" : atCounter ? "185px" : isDesktop ? "320px" : "195px",
                 background: "#1a1116",
                 overflow: "hidden",
                 borderBottom: isSideSplit ? "none" : "2px solid #5c3a21",
                 borderRight: isSideSplit ? "2px solid #5c3a21" : "none",
               }}
             >
+              <div className={atCounter ? counter.scene : undefined} style={{ position: "absolute", inset: atCounter ? "46px 0 22px" : 0 }}>
               <KaitenCanvas
                 activeCharId={currentOrder?.character?.id || "shiba"}
                 orderProgress={orderProgress}
@@ -2977,20 +2914,21 @@ export default function SushiGame({
                 isPlaying={status === "playing"}
                 chefLevel={rankInfo.current.level}
                 upgrades={save?.upgrades}
+                counterMode={atCounter}
                 typingPulse={typingPulse}
                 eventSignal={canvasEvent}
               />
+              </div>
 
-              {/* CLICKABLE LUCKY GOLDEN BELL ON THE SUSHI COUNTER (Gives your eyes an active arcade bonus in the bar!) */}
+              {/* Keep the lucky bell clear of the prep station. */}
               <AnimatePresence>
                 {counterBonus && status === "playing" && (
                   <div
                     key={counterBonus.id}
                     style={{
                       position: "absolute",
-                      left: `${counterBonus.xPct}%`,
-                      top: `${counterBonus.yPct}%`,
-                      transform: "translate(-50%, -50%)",
+                      right: "12px",
+                      top: "31%",
                       zIndex: 8,
                     }}
                   >
@@ -3006,17 +2944,17 @@ export default function SushiGame({
                         opacity: { duration: 0.18 },
                       }}
                       style={{
-                        padding: "6px 11px",
-                        borderRadius: "999px",
-                        border: "2px solid #fef08a",
-                        background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                        padding: "6px 9px",
+                        borderRadius: "6px",
+                        border: "2px solid #ffc268",
+                        background: "#6b3227",
                         color: "#fffbeb",
                         fontSize: "11.5px",
                         fontWeight: 900,
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "5px",
-                        boxShadow: "0 0 22px rgba(250,204,21,0.85), 0 6px 16px rgba(0,0,0,0.45)",
+                        boxShadow: "0 3px #331c21, 0 0 12px #ffb83366",
                         cursor: "pointer",
                         whiteSpace: "nowrap",
                       }}
@@ -3050,7 +2988,7 @@ export default function SushiGame({
                     boxShadow: "0 4px 16px rgba(245,158,11,0.58)",
                   }}
                 >
-                  ★★★ OMAKASE CRITIQUE · 5× ¥ &amp; XP
+                  ★★★ OMAKASE · COURSE {currentOrder.omakaseStep + 1}/3
                 </div>
               )}
 
@@ -3058,10 +2996,11 @@ export default function SushiGame({
               <AnimatePresence>
                 {milestoneBanner && status === "playing" && (
                   <div
-                    key={milestoneBanner}
+                    key={milestoneBanner} role="status"
                     style={{
                       position: "absolute",
-                      top: currentOrder?.isOmakase || lastOrderActive ? "74px" : "48px",
+                      top: currentOrder?.isOmakase || lastOrderActive ? "74px" : "52px",
+                      bottom: "auto",
                       left: "10px",
                       right: "10px",
                       display: "flex",
@@ -3076,18 +3015,22 @@ export default function SushiGame({
                       exit={{ opacity: 0, y: -8, scale: 0.92 }}
                       transition={{ type: "spring", stiffness: 420, damping: 24 }}
                       style={{
-                        padding: "4px 12px",
-                        borderRadius: "999px",
-                        background: "linear-gradient(90deg, rgba(245,158,11,0.95), rgba(225,29,72,0.95))",
-                        border: "1.5px solid #fef08a",
-                        color: "#ffffff",
+                        padding: "5px 14px",
+                        borderRadius: "5px",
+                        background: "#48202a",
+                        border: "2px solid #efa450",
+                        color: "#ffe8b8",
                         fontSize: "11px",
                         fontWeight: 900,
                         letterSpacing: "0.03em",
-                        whiteSpace: "nowrap",
+                        maxWidth: "100%", textAlign: "center",
                         boxShadow: "0 6px 18px rgba(0,0,0,0.45)",
                       }}
                     >
+                      {milestoneBanner.startsWith("Lv.") && leveledUpTo && (
+
+                        <PixelArt className={counter.unlock} actor="chef" level={getChefPortraitForLevel(leveledUpTo.level).tier} mood="hit" />
+                      )}
                       {milestoneBanner}
                     </motion.div>
                   </div>
@@ -3114,12 +3057,22 @@ export default function SushiGame({
                     boxShadow: "0 4px 12px rgba(225,29,72,0.5)",
                   }}
                 >
-                  LAST ORDER · 2× XP!
+                  LAST ORDER · +25% XP
                 </div>
               )}
 
-              {/* Top Floating HUD Bar (with live Type / Voice Mid-Game Switcher!) */}
-              <div
+              {!isDesktop && !isSideSplit && feedback && status === "playing" && (
+                <button type="button" className={counter.lastDish} data-miss={feedback.kind === "miss"}
+                  onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}>
+                  <Volume2 size={13} />
+                  <strong>{feedback.word} · {feedback.reading}</strong>
+                  <span>{feedback.meaning}</span>
+                  {feedback.xp && <strong>+{feedback.xp} XP</strong>}
+                </button>
+              )}
+
+              {/* Shift status and mode controls */}
+              <div className={atCounter ? counter.hud : undefined}
                 style={{
                   position: "absolute",
                   top: "max(8px, env(safe-area-inset-top))",
@@ -3183,6 +3136,12 @@ export default function SushiGame({
                   </span>
                 </div>
 
+                {atCounter && (
+                  <div className={counter.rank} title={rankInfo.next ? xpToNext + " XP to next level" : "Max rank"}>
+                    <strong>Lv.{rankInfo.current.level} · {rankInfo.current.title}</strong>
+                    <div><i style={{width: rankInfo.progress + "%"}} /></div>
+                  </div>
+                )}
                 {/* Clean 2-Button Controls: Mid-Game Type ↔ Voice + Unified Sound */}
                 <div style={{ display: "flex", gap: "5px" }}>
                   <button
@@ -3227,8 +3186,8 @@ export default function SushiGame({
                 </div>
               </div>
 
-              {/* LABELED FEVER GAUGE ALONG BOTTOM OF STAGE (Clear what the bar does!) */}
-              <div
+              {/* Fever gauge */}
+              <div className={atCounter ? counter.fever : undefined}
                 style={{
                   position: "absolute",
                   bottom: 0,
@@ -3255,7 +3214,7 @@ export default function SushiGame({
                   }}
                 >
                   <Flame size={11} fill="currentColor" />
-                  {feverActive ? "FEVER 2× PAY & XP!" : "FEVER"}
+                  {feverActive ? "FEVER · +40% ¥ · +35% XP" : "FEVER"}
                 </span>
                 <div style={{ flex: 1, height: "6px", borderRadius: "999px", background: "rgba(255,255,255,0.16)", overflow: "hidden" }}>
                   <div
@@ -3270,13 +3229,13 @@ export default function SushiGame({
                   />
                 </div>
                 <span style={{ fontSize: "10px", fontWeight: 800, color: "#e2e8f0", fontVariantNumeric: "tabular-nums" }}>
-                  {feverActive ? "2×" : `${Math.min(100, Math.round(feverGauge))}%`}
+                  {feverActive ? "★" : `${Math.min(100, Math.round(feverGauge))}%`}
                 </span>
               </div>
             </div>
 
-            {/* REGION 2: UNIFIED LOWER COMMAND DESK (Directly below the Sushi Bar on Desktop — zero eye travel!) */}
-            <div
+            {/* Shift progress, review feedback and controls */}
+            <div className={atCounter ? counter.dock : undefined}
               style={{
                 flex: isSideSplit ? "1 1 0%" : "0 0 auto",
                 background: "linear-gradient(180deg, #211520 0%, #120c14 100%)",
@@ -3301,9 +3260,61 @@ export default function SushiGame({
                   gap: isDesktop ? "10px" : isKeyboardCompact ? "6px" : "8px",
                 }}
               >
-              {status === "playing" ? (
+              {atCounter && currentOrder ? (
+                <div className={counter.console}>
+                  <form className={counter.order} onSubmit={handleSubmit} data-vip={currentOrder.isVip}
+                    onClick={() => inputRef.current?.focus()}>
+                    <div className={counter.paper} data-mood={mood} key={currentOrder.id} data-hit={portraitEating}>
+                      <PixelArt actor={customer} mood={mood} aria-label={currentOrder.character?.name} className={counter.portrait} />
+                      <div className={counter.prompt}>
+                        <small>
+                          {currentOrder.character?.jpName}
+                          {currentOrder.isOmakase ? " · Omakase " + (currentOrder.omakaseStep + 1) + "/3" : currentOrder.isVip ? " · VIP" : ""}
+                          {currentOrder.retry && " · Retry"}
+                        </small>
+                        <strong lang="ja" style={{fontSize: Math.min(39, 202 / currentOrder.word.length)}}>{currentOrder.word}</strong>
+                      </div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={orderSushiSrc} alt="" className={counter.dish} />
+                      <i style={{width: orderProgress + "%", background: orderProgress < 32 ? "#d74336" : "#38947f"}} />
+                    </div>
+                    <div className={counter.entry} data-mood={mood}>
+                      {readingField}
+                      <button type="button" onClick={() => handleSpoil(currentOrder)} title="Pass word (Tab)" aria-label="Pass word">
+                        <SkipForward size={16} /> Tab
+                      </button>
+                    </div>
+                  </form>
+                  <div className={counter.side} onMouseDown={e => e.preventDefault()}>
+                    <button type="button" className={counter.review} aria-live="polite" data-kind={hintRevealed ? "hint" : feedback?.kind}
+                      disabled={!feedback && !hintRevealed}
+                      onClick={() => void speakCharacterLine(hintRevealed ? currentOrder.word : feedback.word, "word", { muted: false })}>
+                      <small>{hintRevealed ? "Hint" : !feedback ? "How to play" : feedback.kind === "miss" ? "Try again soon" : feedback.study || "Last served"}
+                        {feedback && !hintRevealed && feedback.xp && <span> +{feedback.xp} XP</span>}
+                      </small>
+                      {hintRevealed || feedback ? (
+                        <>
+                          <strong>{hintRevealed ? currentOrder.reading : feedback.word + " · " + feedback.reading} <Volume2 size={14} /></strong>
+                          <span>{hintRevealed ? currentOrder.meaning : feedback.meaning}</span>
+                        </>
+                      ) : (
+                        <><strong>Read the kanji</strong><span>Correct readings serve automatically.</span></>
+                      )}
+                    </button>
+                    <div className={counter.boosts}>
+                      <button type="button" onClick={useTeaBoost} disabled={!boostStock.tea} title="Refill patience"><kbd>1</kbd> Tea ×{boostStock.tea}</button>
+                      <button type="button" onClick={useWasabiBoost} disabled={!boostStock.wasabi} title="Extra pay on three plates"><kbd>2</kbd> Wasabi ×{boostStock.wasabi}</button>
+                      <button type="button" onClick={useHintBoost} disabled={!boostStock.hint || hintRevealed}><kbd>3</kbd> Hint ×{boostStock.hint}</button>
+                    </div>
+                  </div>
+                  <div className={counter.keys}>
+                    <span>Space · {counterBonus ? "Ring bell" : "Replay"}</span>
+                    <span>Esc · Exit</span>
+                    <button type="button" onClick={() => setUseSystemKeyboard(false)}>Flick pad</button>
+                  </div>
+                </div>
+              ) : status === "playing" ? (
                 <>
-                  {/* ROW 1 ON DESKTOP: ORDER CARD + FIXED-SLOT FEEDBACK SIDE-BY-SIDE (ZERO LAYOUT JUMP!) */}
                   <div
                     style={
                       isDesktop
@@ -3316,12 +3327,12 @@ export default function SushiGame({
                         : { display: "grid", gap: isKeyboardCompact ? "6px" : "8px" }
                     }
                   >
-                  {/* FULL-WIDTH ORDER CARD: CUSTOMER PORTRAIT (LEFT) · KANJI WORD (CENTER) · SUSHI DISH (RIGHT) */}
+                  {/* Touch and voice keep their inline order card. */}
                   {currentOrder && (
                     <motion.div
                       key={currentOrder.id}
                       initial={{ scale: 0.96, opacity: 0 }}
-                      animate={{ scale: servingBeat ? 0.97 : 1, opacity: servingBeat ? 0.55 : 1 }}
+                      animate={{ scale: servingBeat ? 0.97 : 1, opacity: 1 }}
                       transition={{ duration: 0.15 }}
                       style={{
                         width: "100%",
@@ -3413,10 +3424,8 @@ export default function SushiGame({
                               placeItems: "center",
                             }}
                           >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={portraitSrc}
-                              alt={currentOrder.character?.name || "Customer"}
+                            <PixelArt actor={customer} mood={mood}
+                              aria-label={currentOrder.character?.name || "Customer"}
                               style={{ ...PIXEL_IMG_STYLE, width: "54px", height: "54px", objectFit: "contain" }}
                             />
                           </motion.div>
@@ -3432,15 +3441,15 @@ export default function SushiGame({
                             {currentOrder.isVip && <PixelVipCrownIcon size={13} />}
                             <span>{currentOrder.character?.jpName}</span>
                             {currentOrder.isOmakase ? (
-                              <span>· 5× CRITIQUE</span>
+                              <span>· COURSE {currentOrder.omakaseStep + 1}/3</span>
                             ) : currentOrder.isVip ? (
-                              <span>· VIP 3×</span>
+                              <span>· VIP</span>
                             ) : null}
                           </div>
                           <div style={{ fontSize: isDesktop ? "38px" : "30px", fontWeight: 900, letterSpacing: "0.05em", lineHeight: 1.12, wordBreak: "keep-all", color: currentOrder.isOmakase ? "#fef08a" : "inherit" }}>
                             {currentOrder.word}
                           </div>
-                          {hintRevealed && (
+                          {(hintRevealed || (servingBeat && isDesktop)) && (
                             <div style={{ fontSize: "12px", fontWeight: 800, color: currentOrder.isOmakase ? "#fda4af" : "#e11d48", marginTop: "2px" }}>
                               {currentOrder.reading} — {currentOrder.meaning}
                             </div>
@@ -3489,11 +3498,12 @@ export default function SushiGame({
                   )}
 
                   {/* CENTERED WORD DETAILS FEEDBACK PILL (Fixed side slot on Desktop for zero layout jitter!) */}
-                  {feedback ? (
+                  {feedback && (isDesktop || isSideSplit) ? (
                     <div
                       style={{
                         position: "relative",
-                        padding: isDesktop ? "10px 44px 10px 14px" : "7px 42px",
+                        padding: isDesktop ? "6px 44px 6px 14px" : "7px 42px",
+                        overflowY: "auto",
                         borderRadius: isDesktop ? "16px" : "12px",
                         background:
                           feedback.kind === "hit" ? "rgba(16,185,129,0.18)" : "rgba(225,29,72,0.22)",
@@ -3525,11 +3535,11 @@ export default function SushiGame({
                         ) : null}
                         {feedback.kind === "hit" && feedback.xp ? (
                           <span style={{ fontSize: "11px", fontWeight: 800, marginLeft: "6px", color: "#fde047" }}>
-                            +{feedback.xp} XP
+                            {feedback.study && feedback.study + " · "}+{feedback.xp} XP
                           </span>
                         ) : null}
                       </div>
-                      <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#f8fafc", lineHeight: 1.3 }}>
+                      <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#f8fafc", lineHeight: 1.3, flexShrink: 0 }}>
                         {feedback.meaning}
                         {feedback.kind === "miss" && feedback.heard ? (
                           <span style={{ color: "#fda4af", marginLeft: "6px" }}>· heard &ldquo;{feedback.heard}&rdquo;</span>
@@ -3578,7 +3588,7 @@ export default function SushiGame({
                         LAST DISH SERVED
                       </div>
                       <div style={{ fontSize: "12px", fontWeight: 600, lineHeight: 1.35 }}>
-                        Type the Kanji reading below — auto-serves the instant it matches!
+                        Read the kanji to serve. Missed words come back for another try.
                       </div>
                     </div>
                   ) : null}
@@ -3628,7 +3638,7 @@ export default function SushiGame({
                         cursor: "pointer",
                       }}
                     >
-                      <Zap size={12} /> 2× Pay ({boostStock.wasabi})
+                      <Zap size={12} /> 1.5× Pay ({boostStock.wasabi})
                       {isDesktop && <span className={styles.kbdHint}>2</span>}
                     </button>
                     <button
@@ -3660,36 +3670,8 @@ export default function SushiGame({
                   {inputMode === "type" ? (
                     useSystemKeyboard ? (
                       <div style={{ display: "grid", gap: "8px" }}>
-                        <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px", alignItems: "stretch" }}>
-                          <input
-                            key={currentOrder?.id || "inp"}
-                            ref={inputRef}
-                            type="text"
-                            autoFocus
-                            value={inputValue}
-                            onChange={handleInputChange}
-                            onCompositionStart={handleCompositionStart}
-                            onCompositionEnd={handleCompositionEnd}
-                            placeholder={isDesktop ? "Type romaji or かな… (auto-serves)" : "Type romaji or かな…"}
-                            autoComplete="off"
-                            autoCorrect="off"
-                            autoCapitalize="off"
-                            spellCheck={false}
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              padding: isDesktop ? "12px 16px" : "11px 14px",
-                              borderRadius: "14px",
-                              border: "2px solid rgba(251,191,36,0.7)",
-                              background: "rgba(255,255,255,0.1)",
-                              color: "#ffffff",
-                              fontSize: isDesktop ? "22px" : "19px",
-                              fontWeight: 800,
-                              textAlign: "center",
-                              outline: "none",
-                              boxShadow: isDesktop ? "0 0 0 4px rgba(251,191,36,0.12)" : "none",
-                            }}
-                          />
+                        <form onSubmit={handleSubmit} style={{ display: "flex", gap: "7px", justifyContent: "center", minHeight: "38px", alignItems: "stretch" }}>
+                          {readingField}
                           {!isDesktop && (
                             <button
                               type="button"
@@ -3733,119 +3715,7 @@ export default function SushiGame({
                             {isDesktop && <span className={styles.kbdHint}>Tab</span>}
                           </button>
 
-                          {isDesktop && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={boostStock.tea <= 0}
-                                onClick={useTeaBoost}
-                                title="+Time boost (Key 1)"
-                                style={{
-                                  padding: "0 11px",
-                                  borderRadius: "14px",
-                                  border: "1px solid rgba(52,211,153,0.35)",
-                                  background: "rgba(16,185,129,0.16)",
-                                  color: "#6ee7b7",
-                                  fontSize: "12px",
-                                  fontWeight: 800,
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "5px",
-                                  opacity: boostStock.tea > 0 ? 1 : 0.3,
-                                  cursor: "pointer",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                <Coffee size={13} /> {boostStock.tea}
-                                <span className={styles.kbdHint}>1</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={boostStock.wasabi <= 0}
-                                onClick={useWasabiBoost}
-                                title="2x Pay boost (Key 2)"
-                                style={{
-                                  padding: "0 11px",
-                                  borderRadius: "14px",
-                                  border: "1px solid rgba(251,191,36,0.35)",
-                                  background: "rgba(245,158,11,0.18)",
-                                  color: "#fde047",
-                                  fontSize: "12px",
-                                  fontWeight: 800,
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "5px",
-                                  opacity: boostStock.wasabi > 0 ? 1 : 0.3,
-                                  cursor: "pointer",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                <Zap size={13} /> {boostStock.wasabi}
-                                <span className={styles.kbdHint}>2</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={boostStock.hint <= 0 || hintRevealed}
-                                onClick={useHintBoost}
-                                title="Reveal Hint (Key 3)"
-                                style={{
-                                  padding: "0 11px",
-                                  borderRadius: "14px",
-                                  border: "1px solid rgba(244,63,94,0.35)",
-                                  background: "rgba(225,29,72,0.18)",
-                                  color: "#fda4af",
-                                  fontSize: "12px",
-                                  fontWeight: 800,
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "5px",
-                                  opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.3,
-                                  cursor: "pointer",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                <Lightbulb size={13} /> {boostStock.hint}
-                                <span className={styles.kbdHint}>3</span>
-                              </button>
-                            </>
-                          )}
                         </form>
-                        {isDesktop && (
-                          <div
-                            style={{
-                              display: "flex",
-                              flexWrap: "wrap",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              gap: "8px",
-                              fontSize: "11px",
-                              color: "rgba(226,232,240,0.68)",
-                              fontWeight: 600,
-                            }}
-                          >
-                            <span>Romaji or Japanese IME · auto-serves</span>
-                            <span>·</span>
-                            <span><span className={styles.kbdHint}>Space</span> Bell / Audio</span>
-                            <span>·</span>
-                            <span><span className={styles.kbdHint}>Esc</span> Exit</span>
-                            <button
-                              type="button"
-                              onClick={() => setUseSystemKeyboard(false)}
-                              style={{
-                                border: "none",
-                                background: "transparent",
-                                color: "#fde047",
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                padding: "0 2px",
-                                textDecoration: "underline",
-                              }}
-                            >
-                              Flick pad
-                            </button>
-                          </div>
-                        )}
                       </div>
                     ) : (
                       <div style={{ display: "grid", gap: "6px" }}>
@@ -3869,10 +3739,10 @@ export default function SushiGame({
                               fontSize: "20px",
                               fontWeight: 900,
                               letterSpacing: "0.06em",
-                              color: inputValue ? "#ffffff" : "rgba(255,255,255,0.38)",
+                              color: servingBeat ? "#fde68a" : inputValue ? "#ffffff" : "rgba(255,255,255,0.38)",
                             }}
                           >
-                            {inputValue || "フリックで入力…"}
+                            {servingBeat ? currentOrder?.reading : inputValue || "フリックで入力…"}
                           </div>
                           <button
                             type="button"
@@ -4039,24 +3909,21 @@ export default function SushiGame({
                         gap: "10px",
                       }}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={getChefPortraitForLevel(leveledUpTo.level).src}
-                        alt={leveledUpTo.title}
-                        onError={(e) => {
-                          e.currentTarget.src = "/sprites/kaiten/chef-idle.png";
-                        }}
+                      <PixelArt actor="chef" level={getChefPortraitForLevel(leveledUpTo.level).tier}
+                        aria-label={leveledUpTo.title}
+
                         style={{ ...PIXEL_IMG_STYLE, width: "44px", height: "44px", borderRadius: "10px" }}
                       />
                       <div style={{ fontWeight: 900, fontSize: "14px" }}>
                         LEVEL UP! Lv.{leveledUpTo.level} {leveledUpTo.title} ({leveledUpTo.jp})
+                        {leveledUpTo.unlocks.length > 0 && <div>{leveledUpTo.unlocks.join(" · ")}</div>}
                       </div>
                     </motion.div>
                   )}
 
                   <div style={{ textAlign: "center", display: "grid", gap: "3px" }}>
                     <Trophy size={24} color="#fbbf24" style={{ margin: "0 auto" }} />
-                    <div style={{ fontSize: "22px", fontWeight: 900 }}>Shift Earned ¥{score.toLocaleString()}</div>
+                    <div style={{ fontSize: "22px", fontWeight: 900 }}>Shift Earned ¥{(score + runBonusYen).toLocaleString()}</div>
                     <div style={{ fontSize: "12.5px", color: "#cbd5e1", fontWeight: 700 }}>
                       +{runXp} XP · {accuracy}% accuracy · Best ×{bestCombo}
                     </div>
@@ -4097,7 +3964,7 @@ export default function SushiGame({
                           }}
                         >
                           <span>
-                            <strong>{m.word}</strong> ({m.reading}) — {m.meaning}
+                            {m.recovered && <span style={{color:"#6ee7b7"}}>✓ Recovered · </span>}<strong>{m.word}</strong> ({m.reading}) — {m.meaning}
                           </span>
                           <Volume2 size={14} color="#fda4af" />
                         </button>
@@ -4160,7 +4027,7 @@ export default function SushiGame({
           >
             <motion.div
               key="shop-sheet"
-              className={styles.sheet}
+              className={styles.sheet + " " + counter.workshop}
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
@@ -4199,10 +4066,8 @@ export default function SushiGame({
                             overflow: "hidden",
                           }}
                         >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={upg.sprite}
-                            alt={upg.name}
+                          <PixelArt item={upg.key} level={lv}
+                            aria-label={upg.name}
                             style={{ ...PIXEL_IMG_STYLE, width: "38px", height: "38px", objectFit: "contain" }}
                           />
                         </div>
@@ -4245,6 +4110,7 @@ export default function SushiGame({
           </motion.div>
         )}
       </AnimatePresence>
+      {evolution && <Evolution key={evolution.name + evolution.to} change={evolution} />}
     </>
   );
 }

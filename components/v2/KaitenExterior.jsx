@@ -1,5 +1,9 @@
 "use client";
 
+import counter from "./KaitenCounter.module.css";
+import { chefFrame, diner, gear, garland, prop, metals, storefront } from "./kaitenArt.mjs";
+import { getChefPortraitForLevel } from "@/data/kaitenVocab";
+
 import { useEffect, useRef, useState } from "react";
 import { hapticTap } from "@/lib/haptics";
 
@@ -11,7 +15,6 @@ import { hapticTap } from "@/lib/haptics";
 
 const LOGICAL_W = 224;
 const LOGICAL_H = 192;
-const FRAME_SIZE = 48;
 
 const DOOR_X = 72;
 const DOOR_Y = 131;
@@ -97,13 +100,14 @@ export default function KaitenExterior({
   chefLevel = 1,
   upgrades = {},
   sfxOff = false,
+  practice = [],
   onEnterRestaurant = null,
 }) {
   const canvasRef = useRef(null);
   const modeRef = useRef(forceMode);
   const seasonRef = useRef(forceSeason || getCurrentSeason());
   const openingRef = useRef(opening);
-  const metaRef = useRef({ chefLevel, upgrades, sfxOff });
+  const metaRef = useRef({ chefLevel, upgrades, sfxOff, practice });
   const simRef = useRef(null);
   const [bubbles, setBubbles] = useState([]);
 
@@ -120,8 +124,8 @@ export default function KaitenExterior({
   }, [opening]);
 
   useEffect(() => {
-    metaRef.current = { chefLevel, upgrades, sfxOff };
-  }, [chefLevel, upgrades, sfxOff]);
+    metaRef.current = { chefLevel, upgrades, sfxOff, practice };
+  }, [chefLevel, upgrades, sfxOff, practice]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -139,31 +143,18 @@ export default function KaitenExterior({
         autumn: { day: null, night: null },
         winter: { day: null, night: null },
       },
-      neonSign: null,
-      shopCat: null,
-      shopKettle: null,
-      shopKnife: null,
       cyclist: null,
-      chars: {},
     };
 
     Promise.all([
-      loadImage("/sprites/kaiten/exterior-day.png").then((i) => { imgs.seasons.summer.day = i; }),
-      loadImage("/sprites/kaiten/exterior-night.png").then((i) => { imgs.seasons.summer.night = i; }),
-      loadImage("/sprites/kaiten/exterior-spring-day.png").then((i) => { imgs.seasons.spring.day = i; }),
-      loadImage("/sprites/kaiten/exterior-spring-night.png").then((i) => { imgs.seasons.spring.night = i; }),
-      loadImage("/sprites/kaiten/exterior-autumn-day.png").then((i) => { imgs.seasons.autumn.day = i; }),
-      loadImage("/sprites/kaiten/exterior-autumn-night.png").then((i) => { imgs.seasons.autumn.night = i; }),
-      loadImage("/sprites/kaiten/exterior-winter-day.png").then((i) => { imgs.seasons.winter.day = i; }),
-      loadImage("/sprites/kaiten/exterior-winter-night.png").then((i) => { imgs.seasons.winter.night = i; }),
-      loadImage("/sprites/kaiten/upgrade-neon-sign.png").then((i) => { imgs.neonSign = i; }),
-      loadImage("/sprites/kaiten/shop-cat.png").then((i) => { imgs.shopCat = i; }),
-      loadImage("/sprites/kaiten/shop-kettle.png").then((i) => { imgs.shopKettle = i; }),
-      loadImage("/sprites/kaiten/shop-knife.png").then((i) => { imgs.shopKnife = i; }),
+      ...["spring", "autumn"].flatMap(season =>
+        ["day", "night"].map(mode => loadImage(`/sprites/kaiten/atelier/${season}-${mode}.png`)
+          .then(image => { imgs.seasons[season][mode] = image; }))),
+      loadImage("/sprites/kaiten/atelier/outside-day.png").then((i) => { imgs.seasons.summer.day = i; }),
+      loadImage("/sprites/kaiten/atelier/outside-night.png").then((i) => { imgs.seasons.summer.night = i; }),
+      loadImage("/sprites/kaiten/atelier/winter-day.png").then((i) => { imgs.seasons.winter.day = i; }),
+      loadImage("/sprites/kaiten/atelier/winter-night.png").then((i) => { imgs.seasons.winter.night = i; }),
       loadImage("/sprites/kaiten/chibi/cyclist-bike.png").then((i) => { imgs.cyclist = i; }),
-      ...CHAR_IDS.map((id) =>
-        loadImage(`/sprites/kaiten/chibi/${id}-sheet.png`).then((i) => { imgs.chars[id] = i; }),
-      ),
     ]).catch(() => {});
 
     const particles = Array.from({ length: 24 }, (_, i) => ({
@@ -180,6 +171,8 @@ export default function KaitenExterior({
       { x: 140, y: 8, life: 0.9 },
     ];
 
+    let practiceIndex = 0;
+    const inside = [];
     let walkerSeq = 1;
     const walkers = [
       {
@@ -346,8 +339,15 @@ export default function KaitenExterior({
       const night = modeRef.current ? modeRef.current === "night" : isNightTime();
       const season = seasonRef.current || getCurrentSeason();
 
+      // Give diners a little time inside, then let them walk back into the street.
+      if (inside.length && inside[0].until <= time && walkers.length < 4 &&
+          !walkers.some(w => Math.abs(w.x - DOOR_CENTER_X) < 20)) {
+        const diner = inside.shift();
+        walkers.push({ ...diner, state: "exiting", alpha: 0, y: 168, x: DOOR_CENTER_X,
+          dir: Math.random() < 0.5 ? -1 : 1, bubble: "", walkTimer: 0 });
+      }
       const guestAtDoor = walkers.some(
-        (w) => w.state === "entering" || (w.state === "walkIn" && Math.abs(w.x - DOOR_CENTER_X) < 16),
+        (w) => w.state === "exiting" || w.state === "entering" || (w.state === "walkIn" && Math.abs(w.x - DOOR_CENTER_X) < 16),
       );
       if (openingRef.current || guestAtDoor) {
         doorOpenAmt = Math.min(1, doorOpenAmt + dt * (openingRef.current ? 4.4 : 2.9));
@@ -356,13 +356,13 @@ export default function KaitenExterior({
       }
 
       spawnCooldown -= dt;
-      if (spawnCooldown <= 0 && walkers.length < 4) {
+      if (spawnCooldown <= 0 && walkers.length < 4 && walkers.length + inside.length < CHAR_IDS.length) {
         spawnCooldown = 2.8 + Math.random() * 2.4;
         const fromLeft = Math.random() > 0.5;
         const roll = Math.random();
         let state = "stroll";
         let targetX = DOOR_CENTER_X;
-        if (roll < 0.3) {
+        if (roll < 0.3 && !walkers.some(w => w.state === "toMenu" || w.state === "readMenu")) {
           state = "toMenu";
           targetX = MENU_SPOT.x + (Math.random() - 0.5) * 4;
         } else if (roll < 0.56) {
@@ -377,7 +377,7 @@ export default function KaitenExterior({
         }
         walkers.push({
           id: walkerSeq++,
-          charId: pick(CHAR_IDS),
+          charId: pick(CHAR_IDS.filter(id => !walkers.some(w => w.charId === id) && !inside.some(w => w.charId === id))),
           x: fromLeft ? -14 : LOGICAL_W + 14,
           y: 179 + Math.random() * 6,
           state,
@@ -428,9 +428,11 @@ export default function KaitenExterior({
             w.x += w.dir * 27 * dt;
           } else if (w.state === "toMenu") {
             w.state = "readMenu";
-            w.pauseTimer = 2.7;
-            w.bubble = pick(MENU_LINES);
-            w.bubbleTimer = 2.5;
+            const cards = metaRef.current.practice;
+            w.card = cards.length ? cards[practiceIndex++ % cards.length] : null;
+            w.pauseTimer = w.card ? 4.6 : 2.7;
+            w.bubble = w.card ? w.card.word + "…？" : pick(MENU_LINES);
+            w.bubbleTimer = w.pauseTimer - 0.2;
           } else if (w.state === "toVending") {
             w.state = "useVending";
             w.pauseTimer = 2.6;
@@ -472,6 +474,11 @@ export default function KaitenExterior({
             });
           }
         } else if (w.state === "readMenu") {
+          if (w.card && w.pauseTimer <= 2.4) {
+            w.bubble = w.card.word + " · " + w.card.reading;
+            w.hopTimer = 0.45;
+            w.card = null;
+          }
           w.pauseTimer -= dt;
           if (w.pauseTimer <= 0) {
             if (Math.random() < 0.72) {
@@ -506,7 +513,20 @@ export default function KaitenExterior({
           w.walkTimer += dt * 6.5;
           w.y -= 17 * dt;
           w.alpha -= dt * 1.45;
-          if (w.alpha <= 0) walkers.splice(i, 1);
+          if (w.alpha <= 0) {
+            inside.push({ charId: w.charId, id: w.id, until: time + 8 + Math.random() * 4 });
+            walkers.splice(i, 1);
+          }
+        } else if (w.state === "exiting") {
+          w.walkTimer += dt * 6;
+          w.alpha = Math.min(1, w.alpha + dt * 1.6);
+          w.y += dt * 16;
+          if (w.y >= 181) {
+            w.state = "stroll";
+            w.bubble = "ごちそうさま！";
+            w.bubbleTimer = 1.9;
+            w.hopTimer = 0.45;
+          }
         } else {
           w.walkTimer += dt * 6.2;
           w.x += (w.dir || -1) * 24 * dt;
@@ -525,7 +545,7 @@ export default function KaitenExterior({
           .map((w) => ({
             id: w.id,
             text: w.bubble,
-            leftPct: Math.max(16, Math.min(84, Math.round((w.x / LOGICAL_W) * 1000) / 10)),
+            leftPct: Math.max(22, Math.min(78, Math.round((w.x / LOGICAL_W) * 1000) / 10)),
             topPct: Math.max(12, Math.min(78, Math.round(((w.y - 34) / LOGICAL_H) * 1000) / 10)),
           }));
         const extraDOM = fx.extraBubbles.slice(-2).map((eb) => ({
@@ -535,6 +555,15 @@ export default function KaitenExterior({
           topPct: Math.max(12, Math.min(78, Math.round((eb.y / LOGICAL_H) * 1000) / 10)),
         }));
         const activeBubbles = [...walkerBubbles, ...extraDOM].slice(-3);
+        for (let i = 1; i < activeBubbles.length; i++) {
+          const bubble = activeBubbles[i];
+          for (let j = i - 1; j >= 0; j--) {
+            const other = activeBubbles[j];
+            if (Math.abs(other.leftPct - bubble.leftPct) < 36) {
+              bubble.topPct = Math.min(bubble.topPct, other.topPct - 11);
+            }
+          }
+        }
         const nextKey = activeBubbles.map((b) => `${b.id}:${b.text}:${b.leftPct}:${b.topPct}`).join("|");
         if (nextKey !== lastBubbleKey) {
           lastBubbleKey = nextKey;
@@ -571,6 +600,7 @@ export default function KaitenExterior({
       }
 
       // ===== RENDER =====
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
       ctx.imageSmoothingEnabled = false;
       const seasonPack = imgs.seasons[season] || imgs.seasons.summer;
       const bg = night
@@ -622,6 +652,11 @@ export default function KaitenExterior({
 
         ctx.fillStyle = "rgba(254, 240, 138, 0.35)";
         ctx.fillRect(DOOR_X + 10, DOOR_Y + 4, DOOR_W - 20, 10);
+        ctx.save();
+        ctx.translate(DOOR_CENTER_X, DOOR_Y + 24);
+        ctx.scale(.55,.55);
+        chefFrame(ctx,0,0,time,getChefPortraitForLevel(lv).tier,upg?.knife || 0,"chopping",time*8,0);
+        ctx.restore();
         ctx.fillStyle = "#d99b52";
         ctx.fillRect(DOOR_X + 4, DOOR_Y + 24, DOOR_W - 8, 4);
         ctx.fillStyle = "#78350f";
@@ -668,14 +703,7 @@ export default function KaitenExterior({
         ctx.fillRect(DOOR_X - 24, DOOR_Y + DOOR_H - 6, DOOR_W + 48, 30);
       }
 
-      if (bg) {
-        const rustle = Math.round(Math.sin(time * 2.6) * (doorOpenAmt > 0.2 ? 2 : 1));
-        if (rustle !== 0) {
-          const sx = bg.width / LOGICAL_W;
-          const sy = bg.height / LOGICAL_H;
-          ctx.drawImage(bg, 70 * sx, 125 * sy, 62 * sx, 7 * sy, 70 + rustle, 125, 62, 7);
-        }
-      }
+      if (bg) storefront(ctx, bg, time, doorOpenAmt, night);
 
       if (fx.vendingFlashTimer > 0) {
         const blink = Math.floor(time * 12) % 2 === 0;
@@ -701,19 +729,7 @@ export default function KaitenExterior({
       // ===== 6 DISTINCT VISUAL SHOP TIERS =====
       const shopTier = getShopTier(lv);
 
-      if (shopTier >= 2) {
-        for (let bx = 28; bx <= 186; bx += 12) {
-          ctx.fillStyle = (bx / 12) % 2 === 0 ? "#dc2626" : "#fef3c7";
-          ctx.fillRect(bx, 102, 7, 4);
-          ctx.fillRect(bx + 1, 106, 5, 2);
-          ctx.fillRect(bx + 2, 108, 3, 1);
-        }
-        for (let bx = 30; bx <= 192; bx += 12) {
-          const glow = 0.65 + Math.sin(time * 3.8 + bx) * 0.3;
-          ctx.fillStyle = `rgba(253, 224, 71, ${night ? glow : glow * 0.72})`;
-          ctx.fillRect(bx, 99, 3, 3);
-        }
-      }
+      if (shopTier >= 2) garland(ctx, 67, 101, 187, time);
 
       if (shopTier >= 3) {
         for (let tx = 74; tx <= 126; tx += 13) {
@@ -734,21 +750,14 @@ export default function KaitenExterior({
       }
 
       if (shopTier >= 5) {
-        for (const lx of [65, 133]) {
-          ctx.fillStyle = "#451a03";
-          ctx.fillRect(lx, 158, 5, 12);
-          ctx.fillStyle = "#fde68a";
-          ctx.fillRect(lx + 1, 160, 3, 5);
-          ctx.fillStyle = "#f59e0b";
-          ctx.fillRect(lx - 1, 157, 7, 2);
-        }
+        for (const lx of [66,135]) prop(ctx, 8, lx, 172, 17);
       }
 
       if (shopTier >= 6) {
-        ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(60, 14, 104, 2);
-        ctx.fillStyle = "#fef08a";
-        ctx.fillRect(68, 13, 88, 1);
+        for(let x=62; x<=162; x+=7) {
+          ctx.fillStyle = "#f9c56f";
+          ctx.fillRect(x, 13, 4, 1);
+        }
         for (let m = 0; m < 6; m += 1) {
           const mx = 42 + ((m * 31 + Math.floor(time * 9)) % 140);
           const my = 48 + Math.round(Math.sin(time * 2.5 + m) * 14);
@@ -772,24 +781,38 @@ export default function KaitenExterior({
 
       // ===== PURCHASED SHOP EQUIPMENT VISIBLE ON DISPLAY =====
       if (Number(upg?.belt || 0) > 0) {
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+        ctx.strokeStyle = metals[upg.belt];
         ctx.lineWidth = 1;
         ctx.strokeRect(43.5, 127.5, 22, 26);
       }
-      if (Number(upg?.knife || 0) > 0 && imgs.shopKnife) {
-        ctx.fillStyle = "#2b160c";
-        ctx.fillRect(133, 135, 12, 12);
-        ctx.drawImage(imgs.shopKnife, 133, 135, 12, 12);
+      if (Number(upg?.knife || 0) > 0) {
+        ctx.fillStyle = "#4a2021";
+        ctx.fillRect(133, 132, 17, 16);
+        ctx.strokeStyle = "#c17c42";
+        ctx.strokeRect(133.5, 132.5, 16, 15);
+        ctx.save();
+        ctx.translate(141, 140);
+        ctx.scale(.55,.55);
+        gear(ctx,0,0,"knife",upg.knife,time);
+        ctx.restore();
       }
-      if (Number(upg?.kettle || 0) > 0 && imgs.shopKettle) {
-        ctx.drawImage(imgs.shopKettle, 46, 156, 13, 13);
+      if (Number(upg?.kettle || 0) > 0) {
+        ctx.save();
+        ctx.translate(52, 162);
+        ctx.scale(.55,.55);
+        gear(ctx,0,0,"kettle",upg.kettle,time);
+        ctx.restore();
         const steamOff = Math.round((time * 8) % 6);
         ctx.fillStyle = "rgba(255,255,255,0.65)";
         ctx.fillRect(52, 155 - steamOff, 2, 2);
       }
-      if (Number(upg?.cat || 0) > 0 && imgs.shopCat) {
+      if (Number(upg?.cat || 0) > 0) {
         const bob = Math.sin(time * 4.2) > 0 ? -1 : 0;
-        ctx.drawImage(imgs.shopCat, 134, 153 + bob, 16, 16);
+        ctx.save();
+        ctx.translate(142, 161 + bob);
+        ctx.scale(.55,.55);
+        gear(ctx,0,0,"cat",upg.cat,time);
+        ctx.restore();
       }
 
       if (night) {
@@ -841,12 +864,9 @@ export default function KaitenExterior({
       // Draw Guests Walking, Checking Menu, Buying Drinks & Entering!
       const sortedWalkers = [...walkers].sort((a, b) => a.y - b.y);
       for (const w of sortedWalkers) {
-        const sheet = imgs.chars[w.charId];
-        if (!sheet) continue;
         const isPaused = w.greetTimer > 0 || w.state === "readMenu" || w.state === "useVending" || w.state === "petCat";
-        const col = isPaused ? 1 : Math.floor(w.walkTimer) % 4;
         let row = 1;
-        if (w.greetTimer > 0) row = 2; // Turn to face the player warmly when tapped!
+        if (w.state === "exiting" || w.greetTimer > 0) row = 2; // Turn to face the player warmly when tapped!
         else if (w.state === "entering" || w.state === "readMenu" || w.state === "useVending") row = 0;
         else if (w.state === "petCat") row = 1;
         else row = (w.dir || -1) > 0 ? 1 : 3;
@@ -859,17 +879,10 @@ export default function KaitenExterior({
         ctx.beginPath();
         ctx.ellipse(Math.round(w.x), Math.round(w.y - 1), 7, 2.6, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.drawImage(
-          sheet,
-          col * FRAME_SIZE,
-          row * FRAME_SIZE,
-          FRAME_SIZE,
-          FRAME_SIZE,
-          Math.round(w.x - 16),
-          Math.round(w.y - 31 - bob),
-          32,
-          32,
-        );
+        ctx.translate(Math.round(w.x), Math.round(w.y));
+        ctx.scale(.75,.75);
+        diner(ctx, {charId:w.charId, state:"entering", x:0, y:0, dirRow:row,
+          walkTimer:isPaused ? 0 : w.walkTimer}, Math.round(bob), 0, 0, time);
         ctx.restore();
       }
 
@@ -952,8 +965,8 @@ export default function KaitenExterior({
     >
       <canvas
         ref={canvasRef}
-        width={LOGICAL_W}
-        height={LOGICAL_H}
+        width={LOGICAL_W * 2}
+        height={LOGICAL_H * 2}
         style={{
           width: "100%",
           height: "100%",
@@ -967,15 +980,17 @@ export default function KaitenExterior({
       {/* Crisp 2x Pixel-Art `回転ことば` Kanban Signboard Overlay (exact pixel-locked coordinates on balcony fascia, Tier 1 -> Tier 6!) */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={`/sprites/kaiten/sign-tier${currentShopTier}.png`}
+        key={currentShopTier}
+        className={counter.kanban}
+        src={`/sprites/kaiten/atelier/sign${currentShopTier}.png`}
         alt="回転ことば"
         aria-hidden="true"
         style={{
           position: "absolute",
-          left: "31.7%",
-          top: "32.81%",
-          width: "36.61%",
-          height: "14.32%",
+          left: "31%",
+          top: "34.5%",
+          width: "38%",
+          height: "10%",
           imageRendering: "pixelated",
           pointerEvents: "none",
           userSelect: "none",
@@ -1001,7 +1016,7 @@ export default function KaitenExterior({
             fontSize: "10.5px",
             fontWeight: 800,
             lineHeight: 1.25,
-            whiteSpace: "nowrap",
+            maxWidth: "43%", textAlign: "center", overflowWrap: "anywhere",
             boxShadow: "0 3px 10px rgba(0, 0, 0, 0.28)",
             pointerEvents: "none",
             transition: "left 85ms linear, top 85ms linear",

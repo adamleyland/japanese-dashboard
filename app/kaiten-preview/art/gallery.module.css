@@ -1,0 +1,16 @@
+﻿.book { background:radial-gradient(ellipse at 35% 0,#482338,transparent 32%),#181322; color:#ffe2ae; font:600 15px/1.5 system-ui; padding:40px max(14px,calc((100vw - 1100px)/2)) 96px; height:100dvh; overflow:auto; }
+.book header { margin-bottom:25px; }
+.book small,.book a { color:#ffa778; letter-spacing:.12em; text-transform:uppercase; font-size:12px; }
+.book h1 { font-size:clamp(35px,6vw,65px); font-family:Georgia,serif; line-height:1; margin:10px 0; }
+.book h2 { font:700 30px Georgia,serif; margin:42px 0 18px; }
+.book h3 { margin:18px 0 4px; }
+.scenes,.grid,.gear { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); align-items:start; }
+.scenes { grid-template-columns:1fr 1.14fr; }
+.gear { grid-template-columns:repeat(auto-fit,minmax(65px,1fr)); gap:5px; }
+.book button,.grid article,.grid a { border:1px solid #784553; border-radius:8px; background:#312032; color:inherit; padding:8px; text-align:center; }
+.book button { cursor:pointer; text-transform:capitalize; font:700 13px system-ui; }
+.book button:hover,.book button[aria-pressed=true] { background:#773e36; border-color:#ffc171; }
+.buttons { display:flex; flex-wrap:wrap; gap:5px; margin:10px 0; }
+.book img,.gear canvas,.grid canvas { width:100%; display:block; image-rendering:pixelated; }
+.faces { display:grid; grid-template-columns:repeat(3,1fr); margin-block:12px; }
+@media(max-width:780px) { .scenes { grid-template-columns:1fr; } }
