@@ -2269,6 +2269,21 @@ export default function SushiGame({
   );
 
   const masteredCount = Object.keys(save?.mastered || {}).length;
+  const progress = useMemo(() => {
+    const words = new Set([
+      ...Object.keys(save?.fsrs || {}),
+      ...Object.keys(save?.mastered || {}),
+      ...Object.keys(save?.missed || {}),
+    ]);
+    let correct = 0;
+    let missed = 0;
+    for (const word of words) {
+      const card = save?.fsrs?.[word];
+      correct += Math.max(card?.reps || 0, save?.mastered?.[word] || 0);
+      missed += Math.max(card?.lapses || 0, save?.missed?.[word] || 0);
+    }
+    return { words: words.size, reviews: Math.max(correct, save?.totalServed || 0) + missed };
+  }, [save]);
   const missedWords = useMemo(
     () =>
       Object.entries(save?.missed || {})
@@ -2425,6 +2440,13 @@ export default function SushiGame({
         </div>
 
         <DailyBoard save={save?.dailyDate === getTodayIso() ? save : {}} />
+
+        {!circuitMode && (
+          <div role="group" aria-label="Lifetime Kaiten progress" className={counter.lifetimeProgress}>
+            <div><strong>{progress.reviews.toLocaleString()}</strong> Total reviews</div>
+            <div><strong>{progress.words.toLocaleString()}</strong> Words covered</div>
+          </div>
+        )}
 
         {/* Shift and input selection */}
         <div style={{ display: "grid", gridTemplateColumns: circuitMode ? "1fr" : "1fr 1fr", gap: "8px" }}>

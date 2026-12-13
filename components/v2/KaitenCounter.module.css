@@ -7,6 +7,15 @@
 }
 .lobby.lobby { display:grid; place-items:center; min-height:100dvh; padding:16px; }
 .lobby > div { width:min(100%,420px); }
+.lifetimeProgress {
+  display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); padding:9px 0;
+  background:var(--k-surface, #ffffff0a); border:1px solid var(--k-border-strong);
+  border-radius:12px; text-align:center; color:var(--k-text-muted); font-size:12px;
+}
+.lifetimeProgress > div + div { border-inline-start:1px solid var(--k-border-strong); }
+.lifetimeProgress strong {
+  display:block; color:var(--k-text, #f1f5f9); font-size:18px; font-variant-numeric:tabular-nums;
+}
 .lobby p { color:var(--k-text-muted); text-align:center; margin-top:15px; font-size:12px; }
 .logo { display:block; width:min(72%,264px); margin:0 auto 8px; image-rendering:pixelated; filter:drop-shadow(0 6px 0 #0e0919a8); }
 @media(max-height:760px) { .logo { width:166px } }
