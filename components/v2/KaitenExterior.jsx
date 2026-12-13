@@ -1,7 +1,7 @@
 "use client";
 
 import counter from "./KaitenCounter.module.css";
-import { chefFrame, diner, gear, garland, prop, metals, storefront } from "./kaitenArt.mjs";
+import { chefFrame, diner, gear, garland, prop, storefront } from "./kaitenArt.mjs";
 import { getChefPortraitForLevel } from "@/data/kaitenVocab";
 
 import { useEffect, useRef, useState } from "react";
@@ -780,11 +780,6 @@ export default function KaitenExterior({
       }
 
       // ===== PURCHASED SHOP EQUIPMENT VISIBLE ON DISPLAY =====
-      if (Number(upg?.belt || 0) > 0) {
-        ctx.strokeStyle = metals[upg.belt];
-        ctx.lineWidth = 1;
-        ctx.strokeRect(43.5, 127.5, 22, 26);
-      }
       if (Number(upg?.knife || 0) > 0) {
         ctx.fillStyle = "#4a2021";
         ctx.fillRect(133, 132, 17, 16);

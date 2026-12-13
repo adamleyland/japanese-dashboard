@@ -63,6 +63,7 @@ import {
   getRestaurantTierForLevel,
   sanitizeKaitenWordEntry,
 } from "@/data/kaitenVocab";
+import { playReading, preloadReading, readingIsPlaying, stopReading } from "@/lib/kaitenPronunciation.mjs";
 import { speakCharacterLine, stopCharacterVoice } from "@/lib/kaitenVoice";
 import {
   playBoostSfx,
@@ -296,6 +297,34 @@ const PIXEL_IMG_STYLE = {
   display: "block",
 };
 
+function AnswerBar({ feedback, desktop = false }) {
+  return (
+    <button
+      type="button"
+      className={counter.lastDish}
+      data-kind={feedback?.kind}
+      aria-live="polite"
+      disabled={!feedback}
+      onMouseDown={e => e.preventDefault()}
+      onClick={() => void playReading(feedback.reading)}
+    >
+      {feedback ? (
+        <>
+          <span className={counter.verdict}>{feedback.kind === "hit" ? "✓" : "✗"}</span>
+          <span className={counter.japanese} lang="ja">
+            <strong>{feedback.word}</strong>
+            {feedback.reading && feedback.reading !== feedback.word && <span>{feedback.reading}</span>}
+          </span>
+          <span className={counter.english}>{feedback.meaning}</span>
+          {desktop && feedback.xp > 0 && <small>+{feedback.xp} XP · {feedback.study || "Last served"}</small>}
+          {desktop && feedback.heard && <small>Heard “{feedback.heard}”</small>}
+          <Volume2 size={16} aria-hidden="true" />
+        </>
+      ) : "Read the kanji to serve"}
+    </button>
+  );
+}
+
 export default function SushiGame({
   userId,
   vocabDeck = [],
@@ -425,6 +454,17 @@ export default function SushiGame({
 
   // Feedback & Mic Recording (Hands-Free 3-Attempt Voice Mode)
   const [feedback, setFeedback] = useState(null);
+  const previousFeedback = useRef(null);
+  useEffect(() => {
+    if (status === "playing" && !sfxOff) void preloadReading(currentOrder?.reading);
+  }, [currentOrder?.reading, status, sfxOff]);
+
+  useEffect(() => {
+    if (feedback && feedback !== previousFeedback.current && !sfxOff) {
+      void playReading(feedback.reading, true);
+    }
+    previousFeedback.current = feedback;
+  }, [feedback, sfxOff]);
   const [milestoneBanner, setMilestoneBanner] = useState("");
   const [voiceState, setVoiceState] = useState("idle"); // "idle" | "recording" | "transcribing"
   const [voiceHeard, setVoiceHeard] = useState("");
@@ -752,6 +792,7 @@ export default function SushiGame({
       setBgmOff(next);
       if (next) {
         stopCharacterVoice();
+        stopReading();
         stopBakedVoices();
       } else if (status === "playing" && inputMode !== "voice") {
         startIzakayaBgm();
@@ -799,6 +840,7 @@ export default function SushiGame({
       if (nextMode === inputMode) return;
       if (nextMode === "voice") {
         stopCharacterVoice();
+        stopReading();
         stopBakedVoices();
         stopIzakayaBgm();
         setInputValue("");
@@ -975,6 +1017,7 @@ export default function SushiGame({
     setStatus("gameover");
     stopIzakayaBgm();
     stopCharacterVoice();
+    stopReading();
     stopBakedVoices();
     stopRecording(true);
     setBgmFever(false);
@@ -1025,7 +1068,7 @@ export default function SushiGame({
         word: order.word,
         reading: order.reading,
         meaning: order.meaning,
-        heard: customHeard,
+        heard: inputModeRef.current === "voice" && customHeard !== "Passed" ? customHeard : "",
       });
 
       persistSave((prev) => ({
@@ -1378,7 +1421,7 @@ export default function SushiGame({
     if (!order || statusRef.current !== "playing" || inputModeRef.current !== "voice" || servingBeatRef.current) {
       return "ignored";
     }
-    if (performance.now() < orderReadyAtRef.current) {
+    if (readingIsPlaying() || performance.now() < orderReadyAtRef.current) {
       return "ignored";
     }
 
@@ -1448,6 +1491,10 @@ export default function SushiGame({
   const startServerFallbackListen = useCallback(
     async function listen(sessionId) {
       if (statusRef.current !== "playing" || inputModeRef.current !== "voice" || sessionId !== voiceSessionRef.current) return;
+      if (readingIsPlaying()) {
+        voiceRestartTimerRef.current = window.setTimeout(() => void listen(sessionId), 80);
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         onNotify?.("Voice recognition is not supported on this browser — switched to typing");
         setInputMode("type");
@@ -1486,6 +1533,7 @@ export default function SushiGame({
         mediaRecorderRef.current = recorder;
 
         const chunks = [];
+        let capturedPlayback = false;
         let heardSpeech = false;
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -1511,7 +1559,7 @@ export default function SushiGame({
             return;
           }
 
-          if (!chunks.length || (!heardSpeech && !manualVoiceRef.current)) {
+          if (capturedPlayback || readingIsPlaying() || !chunks.length || (!heardSpeech && !manualVoiceRef.current)) {
             manualVoiceRef.current = false;
             scheduleNextCapture(80);
             return;
@@ -1577,6 +1625,12 @@ export default function SushiGame({
               mediaRecorderRef.current !== recorder ||
               recorder.state !== "recording"
             ) {
+              return;
+            }
+            if (readingIsPlaying()) {
+              // Discard this recording so playback cannot become part of the next answer.
+              capturedPlayback = true;
+              recorder.stop();
               return;
             }
             analyser.getByteTimeDomainData(buf);
@@ -1656,6 +1710,7 @@ export default function SushiGame({
 
           rec.onresult = (event) => {
             if (sessionId !== voiceSessionRef.current) return;
+            if (readingIsPlaying()) return;
             let latestDisplay = "";
             const interimCands = [];
             const finalCands = [];
@@ -1924,6 +1979,7 @@ export default function SushiGame({
     flushCloudSave();
     stopIzakayaBgm();
     stopCharacterVoice();
+    stopReading();
     stopBakedVoices();
     stopRecording(true);
     setBgmFever(false);
@@ -1980,6 +2036,7 @@ export default function SushiGame({
     () => () => {
       stopIzakayaBgm();
       stopCharacterVoice();
+      stopReading();
       stopBakedVoices();
       stopRecording(true);
       window.clearTimeout(feverTimerRef.current);
@@ -2157,7 +2214,7 @@ export default function SushiGame({
         }
         if (!a.inputValue && a.feedback?.word) {
           e.preventDefault();
-          void speakCharacterLine(a.feedback.word, "word", { muted: false });
+          void playReading(a.feedback.reading);
           return;
         }
       }
@@ -3277,21 +3334,14 @@ export default function SushiGame({
                     </div>
                   </form>
                   <div className={counter.side} onMouseDown={e => e.preventDefault()}>
-                    <button type="button" className={counter.review} aria-live="polite" data-kind={hintRevealed ? "hint" : feedback?.kind}
-                      disabled={!feedback && !hintRevealed}
-                      onClick={() => void speakCharacterLine(hintRevealed ? currentOrder.word : feedback.word, "word", { muted: false })}>
-                      <small>{hintRevealed ? "Hint" : !feedback ? "How to play" : feedback.kind === "miss" ? "Try again soon" : feedback.study || "Last served"}
-                        {feedback && !hintRevealed && feedback.xp && <span> +{feedback.xp} XP</span>}
-                      </small>
-                      {hintRevealed || feedback ? (
-                        <>
-                          <strong>{hintRevealed ? currentOrder.reading : feedback.word + " · " + feedback.reading} <Volume2 size={14} /></strong>
-                          <span>{hintRevealed ? currentOrder.meaning : feedback.meaning}</span>
-                        </>
-                      ) : (
-                        <><strong>Read the kanji</strong><span>Correct readings serve automatically.</span></>
-                      )}
-                    </button>
+                    {feedback && !hintRevealed ? <AnswerBar feedback={feedback} desktop /> : (
+                      <button type="button" className={counter.review} disabled={!hintRevealed}
+                        onClick={() => void playReading(currentOrder.reading)}>
+                        <small>{hintRevealed ? "Hint" : "How to play"}</small>
+                        <strong>{hintRevealed ? <>{currentOrder.reading} <Volume2 size={14} /></> : "Read the kanji"}</strong>
+                        <span>{hintRevealed ? currentOrder.meaning : "Correct readings serve automatically."}</span>
+                      </button>
+                    )}
                   </div>
                   <div className={counter.keys}>
                     <span>Space · {counterBonus ? "Ring bell" : "Replay"}</span>
@@ -3483,79 +3533,8 @@ export default function SushiGame({
                     </motion.div>
                   )}
 
-                  {/* CENTERED WORD DETAILS FEEDBACK PILL (Fixed side slot on Desktop for zero layout jitter!) */}
                   {feedback && isDesktop ? (
-                    <div
-                      style={{
-                        position: "relative",
-                        padding: isDesktop ? "6px 44px 6px 14px" : "7px 42px",
-                        overflowY: "auto",
-                        borderRadius: isDesktop ? "16px" : "12px",
-                        background:
-                          feedback.kind === "hit" ? "rgba(16,185,129,0.18)" : "rgba(225,29,72,0.22)",
-                        border: `1.5px solid ${
-                          feedback.kind === "hit" ? "rgba(52,211,153,0.45)" : "rgba(244,63,94,0.5)"
-                        }`,
-                        textAlign: isDesktop ? "left" : "center",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "center",
-                        alignItems: isDesktop ? "flex-start" : "center",
-                        gap: "2px",
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontSize: isDesktop ? "15px" : "14px",
-                          fontWeight: 900,
-                          color: feedback.kind === "hit" ? "#6ee7b7" : "#fda4af",
-                          lineHeight: 1.25,
-                        }}
-                      >
-                        {feedback.kind === "hit" ? "✓ " : "✗ "}
-                        {feedback.word}
-                        {feedback.reading && feedback.reading !== feedback.word ? (
-                          <span style={{ fontWeight: 700, marginLeft: "6px", color: "#fef3c7" }}>
-                            ({feedback.reading})
-                          </span>
-                        ) : null}
-                        {feedback.kind === "hit" && feedback.xp ? (
-                          <span style={{ fontSize: "11px", fontWeight: 800, marginLeft: "6px", color: "#fde047" }}>
-                            {feedback.study && feedback.study + " · "}+{feedback.xp} XP
-                          </span>
-                        ) : null}
-                      </div>
-                      <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#f8fafc", lineHeight: 1.3, flexShrink: 0 }}>
-                        {feedback.meaning}
-                        {feedback.kind === "miss" && feedback.heard ? (
-                          <span style={{ color: "#fda4af", marginLeft: "6px" }}>· heard &ldquo;{feedback.heard}&rdquo;</span>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}
-                        aria-label="Replay word audio"
-                        title="Replay pronunciation (Space)"
-                        style={{
-                          position: "absolute",
-                          right: "10px",
-                          top: "50%",
-                          transform: "translateY(-50%)",
-                          width: "30px",
-                          height: "30px",
-                          borderRadius: "999px",
-                          border: "none",
-                          background: "rgba(255,255,255,0.14)",
-                          color: "#ffffff",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <Volume2 size={14} />
-                      </button>
-                    </div>
+                    <AnswerBar feedback={feedback} desktop />
                   ) : isDesktop ? (
                     <div
                       style={{
@@ -3580,28 +3559,7 @@ export default function SushiGame({
                   ) : null}
                   </div>
 
-                  {!isDesktop && (
-                    <button
-                      type="button"
-                      className={counter.lastDish}
-                      data-kind={feedback?.kind}
-                      aria-live="polite"
-                      disabled={!feedback}
-                      onMouseDown={e => e.preventDefault()}
-                      onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}
-                    >
-                      {feedback ? (
-                        <>
-                          <strong>
-                            {feedback.kind === "hit" ? "✓" : "✗"} {feedback.word}
-                            {feedback.reading !== feedback.word && <span lang="ja"> {feedback.reading}</span>}
-                          </strong>
-                          <span>{feedback.meaning}</span>
-                          <Volume2 size={16} aria-hidden="true" />
-                        </>
-                      ) : "Read the kanji to serve"}
-                    </button>
-                  )}
+                  {!isDesktop && <AnswerBar feedback={feedback} />}
 
                   {/* INPUT: DESKTOP/SYSTEM KEYBOARD (DEFAULT ON DESKTOP) OR FLICK KEYBOARD OR VOICE */}
                   {inputMode === "type" ? (
