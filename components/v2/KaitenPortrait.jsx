@@ -47,7 +47,6 @@ export function DailyBoard({ save }) {
   ];
   return (
     <section className={styles.daily} aria-label="Daily rewards">
-      <header><span>本日の目標</span> Daily specials <span>本日限定</span></header>
       <div>
         {targets.map(([name, value, target, yen, xp], i) => (
           <article key={name} data-done={value >= target}>

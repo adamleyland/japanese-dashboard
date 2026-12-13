@@ -9,7 +9,6 @@ import {
   Bell,
   Check,
   Cloud,
-  Coffee,
   Coins,
   Crown,
   Flame,
@@ -19,7 +18,6 @@ import {
   Infinity as InfinityIcon,
   Keyboard,
   Leaf,
-  Lightbulb,
   Loader2,
   Mic,
   Moon,
@@ -36,7 +34,6 @@ import {
   Volume2,
   VolumeX,
   X,
-  Zap,
 } from "lucide-react";
 import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import {
@@ -2237,7 +2234,7 @@ export default function SushiGame({
       >
       {/* Storefront */}
       <section
-        className={styles.card + " " + counter.store}
+        className={styles.card}
         style={{
           display: "grid",
           gridTemplateColumns: "minmax(0, 1fr)",
@@ -2307,7 +2304,7 @@ export default function SushiGame({
                   style={{
                     height: "100%",
                     width: `${rankInfo.progress}%`,
-                    background: "linear-gradient(90deg, #e11d48, #f59e0b)",
+                    background: "var(--k-accent)",
                     borderRadius: "999px",
                     transition: "width 300ms ease",
                   }}
@@ -2375,49 +2372,53 @@ export default function SushiGame({
         {/* Shift and input selection */}
         <div style={{ display: "grid", gridTemplateColumns: circuitMode ? "1fr" : "1fr 1fr", gap: "8px" }}>
           {!circuitMode && (
-            <div className={styles.pillTrack + " " + counter.mode}>
+            <div className={styles.pillTrack}>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${gameMode === "rush" ? styles.pillBtnActive : ""}`}
+                aria-pressed={gameMode === "rush"}
                 onClick={() => setGameMode("rush")}
                 aria-label="Timed 75s mode"
                 title="Timed 75s Rush"
               >
-                <Timer size={16} /> 75s
+                <Timer size={18} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${gameMode === "endless" ? styles.pillBtnActive : ""}`}
+                aria-pressed={gameMode === "endless"}
                 onClick={() => setGameMode("endless")}
                 aria-label="Endless mode"
                 title="Endless Mode"
               >
-                <InfinityIcon size={16} /> Endless
+                <InfinityIcon size={18} aria-hidden="true" />
               </button>
             </div>
           )}
-          <div className={styles.pillTrack + " " + counter.mode}>
+          <div className={styles.pillTrack}>
             <button
               type="button"
               className={`${styles.pillBtn} ${inputMode === "type" ? styles.pillBtnActive : ""}`}
+              aria-pressed={inputMode === "type"}
               onClick={() => setInputMode("type")}
               aria-label="Type mode"
               title="Keyboard Mode"
             >
-              <Keyboard size={16} /> Type
+              <Keyboard size={18} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`${styles.pillBtn} ${inputMode === "voice" ? styles.pillBtnActive : ""}`}
+              aria-pressed={inputMode === "voice"}
               onClick={() => setInputMode("voice")}
               aria-label="Voice mode"
               title="Voice Mode"
             >
-              <Mic size={16} /> Voice
+              <Mic size={18} aria-hidden="true" />
             </button>
           </div>
         </div>
-        <button className={counter.open} type="button" onClick={handleEnterRestaurant} disabled={doorOpening}>
+        <button className={styles.primaryBtn} type="button" onClick={handleEnterRestaurant} disabled={doorOpening}>
           {doorOpening ? "Opening…" : "Start shift"} <ArrowRight size={17} />
         </button>
       </section>
@@ -3061,16 +3062,6 @@ export default function SushiGame({
                 </div>
               )}
 
-              {!isDesktop && !isSideSplit && feedback && status === "playing" && (
-                <button type="button" className={counter.lastDish} data-miss={feedback.kind === "miss"}
-                  onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}>
-                  <Volume2 size={13} />
-                  <strong>{feedback.word} · {feedback.reading}</strong>
-                  <span>{feedback.meaning}</span>
-                  {feedback.xp && <strong>+{feedback.xp} XP</strong>}
-                </button>
-              )}
-
               {/* Shift status and mode controls */}
               <div className={atCounter ? counter.hud : undefined}
                 style={{
@@ -3301,11 +3292,6 @@ export default function SushiGame({
                         <><strong>Read the kanji</strong><span>Correct readings serve automatically.</span></>
                       )}
                     </button>
-                    <div className={counter.boosts}>
-                      <button type="button" onClick={useTeaBoost} disabled={!boostStock.tea} title="Refill patience"><kbd>1</kbd> Tea ×{boostStock.tea}</button>
-                      <button type="button" onClick={useWasabiBoost} disabled={!boostStock.wasabi} title="Extra pay on three plates"><kbd>2</kbd> Wasabi ×{boostStock.wasabi}</button>
-                      <button type="button" onClick={useHintBoost} disabled={!boostStock.hint || hintRevealed}><kbd>3</kbd> Hint ×{boostStock.hint}</button>
-                    </div>
                   </div>
                   <div className={counter.keys}>
                     <span>Space · {counterBonus ? "Ring bell" : "Replay"}</span>
@@ -3498,7 +3484,7 @@ export default function SushiGame({
                   )}
 
                   {/* CENTERED WORD DETAILS FEEDBACK PILL (Fixed side slot on Desktop for zero layout jitter!) */}
-                  {feedback && (isDesktop || isSideSplit) ? (
+                  {feedback && isDesktop ? (
                     <div
                       style={{
                         position: "relative",
@@ -3594,76 +3580,27 @@ export default function SushiGame({
                   ) : null}
                   </div>
 
-                  {/* SLIM BOOSTS BAR (Mobile & Voice/Flick modes; Desktop Type mode integrates boosts right next to input!) */}
-                  {!(isDesktop && inputMode === "type" && useSystemKeyboard) && (
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
+                  {!isDesktop && (
                     <button
                       type="button"
-                      disabled={boostStock.tea <= 0}
-                      onClick={useTeaBoost}
-                      style={{
-                        padding: "5px 10px",
-                        borderRadius: "10px",
-                        border: "1px solid rgba(52,211,153,0.35)",
-                        background: "rgba(16,185,129,0.16)",
-                        color: "#6ee7b7",
-                        fontSize: "11.5px",
-                        fontWeight: 800,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        opacity: boostStock.tea > 0 ? 1 : 0.3,
-                        cursor: "pointer",
-                      }}
+                      className={counter.lastDish}
+                      data-kind={feedback?.kind}
+                      aria-live="polite"
+                      disabled={!feedback}
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => void speakCharacterLine(feedback.word, "word", { muted: false })}
                     >
-                      <Coffee size={12} /> +Time ({boostStock.tea})
-                      {isDesktop && <span className={styles.kbdHint}>1</span>}
+                      {feedback ? (
+                        <>
+                          <strong>
+                            {feedback.kind === "hit" ? "✓" : "✗"} {feedback.word}
+                            {feedback.reading !== feedback.word && <span lang="ja"> {feedback.reading}</span>}
+                          </strong>
+                          <span>{feedback.meaning}</span>
+                          <Volume2 size={16} aria-hidden="true" />
+                        </>
+                      ) : "Read the kanji to serve"}
                     </button>
-                    <button
-                      type="button"
-                      disabled={boostStock.wasabi <= 0}
-                      onClick={useWasabiBoost}
-                      style={{
-                        padding: "5px 10px",
-                        borderRadius: "10px",
-                        border: "1px solid rgba(251,191,36,0.35)",
-                        background: "rgba(245,158,11,0.18)",
-                        color: "#fde047",
-                        fontSize: "11.5px",
-                        fontWeight: 800,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        opacity: boostStock.wasabi > 0 ? 1 : 0.3,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <Zap size={12} /> 1.5× Pay ({boostStock.wasabi})
-                      {isDesktop && <span className={styles.kbdHint}>2</span>}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={boostStock.hint <= 0 || hintRevealed}
-                      onClick={useHintBoost}
-                      style={{
-                        padding: "5px 10px",
-                        borderRadius: "10px",
-                        border: "1px solid rgba(244,63,94,0.35)",
-                        background: "rgba(225,29,72,0.18)",
-                        color: "#fda4af",
-                        fontSize: "11.5px",
-                        fontWeight: 800,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        opacity: boostStock.hint > 0 && !hintRevealed ? 1 : 0.3,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <Lightbulb size={12} /> Hint ({boostStock.hint})
-                      {isDesktop && <span className={styles.kbdHint}>3</span>}
-                    </button>
-                  </div>
                   )}
 
                   {/* INPUT: DESKTOP/SYSTEM KEYBOARD (DEFAULT ON DESKTOP) OR FLICK KEYBOARD OR VOICE */}
@@ -4027,7 +3964,7 @@ export default function SushiGame({
           >
             <motion.div
               key="shop-sheet"
-              className={styles.sheet + " " + counter.workshop}
+              className={styles.sheet}
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
