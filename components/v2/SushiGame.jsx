@@ -43,7 +43,7 @@ import {
   upsertKaitenCloudSave,
 } from "@/lib/kaitenCloudSync";
 import { plateRewards, unlocksBetween } from "@/lib/kaitenRewards.mjs";
-import { pickSmartFsrsWord, updateFsrsCard } from "@/lib/kaitenFsrs";
+import { KAITEN_MASTERY_STREAK, pickSmartFsrsWord, updateFsrsCard } from "@/lib/kaitenFsrs";
 import {
   hapticBoss,
   hapticCombo,
@@ -2268,7 +2268,9 @@ export default function SushiGame({
     />
   );
 
-  const masteredCount = Object.keys(save?.mastered || {}).length;
+  const masteredCount = Object.values(save?.fsrs || {}).filter(
+    card => card?.correctStreak >= KAITEN_MASTERY_STREAK,
+  ).length;
   const progress = useMemo(() => {
     const words = new Set([
       ...Object.keys(save?.fsrs || {}),
@@ -2510,7 +2512,8 @@ export default function SushiGame({
             {/* Top Row: Visual Career Counters + Art Link */}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                <span className={styles.badge} style={{ gap: "5px", fontVariantNumeric: "tabular-nums" }}>
+                <span className={styles.badge} style={{ gap: "5px", fontVariantNumeric: "tabular-nums" }}
+                  title={`Mastered after ${KAITEN_MASTERY_STREAK} correct answers in a row without hints`}>
                   <PixelTrophyIcon size={12} /> {masteredCount} Mastered
                 </span>
                 <span className={styles.badge} style={{ gap: "5px", fontVariantNumeric: "tabular-nums" }}>
