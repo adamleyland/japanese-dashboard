@@ -57,6 +57,7 @@ import {
   addTrackingEvent,
   createEmptyTrackingTotals,
   fetchTrackingTotalsWithSource,
+  fetchDashboardReadingWords,
   flushPendingTrackingEvents,
   getPendingTrackingTotals,
   reduceTrackingEvent,
@@ -85,6 +86,7 @@ import SushiGame from "./SushiGame";
 import { KaitenNavIcon, KotonohaLogo } from "./KotonohaBrand";
 import KotonohaGaming from "./KotonohaGaming";
 import MetricHistorySheet from "./MetricHistorySheet";
+import useLingQStats from "@/hooks/useLingQStats";
 import styles from "./Kotonoha.module.css";
 
 const APP_UI_MODE_KEY = "jp_app_ui_mode";
@@ -102,6 +104,7 @@ export default function KotonohaApp() {
   const [authUser, setAuthUser] = useState(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [activeTab, setActiveTab] = useState("circuit"); // "circuit" | "watch" | "play" | "progress"
+  const lingqStats = useLingQStats({ enabled: activeTab === "progress" });
   const [accountOpen, setAccountOpen] = useState(false);
   const [historyMetric, setHistoryMetric] = useState("");
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
@@ -149,6 +152,23 @@ export default function KotonohaApp() {
   const toastTimerRef = useRef(null);
 
   const userId = authUser?.id || "";
+  const [dashboardReadingWords, setDashboardReadingWords] = useState(null);
+  const [readingTotalsError, setReadingTotalsError] = useState(false);
+  useEffect(() => {
+    setDashboardReadingWords(null);
+    setReadingTotalsError(false);
+    if (!userId || activeTab !== "progress") return;
+    let active = true;
+    fetchDashboardReadingWords(userId).then(words => {
+      if (active) setDashboardReadingWords(words);
+    }).catch(() => {
+      if (active) setReadingTotalsError(true);
+    });
+    return () => { active = false; };
+  }, [activeTab, userId]);
+  const combinedReadingWords = lingqStats.hasStats && dashboardReadingWords !== null
+    ? lingqStats.totalWordsRead + dashboardReadingWords
+    : null;
   const todayKey = getLocalDayKey();
   const circuitStorageKey = `kotonoha_circuit_v1:${userId || "local"}:${todayKey}`;
 
@@ -790,7 +810,7 @@ export default function KotonohaApp() {
   const getMetricTotalDisplay = useCallback(
     (metric) => {
       if (metric === "listening") return `${Number(totals.listening || 0).toFixed(1)}h`;
-      if (metric === "reading") return `${(Number(totals.reading || 0) / 1000000).toFixed(2)}M words`;
+      if (metric === "reading") return combinedReadingWords === null ? "—" : `${combinedReadingWords.toLocaleString()} words`;
       if (metric === "shadowing") return `${Number(totals.shadowing || 0).toFixed(1)}h`;
       if (metric === "writing") return `${Math.round(Number(totals.writing || 0)).toLocaleString()} words`;
       if (metric === "gaming") {
@@ -799,7 +819,7 @@ export default function KotonohaApp() {
       }
       return "";
     },
-    [gamingTotals.totalCount, gamingTotals.totalHours, totals.gaming, totals.listening, totals.reading, totals.shadowing, totals.writing],
+    [combinedReadingWords, gamingTotals.totalCount, gamingTotals.totalHours, totals.gaming, totals.listening, totals.shadowing, totals.writing],
   );
 
   const handleOpenShorts = useCallback(() => {
@@ -847,7 +867,7 @@ export default function KotonohaApp() {
   }, [heatmapDays]);
 
   const listeningHrs = Number(totals.listening || 0);
-  const readingHrs = Number(totals.reading || 0) / 10000;
+  const readingHrs = (combinedReadingWords ?? 0) / 10000;
   const shadowingHrs = Number(totals.shadowing || 0);
   // Real Gaming Hours: use synced Steam/Xbox/Steam Deck totalHours whenever synced games exist (so excluding all games shows 0.0h)
   const gamingHrs =
@@ -893,7 +913,7 @@ export default function KotonohaApp() {
 
   const breakdown = [
     { key: "listening", label: "Listening", value: `${listeningHrs.toFixed(1)}h`, pct: (listeningHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#eab308" },
-    { key: "reading", label: "Reading", value: `${Math.round(Number(totals.reading || 0)).toLocaleString()}w`, pct: (readingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#3b82f6" },
+    { key: "reading", label: "Reading", value: combinedReadingWords === null ? "—" : `${combinedReadingWords.toLocaleString()}w`, pct: (readingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#3b82f6" },
     { key: "gaming", label: "Gaming", value: `${gamingHrs.toFixed(1)}h`, pct: (gamingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#8b5cf6" },
     { key: "shadowing", label: "Shadowing", value: `${shadowingHrs.toFixed(1)}h`, pct: (shadowingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#ef4444" },
     { key: "writing", label: "Writing", value: `${Math.round(Number(totals.writing || 0)).toLocaleString()}w`, pct: (writingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#10b981" },
@@ -1293,7 +1313,14 @@ export default function KotonohaApp() {
                       Reading <ChevronRight size={13} />
                     </span>
                   </div>
-                  <div className={styles.bentoValue}>{(Number(totals.reading || 0) / 1000000).toFixed(2)}M</div>
+                  <div className={styles.bentoValue}>
+                    {combinedReadingWords !== null ? combinedReadingWords.toLocaleString() : "—"}
+                  </div>
+                  <div className={styles.bentoSource}>
+                    {combinedReadingWords !== null ? "LingQ, Kaiten & articles"
+                      : readingTotalsError || (!lingqStats.loading && !lingqStats.hasStats)
+                        ? "Reading total unavailable" : "Loading reading total…"}
+                  </div>
                 </button>
 
                 <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("shadowing")}>
