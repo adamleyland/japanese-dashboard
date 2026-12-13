@@ -1316,11 +1316,12 @@ export default function KotonohaApp() {
                   <div className={styles.bentoValue}>
                     {combinedReadingWords !== null ? combinedReadingWords.toLocaleString() : "—"}
                   </div>
-                  <div className={styles.bentoSource}>
-                    {combinedReadingWords !== null ? "LingQ, Kaiten & articles"
-                      : readingTotalsError || (!lingqStats.loading && !lingqStats.hasStats)
+                  {combinedReadingWords === null && (
+                    <div className={styles.bentoSource}>
+                      {readingTotalsError || (!lingqStats.loading && !lingqStats.hasStats)
                         ? "Reading total unavailable" : "Loading reading total…"}
-                  </div>
+                    </div>
+                  )}
                 </button>
 
                 <button type="button" className={styles.bentoCard} onClick={() => openHistoryFor("shadowing")}>

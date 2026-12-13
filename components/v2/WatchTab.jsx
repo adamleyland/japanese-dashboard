@@ -585,7 +585,11 @@ export default function WatchTab({
             disabled={refreshing}
             aria-label="Refresh queue"
           >
-            <RefreshCcw size={17} className={refreshing ? "animate-spin" : undefined} />
+            <RefreshCcw
+              size={17}
+              className={refreshing ? "animate-spin" : undefined}
+              style={{ animationDirection: "reverse" }}
+            />
           </button>
           <button
             type="button"
