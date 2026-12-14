@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Check, Mic, Square } from "lucide-react";
+import { BookOpen, Check, Mic, Sparkles, Square } from "lucide-react";
+import NaturalJapaneseFeedback from "./NaturalJapaneseFeedback";
 import styles from "./Kotonoha.module.css";
 
 const MAX_RECORDING_MS = 60000;
 
-export default function RetellExercise({ onFinish }) {
+export default function RetellExercise({ onFinish, savedWordsSet, activeWord, onTapWord }) {
   const [passage, setPassage] = useState(null);
   const [level, setLevel] = useState("N4");
   const [isRetelling, setIsRetelling] = useState(false);
@@ -14,6 +15,7 @@ export default function RetellExercise({ onFinish }) {
   const [showPassage, setShowPassage] = useState(false);
   const [activity, setActivity] = useState("");
   const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState(null);
   const operation = useRef(null);
 
   useEffect(() => () => {
@@ -115,6 +117,7 @@ export default function RetellExercise({ onFinish }) {
           if (!response.ok || result.error) throw new Error("Dictation failed. Try again or type your retelling.");
           if (!result.transcript) throw new Error("No clear Japanese speech detected. Please try again.");
           if (!controller.signal.aborted) {
+            setFeedback(null);
             setDraft((current) => [current.trimEnd(), result.transcript].filter(Boolean).join("\n"));
           }
         } catch (cause) {
@@ -135,6 +138,31 @@ export default function RetellExercise({ onFinish }) {
         setError("Could not start the microphone. Check permissions or type your retelling.");
       }
       finish();
+    }
+  }
+
+  async function checkNaturalness() {
+    const controller = new AbortController();
+    operation.current = controller;
+    setActivity("reviewing");
+    setError("");
+    setFeedback(null);
+    try {
+      const response = await fetch("/api/japanese/polish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: draft.trim(), sourcePassage: passage.text }),
+        signal: controller.signal,
+      });
+      const result = await response.json();
+      if (!response.ok || !result.natural) {
+        throw new Error("Could not check naturalness right now. Please try again.");
+      }
+      if (!controller.signal.aborted) setFeedback(result);
+    } catch {
+      if (!controller.signal.aborted) setError("Could not check naturalness right now. Please try again.");
+    } finally {
+      if (!controller.signal.aborted) setActivity("");
     }
   }
 
@@ -205,11 +233,31 @@ export default function RetellExercise({ onFinish }) {
             aria-label="Your Japanese retelling"
             placeholder="自分の言葉で書いてみよう"
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              if (activity === "reviewing") {
+                operation.current?.abort();
+                setActivity("");
+              }
+              setFeedback(null);
+              setDraft(event.target.value);
+            }}
           />
+          <button type="button" className={styles.secondaryBtn} disabled={busy || draft.trim().length < 4} onClick={checkNaturalness}>
+            <Sparkles size={15} aria-hidden="true" />
+            <span aria-live="polite">{activity === "reviewing" ? "Checking…" : "Check naturalness"}</span>
+          </button>
+          {feedback && (
+            <NaturalJapaneseFeedback
+              feedback={feedback}
+              savedWordsSet={savedWordsSet}
+              activeWord={activeWord}
+              onTapWord={onTapWord}
+            />
+          )}
           <button type="button" className={styles.primaryBtn} disabled={busy || !hasResponse} onClick={() => {
             onFinish(draft.trim());
             setDraft("");
+            setFeedback(null);
             setIsRetelling(false);
             setShowPassage(false);
             setPassage(null);

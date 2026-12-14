@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
   BookOpen,
+  BookOpenText,
   Check,
   Ear,
   Eye,
@@ -33,6 +34,7 @@ import SushiGame from "./SushiGame";
 import WatchTab from "./WatchTab";
 import VoiceQuestPanel from "./VoiceQuestPanel";
 import RetellExercise from "./RetellExercise";
+import NaturalJapaneseFeedback from "./NaturalJapaneseFeedback";
 import styles from "./Kotonoha.module.css";
 
 const STAGES = [
@@ -1182,17 +1184,23 @@ export default function CircuitFlow({
             transition={{ duration: 0.2 }}
             style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "12px", width: "100%", maxWidth: "100%", minWidth: 0 }}
           >
-            <div className={styles.pillTrack}>
+            <div className={styles.pillTrack} role="group" aria-label="Output practice">
               <button
                 type="button"
                 className={`${styles.pillBtn} ${outputMode === "shadow" ? styles.pillBtnActive : ""}`}
+                aria-label="Shadowing"
+                aria-pressed={outputMode === "shadow"}
+                title="Shadowing"
                 onClick={() => setOutputMode("shadow")}
               >
-                <Mic2 size={14} /> Shadow
+                <Mic2 size={19} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${outputMode === "quest" ? styles.pillBtnActive : ""}`}
+                aria-label="Voice quest"
+                aria-pressed={outputMode === "quest"}
+                title="Voice quest"
                 onClick={() => {
                   setShadowRunning(false);
                   shadowRunningRef.current = false;
@@ -1200,12 +1208,14 @@ export default function CircuitFlow({
                   setOutputMode("quest");
                 }}
               >
-                <MessageCircle size={14} /> Quest
+                <MessageCircle size={19} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${outputMode === "retell" ? styles.pillBtnActive : ""}`}
+                aria-label="Read and retell"
                 aria-pressed={outputMode === "retell"}
+                title="Read and retell"
                 onClick={() => {
                   setShadowRunning(false);
                   shadowRunningRef.current = false;
@@ -1213,11 +1223,14 @@ export default function CircuitFlow({
                   setOutputMode("retell");
                 }}
               >
-                Retell
+                <BookOpenText size={19} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className={`${styles.pillBtn} ${outputMode === "write" ? styles.pillBtnActive : ""}`}
+                aria-label="Journal"
+                aria-pressed={outputMode === "write"}
+                title="Journal"
                 onClick={() => {
                   setShadowRunning(false);
                   shadowRunningRef.current = false;
@@ -1225,7 +1238,7 @@ export default function CircuitFlow({
                   setOutputMode("write");
                 }}
               >
-                <PenLine size={14} /> Journal
+                <PenLine size={19} aria-hidden="true" />
               </button>
             </div>
 
@@ -1567,7 +1580,12 @@ export default function CircuitFlow({
                 )}
               </div>
             ) : outputMode === "retell" ? (
-              <RetellExercise onFinish={finishOutput} />
+              <RetellExercise
+                onFinish={finishOutput}
+                savedWordsSet={savedWordsSet}
+                activeWord={activeWord}
+                onTapWord={onTapWord}
+              />
             ) : (
               (() => {
                 const promptObj = JOURNAL_PROMPTS[journalPromptIdx % JOURNAL_PROMPTS.length];
@@ -1678,47 +1696,13 @@ export default function CircuitFlow({
                       }}
                     />
 
-                    {/* Optional Noticing-the-Gap Native Polish Feedback */}
                     {journalPolish && (
-                      <div
-                        style={{
-                          padding: "12px 13px",
-                          borderRadius: "15px",
-                          background: "var(--k-emerald-soft)",
-                          border: "1px solid rgba(5,150,105,0.3)",
-                          display: "grid",
-                          gap: "8px",
-                        }}
-                      >
-                        <div style={{ fontSize: "11px", fontWeight: 900, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--k-emerald)" }}>
-                          Natural Native Japanese
-                        </div>
-                        <div style={{ fontSize: "14.5px", lineHeight: 1.65 }}>
-                          <TappableText
-                            text={journalPolish.natural}
-                            savedWordsSet={savedWordsSet}
-                            activeWord={activeWord}
-                            onTapWord={onTapWord}
-                          />
-                        </div>
-                        {journalPolish.praise && (
-                          <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--k-text-soft)" }}>
-                            {journalPolish.praise}
-                          </div>
-                        )}
-                        {journalPolish.takeaways?.length > 0 && (
-                          <div style={{ display: "grid", gap: "5px", paddingTop: "4px", borderTop: "1px solid rgba(5,150,105,0.2)" }}>
-                            {journalPolish.takeaways.map((t, idx) => (
-                              <div key={idx} style={{ fontSize: "12px", lineHeight: 1.45, color: "var(--k-text)" }}>
-                                <strong style={{ color: "var(--k-accent)" }}>{t.original}</strong>
-                                {" → "}
-                                <strong style={{ color: "var(--k-emerald)" }}>{t.better}</strong>
-                                {t.why ? <span style={{ color: "var(--k-text-muted)" }}> · {t.why}</span> : null}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                      <NaturalJapaneseFeedback
+                        feedback={journalPolish}
+                        savedWordsSet={savedWordsSet}
+                        activeWord={activeWord}
+                        onTapWord={onTapWord}
+                      />
                     )}
 
                     <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "8px" }}>

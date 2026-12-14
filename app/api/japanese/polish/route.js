@@ -34,6 +34,7 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     const text = String(body?.text || "").trim().slice(0, 1200);
     const prompt = String(body?.prompt || "").trim().slice(0, 240);
+    const sourcePassage = typeof body?.sourcePassage === "string" ? body.sourcePassage.trim().slice(0, 600) : "";
 
     if (!text || text.length < 4) {
       return NextResponse.json({ error: "Write a short Japanese sentence first." }, { status: 400 });
@@ -53,6 +54,9 @@ export async function POST(request) {
     const systemPrompt = [
       "You are a warm, encouraging native Japanese editor helping an intermediate/advanced learner notice the gap between their writing and natural native Japanese.",
       "Preserve their exact intended meaning, tone, and politeness register.",
+      ...(sourcePassage ? [
+        "The learner is retelling a passage in their own words. Use the passage only to understand the context. Focus on the naturalness of the learner's own Japanese and explain the most useful changes. Do not add omitted details or copy wording from the source to replace an already natural paraphrase.",
+      ] : []),
       "Reply ONLY with strict JSON in this exact format:",
       '{"natural":"Natural native Japanese version","praise":"1 short encouraging sentence in English","takeaways":[{"original":"short phrase from learner","better":"more natural Japanese phrase","why":"brief 1-line explanation in English"}]}',
       "Keep takeaways to at most 2 high-value points (if their Japanese is already completely natural, return 0 or 1 subtle stylistic polish).",
@@ -60,6 +64,7 @@ export async function POST(request) {
 
     const userPrompt = [
       prompt ? `Journal prompt: ${prompt}` : "",
+      sourcePassage ? `Source passage for context:\n${sourcePassage}` : "",
       `Learner's Japanese entry:\n${text}`,
     ]
       .filter(Boolean)
@@ -78,7 +83,7 @@ export async function POST(request) {
           body: JSON.stringify({
             model,
             temperature: 0.35,
-            max_tokens: 550,
+            max_tokens: sourcePassage ? 1200 : 550,
             messages: [
               { role: "system", content: systemPrompt },
               { role: "user", content: userPrompt },
