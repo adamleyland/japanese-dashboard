@@ -118,6 +118,7 @@ export async function POST(request) {
   const action = payload?.action;
   if (
     action !== "prompt" &&
+    action !== "passage" &&
     action !== "feedback" &&
     action !== "explanation" &&
     action !== "assessment"
@@ -146,6 +147,15 @@ export async function POST(request) {
       appName,
       siteUrl,
     });
+
+    if (action === "passage") {
+      const title = typeof parsed?.title === "string" ? parsed.title.trim() : "";
+      const text = typeof parsed?.text === "string" ? parsed.text.trim().replace(/\s+/g, " ") : "";
+      if (!title || title.length > 100 || text.length < 40 || text.length > 600 || !/[ぁ-んァ-ン]/.test(text)) {
+        throw new Error("Invalid retelling passage.");
+      }
+      return NextResponse.json({ passage: { title, text } });
+    }
 
     if (action === "prompt") {
       return NextResponse.json({
@@ -181,6 +191,13 @@ export async function POST(request) {
       fallback: false,
     });
   } catch {
+    if (action === "passage") {
+      return NextResponse.json(
+        { error: "The retelling coach is temporarily unavailable. Please try again." },
+        { status: 503 },
+      );
+    }
+
     if (action === "prompt") {
       return NextResponse.json({
         prompt: buildFallbackPrompt(payload?.jlptLevel, payload?.grammarTarget),
@@ -215,7 +232,9 @@ export async function POST(request) {
 
 async function requestCoachCompletion({ action, payload, model, apiKey, appName, siteUrl }) {
   const attemptModels =
-    action === "feedback"
+    action === "passage"
+      ? [...new Set([model, "openrouter/free"])]
+      : action === "feedback"
       ? [model, ...FEEDBACK_FALLBACK_MODELS.filter((candidate) => candidate !== model)]
       : [model];
   let lastError = null;
@@ -229,7 +248,7 @@ async function requestCoachCompletion({ action, payload, model, apiKey, appName,
         headers: buildOpenRouterHeaders({ apiKey, appName, siteUrl }),
         body: JSON.stringify(buildOpenRouterRequest(action, payload, attemptModel)),
         cache: "no-store",
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(action === "passage" ? 20000 : 45000),
       });
 
       if (!response.ok) {
@@ -301,6 +320,27 @@ function buildOpenRouterHeaders({ apiKey, appName, siteUrl }) {
 }
 
 function buildOpenRouterRequest(action, payload, model) {
+  if (action === "passage") {
+    const level = normalizeJlptLevel(payload?.jlptLevel);
+    const previousTitle = truncateText(payload?.previousTitle, 100);
+    return {
+      model,
+      temperature: 0.9,
+      max_tokens: 1000,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content: "Create short Japanese reading passages for a learner to retell from memory. Return JSON only, with string fields title and text. Both must be in Japanese. Write a single paragraph of 4–5 short sentences with one clear main idea and two or three concrete details. Choose an everyday topic or a small fictional event. Omit translations, questions, markdown and furigana.",
+        },
+        {
+          role: "user",
+          content: `Use vocabulary and grammar suitable for JLPT ${level}. Choose a different topic from this previous title, if supplied: ${JSON.stringify(previousTitle)}.`,
+        },
+      ],
+    };
+  }
+
   if (action === "prompt") {
     const jlptLevel = normalizeJlptLevel(payload?.jlptLevel);
     const grammarTarget = normalizeGrammarTarget(payload?.grammarTarget, jlptLevel);

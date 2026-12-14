@@ -13,9 +13,13 @@ export async function POST(request) {
     const format = String(body?.format || "webm").toLowerCase();
     const expectedWord = String(body?.expectedWord || "").trim();
     const expectedReading = String(body?.expectedReading || "").trim();
+    const isRetelling = body?.mode === "retelling";
 
     if (!audioBase64 || audioBase64.length < 100) {
       return NextResponse.json({ error: "No audio recorded" }, { status: 400 });
+    }
+    if (isRetelling && audioBase64.length > 3_500_000) {
+      return NextResponse.json({ error: "Recording is too large. Try a shorter retelling." }, { status: 413 });
     }
 
     const apiKey = process.env.OPENROUTER_API_KEY;
@@ -46,14 +50,16 @@ export async function POST(request) {
         body: JSON.stringify({
           model,
           temperature: 0,
-          max_tokens: 80,
+          max_tokens: isRetelling ? 1200 : 80,
           messages: [
             {
               role: "user",
               content: [
                 {
                   type: "text",
-                  text: `Listen carefully to the audio. If a human clearly speaks a Japanese word, transcribe ONLY what was actually spoken into Hiragana and Kanji as strict JSON: {"transcript":"...","hiragana":"..."}. If there is only silence, background noise, or no clear Japanese speech, you MUST return {"transcript":"","hiragana":""}. Never guess or invent words.`,
+                  text: isRetelling
+                    ? 'Transcribe the full Japanese speech verbatim with normal Japanese spelling and punctuation. Return only JSON with a string field "transcript". Use an empty string if there is no clear Japanese speech. Do not translate, correct, summarize or invent speech.'
+                    : `Listen carefully to the audio. If a human clearly speaks a Japanese word, transcribe ONLY what was actually spoken into Hiragana and Kanji as strict JSON: {"transcript":"...","hiragana":"..."}. If there is only silence, background noise, or no clear Japanese speech, you MUST return {"transcript":"","hiragana":""}. Never guess or invent words.`,
                 },
                 {
                   type: "input_audio",
@@ -66,8 +72,13 @@ export async function POST(request) {
             },
           ],
         }),
+        ...(isRetelling ? { signal: AbortSignal.timeout(15000) } : {}),
+      }).catch((error) => {
+        if (!isRetelling) throw error;
+        return null;
       });
 
+      if (!res) continue;
       if (res.ok) {
         data = await res.json();
         break;

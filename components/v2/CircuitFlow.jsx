@@ -32,6 +32,7 @@ import { TappableText, speakJapanese } from "./TappableText";
 import SushiGame from "./SushiGame";
 import WatchTab from "./WatchTab";
 import VoiceQuestPanel from "./VoiceQuestPanel";
+import RetellExercise from "./RetellExercise";
 import styles from "./Kotonoha.module.css";
 
 const STAGES = [
@@ -291,9 +292,9 @@ export default function CircuitFlow({
     }
   }, [aiStory, generateStory, stage, storyLoading]);
 
-  // ---------------- STAGE 4: Output Toggle (Shadowing default | Voice Quest | Journal) ----------------
+  // ---------------- STAGE 4: Output ----------------
   const configuredShadowCount = Number(circuitSettings?.shadowSentences ?? SHADOW_SPRINT_SIZE);
-  const [outputMode, setOutputMode] = useState("shadow"); // "shadow" | "quest" | "write"
+  const [outputMode, setOutputMode] = useState("shadow");
   const [shadowEndless, setShadowEndless] = useState(() => configuredShadowCount === 0);
   const [shadowCompletedLines, setShadowCompletedLines] = useState(0);
   const [decks, setDecks] = useState([]);
@@ -923,17 +924,21 @@ export default function CircuitFlow({
   }
 
   function handleFinishOutput() {
+    finishOutput(journalDraft);
+    setJournalDraft("");
+  }
+
+  function finishOutput(response) {
     setShadowRunning(false);
     shadowRunningRef.current = false;
     stopShadowAudio();
     const bankedSec = flushShadowingSeconds();
-    const trimmed = journalDraft.trim();
+    const trimmed = response.trim();
     if (trimmed) {
       const nextEntries = addJournalEntry(userId, trimmed);
       onCloudJournalEntries?.(nextEntries);
       const words = Math.max(5, Math.round(trimmed.replace(/\s+/g, "").length / 2));
       onBankWritingWords(words);
-      setJournalDraft("");
     }
     setShadowPhase("idle");
     setShadowIndex(0);
@@ -1167,7 +1172,7 @@ export default function CircuitFlow({
           </motion.section>
         )}
 
-        {/* STAGE 4: CLEAN OUTPUT TOGGLE (SHADOWING DEFAULT · VOICE QUEST · JOURNAL) */}
+        {/* STAGE 4: OUTPUT */}
         {stage === "output" && (
           <motion.section
             key="stage-output"
@@ -1196,6 +1201,19 @@ export default function CircuitFlow({
                 }}
               >
                 <MessageCircle size={14} /> Quest
+              </button>
+              <button
+                type="button"
+                className={`${styles.pillBtn} ${outputMode === "retell" ? styles.pillBtnActive : ""}`}
+                aria-pressed={outputMode === "retell"}
+                onClick={() => {
+                  setShadowRunning(false);
+                  shadowRunningRef.current = false;
+                  stopShadowAudio();
+                  setOutputMode("retell");
+                }}
+              >
+                Retell
               </button>
               <button
                 type="button"
@@ -1548,6 +1566,8 @@ export default function CircuitFlow({
                   </>
                 )}
               </div>
+            ) : outputMode === "retell" ? (
+              <RetellExercise onFinish={finishOutput} />
             ) : (
               (() => {
                 const promptObj = JOURNAL_PROMPTS[journalPromptIdx % JOURNAL_PROMPTS.length];
