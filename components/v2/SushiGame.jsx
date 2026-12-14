@@ -43,6 +43,7 @@ import {
   upsertKaitenCloudSave,
 } from "@/lib/kaitenCloudSync";
 import { plateRewards, unlocksBetween } from "@/lib/kaitenRewards.mjs";
+import { getKaitenVocabularyUnlockLevel } from "@/lib/kaitenVocabularyUnlocks.mjs";
 import { KAITEN_MASTERY_STREAK, pickSmartFsrsWord, updateFsrsCard } from "@/lib/kaitenFsrs";
 import {
   hapticBoss,
@@ -662,6 +663,7 @@ export default function SushiGame({
   }, [pullAndMergeCloudSave, storageKey, userId]);
 
   const rankInfo = useMemo(() => getKaitenRankForXp(save?.xp || 0), [save?.xp]);
+  const currentLevel = rankInfo.current.level;
   const unlockedTier = rankInfo.current.tier || 1;
   const chefPortrait = getChefPortraitForLevel(rankInfo.current.level);
   const restaurantTier = getRestaurantTierForLevel(rankInfo.current.level);
@@ -673,17 +675,18 @@ export default function SushiGame({
   // Kanji-only, zero-squiggle sanitized vocabulary pool (no hiragana-only copy words, no ～ prefixes!)
   const wordPool = useMemo(() => {
     const merged = new Map();
-    for (const item of extendedDict) {
+    const earlyUnlocks = new Map();
+    for (const item of [...extendedDict, ...KAITEN_VOCAB]) {
+      const clean = sanitizeKaitenWordEntry(item);
+      if (!clean) continue;
       if (item.tier <= unlockedTier) {
-        const clean = sanitizeKaitenWordEntry(item);
-        if (clean) merged.set(clean.word, clean);
+        merged.set(clean.word, clean);
+      } else if (getKaitenVocabularyUnlockLevel(clean.word, item.tier) <= currentLevel) {
+        earlyUnlocks.set(clean.word, clean);
       }
     }
-    for (const item of KAITEN_VOCAB) {
-      if (item.tier <= unlockedTier) {
-        const clean = sanitizeKaitenWordEntry(item);
-        if (clean) merged.set(clean.word, clean);
-      }
+    for (const [word, item] of earlyUnlocks) {
+      if (!merged.has(word)) merged.set(word, item);
     }
     for (const card of vocabDeck || []) {
       const clean = sanitizeKaitenWordEntry({
@@ -697,7 +700,7 @@ export default function SushiGame({
       if (clean) merged.set(clean.word, clean);
     }
     return [...merged.values()];
-  }, [extendedDict, unlockedTier, vocabDeck]);
+  }, [currentLevel, extendedDict, unlockedTier, vocabDeck]);
 
   const wordLookupMap = useMemo(() => {
     const map = new Map();
@@ -2607,7 +2610,7 @@ export default function SushiGame({
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px", fontWeight: 700, color: "var(--k-text-muted)", fontVariantNumeric: "tabular-nums" }}>
                         <span>Form {chefPortrait.tier}/{CHEF_FORMS.length}</span>
-                        <span>N{Math.max(1, 6 - unlockedTier)} Vocab</span>
+                        <span>{wordPool.length.toLocaleString()} words</span>
                       </div>
                     </div>
 
