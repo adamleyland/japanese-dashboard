@@ -5,7 +5,8 @@ import { BookOpen, Check, Mic, Sparkles, Square } from "lucide-react";
 import NaturalJapaneseFeedback from "./NaturalJapaneseFeedback";
 import styles from "./Kotonoha.module.css";
 
-const MAX_RECORDING_MS = 60000;
+const MAX_RECORDING_MINUTES = 3;
+const MAX_RECORDING_MS = MAX_RECORDING_MINUTES * 60_000;
 
 export default function RetellExercise({ onFinish, savedWordsSet, activeWord, onTapWord }) {
   const [passage, setPassage] = useState(null);
@@ -115,6 +116,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
             }),
             signal: controller.signal,
           });
+          if (response.status === 413) throw new Error("This recording is too large. Try a shorter clip and continue in a second recording.");
           const result = await response.json();
           if (!response.ok || result.error) throw new Error("Dictation failed. Try again or type your retelling.");
           if (!result.transcript) throw new Error("No clear Japanese speech detected. Please try again.");
@@ -180,7 +182,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
       </h2>
       <p style={{ margin: 0, color: "var(--k-text-muted)", fontSize: 13 }}>
         {isRetelling
-          ? "Describe the main idea and a couple of details in Japanese. You can type or record up to a minute at a time."
+          ? `Describe the main idea and a couple of details in Japanese. You can type or record up to ${MAX_RECORDING_MINUTES} minutes at a time.`
           : "Read a short Japanese passage, then retell it from memory."}
       </p>
       {canRead && (

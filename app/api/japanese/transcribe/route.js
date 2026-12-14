@@ -50,7 +50,7 @@ export async function POST(request) {
         body: JSON.stringify({
           model,
           temperature: 0,
-          max_tokens: isRetelling ? 1200 : 80,
+          max_tokens: isRetelling ? 3000 : 80,
           messages: [
             {
               role: "user",
@@ -72,7 +72,7 @@ export async function POST(request) {
             },
           ],
         }),
-        ...(isRetelling ? { signal: AbortSignal.timeout(15000) } : {}),
+        ...(isRetelling ? { signal: AbortSignal.timeout(30000) } : {}),
       }).catch((error) => {
         if (!isRetelling) throw error;
         return null;
