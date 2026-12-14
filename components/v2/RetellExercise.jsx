@@ -13,6 +13,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
   const [level, setLevel] = useState("N4");
   const [isRetelling, setIsRetelling] = useState(false);
   const [draft, setDraft] = useState("");
+  const [usedDictation, setUsedDictation] = useState(false);
   const [showPassage, setShowPassage] = useState(false);
   const [activity, setActivity] = useState("");
   const [error, setError] = useState("");
@@ -122,6 +123,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
           if (!result.transcript) throw new Error("No clear Japanese speech detected. Please try again.");
           if (!controller.signal.aborted) {
             setFeedback(null);
+            setUsedDictation(true);
             setDraft((current) => [current.trimEnd(), result.transcript].filter(Boolean).join("\n"));
           }
         } catch (cause) {
@@ -243,6 +245,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
                 setActivity("");
               }
               setFeedback(null);
+              if (!event.target.value.trim()) setUsedDictation(false);
               setDraft(event.target.value);
             }}
           />
@@ -259,8 +262,9 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
             />
           )}
           <button type="button" className={styles.primaryBtn} disabled={busy || !hasResponse} onClick={() => {
-            onFinish(draft.trim());
+            onFinish(draft.trim(), usedDictation);
             setDraft("");
+            setUsedDictation(false);
             setFeedback(null);
             setIsRetelling(false);
             setShowPassage(false);

@@ -105,7 +105,7 @@ export default function KotonohaApp() {
   const [authUser, setAuthUser] = useState(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [activeTab, setActiveTab] = useState("circuit"); // "circuit" | "watch" | "play" | "progress"
-  const lingqStats = useLingQStats({ enabled: activeTab === "progress" });
+  const lingqStats = useLingQStats({ enabled: Boolean(authUser?.id) });
   const [accountOpen, setAccountOpen] = useState(false);
   const [historyMetric, setHistoryMetric] = useState("");
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
@@ -157,10 +157,11 @@ export default function KotonohaApp() {
   const userId = authUser?.id || "";
   const [dashboardReadingWords, setDashboardReadingWords] = useState(null);
   const [readingTotalsError, setReadingTotalsError] = useState(false);
+  const [readingRefreshToken, setReadingRefreshToken] = useState(0);
+  const viewingProgress = activeTab === "progress";
   useEffect(() => {
-    setDashboardReadingWords(null);
     setReadingTotalsError(false);
-    if (!userId || activeTab !== "progress") return;
+    if (!userId) return;
     let active = true;
     fetchDashboardReadingWords(userId).then(words => {
       if (active) setDashboardReadingWords(words);
@@ -168,7 +169,7 @@ export default function KotonohaApp() {
       if (active) setReadingTotalsError(true);
     });
     return () => { active = false; };
-  }, [activeTab, userId]);
+  }, [viewingProgress, readingRefreshToken, userId]);
   const combinedReadingWords = lingqStats.hasStats && dashboardReadingWords !== null
     ? lingqStats.totalWordsRead + dashboardReadingWords
     : null;
@@ -588,7 +589,8 @@ export default function KotonohaApp() {
           window.dispatchEvent(new CustomEvent("kotonoha:cloud-save-updated", { detail: row }));
         }
       },
-      onTrackingChange: () => {
+      onTrackingChange: (row) => {
+        if (row?.metric === "reading") setReadingRefreshToken((token) => token + 1);
         window.clearTimeout(realtimeRefreshTimerRef.current);
         realtimeRefreshTimerRef.current = window.setTimeout(() => {
           void refreshMetrics();
@@ -774,6 +776,7 @@ export default function KotonohaApp() {
             ? await reduceTrackingEvent(metric, Math.abs(amount), meta)
             : await addTrackingEvent(metric, amount, meta);
         setHistoryRefreshToken((t) => t + 1);
+        if (metric === "reading") setReadingRefreshToken((token) => token + 1);
         if (persisted && userId) {
           void refreshMetrics();
         }
@@ -871,7 +874,7 @@ export default function KotonohaApp() {
   }, [heatmapDays]);
 
   const listeningHrs = Number(totals.listening || 0);
-  const readingHrs = (combinedReadingWords ?? 0) / 10000;
+  const readingHrs = (combinedReadingWords ?? totals.reading ?? 0) / 10000;
   const shadowingHrs = Number(totals.shadowing || 0);
   // Real Gaming Hours: use synced Steam/Xbox/Steam Deck totalHours whenever synced games exist (so excluding all games shows 0.0h)
   const gamingHrs =
@@ -917,7 +920,7 @@ export default function KotonohaApp() {
 
   const breakdown = [
     { key: "listening", label: "Listening", hours: listeningHrs, color: "#eab308" },
-    { key: "reading", label: "Reading", hours: combinedReadingWords === null ? null : readingHrs, color: "#3b82f6" },
+    { key: "reading", label: "Reading", hours: combinedReadingWords !== null || totalsReady ? readingHrs : null, color: "#3b82f6" },
     { key: "gaming", label: "Gaming", hours: gamingHrs, color: "#8b5cf6" },
     { key: "shadowing", label: "Shadowing", hours: shadowingHrs, color: "#ef4444" },
     { key: "writing", label: "Writing", hours: writingHrs, color: "#10b981" },
@@ -1106,8 +1109,8 @@ export default function KotonohaApp() {
                 onLogReadingWords={(words, note) => {
                   void logMetric({ metric: "reading", amount: words, source: "kotonoha_reader", note });
                 }}
-                onBankWritingWords={(words) => {
-                  void logMetric({ metric: "writing", amount: words, source: "kotonoha_journal" });
+                onBankWritingWords={(words, source) => {
+                  void logMetric({ metric: "writing", amount: words, source });
                 }}
                 syncedDailyStory={syncedDailyStory}
                 onCloudDailyStory={handleCloudDailyStory}
@@ -1463,6 +1466,9 @@ export default function KotonohaApp() {
         userId={userId}
         totals={totals}
         totalsReady={totalsReady}
+        gamingHours={gamingData.loading ? null : gamingHrs}
+        immersionHours={gamingData.loading || lingqStats.loading ? null : totalImmersionHours}
+        readingWords={combinedReadingWords ?? (totalsReady && !lingqStats.loading ? totals.reading : null)}
         quests={clearedVoiceQuests}
         refreshToken={historyRefreshToken}
         open={achievementsOpen}

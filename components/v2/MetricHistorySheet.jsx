@@ -35,6 +35,8 @@ const SOURCE_LABELS = {
   kotonoha_shadowing: "Shadowing",
   kotonoha_reader: "Daily Read",
   kotonoha_journal: "Journal",
+  kotonoha_retell: "Retell",
+  kotonoha_retell_dictated: "Dictated retell",
   kotonoha_quick_log: "Quick Log",
   stopwatch: "Stopwatch",
   audiobook: "Audiobook",
@@ -111,22 +113,16 @@ export default function MetricHistorySheet({
       created_at: ev.created_at,
     }));
 
-    if (!userId) {
-      setFetchState({
-        key: requestKey,
-        events: pending.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
-        error: "",
-      });
-      return undefined;
-    }
-
-    supabase
-      .from("tracking_events")
-      .select("id, client_event_id, metric, amount, unit, kind, source, note, created_at")
-      .eq("user_id", userId)
-      .eq("metric", metric)
-      .order("created_at", { ascending: false })
-      .limit(100)
+    const query = userId
+      ? supabase
+          .from("tracking_events")
+          .select("id, client_event_id, metric, amount, unit, kind, source, note, created_at")
+          .eq("user_id", userId)
+          .eq("metric", metric)
+          .order("created_at", { ascending: false })
+          .limit(100)
+      : Promise.resolve({ data: [], error: null });
+    query
       .then(({ data, error: queryError }) => {
         if (!active) return;
         if (queryError) {

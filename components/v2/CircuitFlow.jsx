@@ -29,6 +29,7 @@ import { DEFAULT_CIRCUIT_SETTINGS } from "@/lib/circuitSettings";
 import { getFocusWordsForReading } from "@/lib/kaitenFsrs";
 import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
 import { addJournalEntry, readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
+import { DICTATED_RETELL_TRACKING_SOURCE, RETELL_TRACKING_SOURCE } from "@/lib/studyAchievements.mjs";
 import { TappableText, speakJapanese } from "./TappableText";
 import SushiGame from "./SushiGame";
 import WatchTab from "./WatchTab";
@@ -935,7 +936,7 @@ export default function CircuitFlow({
     setJournalDraft("");
   }
 
-  function finishOutput(response) {
+  function finishOutput(response, source = "kotonoha_journal") {
     setShadowRunning(false);
     shadowRunningRef.current = false;
     stopShadowAudio();
@@ -945,7 +946,7 @@ export default function CircuitFlow({
       const nextEntries = addJournalEntry(userId, trimmed);
       onCloudJournalEntries?.(nextEntries);
       const words = Math.max(5, Math.round(trimmed.replace(/\s+/g, "").length / 2));
-      onBankWritingWords(words);
+      onBankWritingWords(words, source);
     }
     setShadowPhase("idle");
     setShadowIndex(0);
@@ -1586,7 +1587,10 @@ export default function CircuitFlow({
               </div>
             ) : outputMode === "retell" ? (
               <RetellExercise
-                onFinish={finishOutput}
+                onFinish={(response, usedDictation) => finishOutput(
+                  response,
+                  usedDictation ? DICTATED_RETELL_TRACKING_SOURCE : RETELL_TRACKING_SOURCE,
+                )}
                 savedWordsSet={savedWordsSet}
                 activeWord={activeWord}
                 onTapWord={onTapWord}
