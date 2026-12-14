@@ -102,6 +102,16 @@ const FALLBACK_GRAMMAR_POINTS = [
 ];
 
 const SUPPORTED_JLPT_LEVELS = new Set(["N5", "N4", "N3", "N2", "N1"]);
+const PASSAGE_STYLES = [
+  "a fictional scene in any genre or setting",
+  "a true story about a documented event or person",
+  "a short explanatory piece on any real-world subject",
+  "a news-style report on a well-established real event",
+  "an explicitly fictional news report about an imagined event",
+  "a description of a place, community, tradition, or subculture",
+  "a surprising example from nature, science, technology, or the arts",
+  "a short account of a debate, decision, discovery, or change",
+];
 
 export async function POST(request) {
   const auth = await requireAuthenticatedUser();
@@ -322,7 +332,10 @@ function buildOpenRouterHeaders({ apiKey, appName, siteUrl }) {
 function buildOpenRouterRequest(action, payload, model) {
   if (action === "passage") {
     const level = normalizeJlptLevel(payload?.jlptLevel);
-    const previousTitle = truncateText(payload?.previousTitle, 100);
+    const style = PASSAGE_STYLES[Math.floor(Math.random() * PASSAGE_STYLES.length)];
+    const recentTitles = (Array.isArray(payload?.recentTitles) ? payload.recentTitles.slice(0, 8) : [payload?.previousTitle])
+      .filter((title) => typeof title === "string" && title.trim())
+      .map((title) => truncateText(title, 100));
     return {
       model,
       temperature: 0.9,
@@ -331,11 +344,11 @@ function buildOpenRouterRequest(action, payload, model) {
       messages: [
         {
           role: "system",
-          content: "Create short Japanese reading passages for a learner to retell from memory. Return JSON only, with string fields title and text. Both must be in Japanese. Write a single paragraph of 4–5 short sentences with one clear main idea and two or three concrete details. Choose an everyday topic or a small fictional event. Omit translations, questions, markdown and furigana.",
+          content: "Create short Japanese reading passages for a learner to retell from memory. Return JSON only, with Japanese string fields title and text. Write one paragraph of 4–5 short sentences with a clear main idea and two or three concrete details. You may choose any subject. Match the JLPT level through vocabulary and grammar even when the subject is unusual or complex. For nonfiction and real news, use well-established facts and never invent current events, quotes, or figures. Explicitly identify fictional news as fiction in the Japanese title. Omit translations, questions, markdown and furigana.",
         },
         {
           role: "user",
-          content: `Use vocabulary and grammar suitable for JLPT ${level}. Choose a different topic from this previous title, if supplied: ${JSON.stringify(previousTitle)}.`,
+          content: `Write ${style} at JLPT ${level}. Choose a specific, fresh topic and avoid reusing the subjects, settings or scenarios from these recent titles: ${JSON.stringify(recentTitles)}.`,
         },
       ],
     };

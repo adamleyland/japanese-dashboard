@@ -17,6 +17,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState(null);
   const operation = useRef(null);
+  const recentTitles = useRef([]);
 
   useEffect(() => () => {
     operation.current?.abort();
@@ -31,7 +32,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
       const response = await fetch("/api/writing/coach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "passage", jlptLevel: level, previousTitle: passage?.title }),
+        body: JSON.stringify({ action: "passage", jlptLevel: level, recentTitles: recentTitles.current }),
         signal: controller.signal,
       });
       const result = await response.json();
@@ -39,6 +40,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
         throw new Error(result.error || "Could not generate a passage. Please try again.");
       }
       if (controller.signal.aborted) return;
+      recentTitles.current = [result.passage.title, ...recentTitles.current].slice(0, 8);
       setShowPassage(false);
       setPassage({ ...result.passage, level });
     } catch (cause) {
