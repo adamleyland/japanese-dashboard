@@ -167,6 +167,7 @@ export default function CircuitFlow({
   const [readTapCount, setReadTapCount] = useState(0);
   const storyCacheKey = `kotonoha_daily_read_v4:${userId || "local"}:${todayDayKey}:${readLength}`;
   const readHistoryKey = `kotonoha_read_history_v1:${userId || "local"}`;
+  const readFocusHistoryKey = `kotonoha_read_focus_history_v1:${userId || "local"}`;
   const [aiStory, setAiStory] = useState(() => readLocalJson(storyCacheKey, null));
   const [storyLoading, setStoryLoading] = useState(false);
   const [readSlow, setReadSlow] = useState(false);
@@ -239,9 +240,10 @@ export default function CircuitFlow({
       const excludeIds = [...new Set(combined.map((h) => h?.id).filter(Boolean))].slice(0, 40);
       const excludeCategories = [...new Set(combined.map((h) => h?.category).filter(Boolean))].slice(0, 3);
 
-      // Closed-loop 4 Strands: weave up to 5 active mined/weak Kaiten words naturally into today's read!
       const kaitenSave = readLocalJson(`kotonoha_sushi_rpg_v2:${userId || "local"}`, {});
-      const focusWords = getFocusWordsForReading(kaitenSave, vocabDeck, 5);
+      const focusHistory = readLocalJson(readFocusHistoryKey, []);
+      const recentFocus = Array.isArray(focusHistory) ? focusHistory.slice(0, 2) : [];
+      const focusWords = getFocusWordsForReading(kaitenSave, vocabDeck, 5, recentFocus.flat());
       const res = await fetch("/api/japanese/story", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -258,6 +260,9 @@ export default function CircuitFlow({
       if (data?.story?.paragraphs?.length) {
         setAiStory(data.story);
         const isLiveStory = data.source !== "fallback";
+        if (data.source === "openrouter") {
+          writeLocalJson(readFocusHistoryKey, [focusWords, ...recentFocus].slice(0, 2));
+        }
         recordStoryInHistory(data.story, { syncDaily: isLiveStory });
         // Only cache non-offline stories for the full day so live articles always replace emergency fallbacks
         if (isLiveStory) {
@@ -286,7 +291,7 @@ export default function CircuitFlow({
     } finally {
       setStoryLoading(false);
     }
-  }, [aiStory, readHistoryKey, readLength, readerLevel, recordStoryInHistory, storyCacheKey, userId, vocabDeck]);
+  }, [aiStory, readFocusHistoryKey, readHistoryKey, readLength, readerLevel, recordStoryInHistory, storyCacheKey, userId, vocabDeck]);
 
   useEffect(() => {
     if (stage === "read" && !aiStory && !storyLoading) {

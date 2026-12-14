@@ -488,7 +488,7 @@ export async function POST(request) {
       : "";
 
     const focusContext = focusWords.length
-      ? `・復習語彙（i+1強化）: 次の単語のうち2〜3語を、文章の流れを壊さない範囲で自然に織り込むこと → ${focusWords.join("、")}`
+      ? `・復習語彙: 内容に自然に合う場合に限り、次の単語から最大2語を、それぞれ1回だけ使うこと。合う単語がなければ使わなくてよい → ${focusWords.join("、")}`
       : "";
 
     const avoidContext = excludeTitles.length
