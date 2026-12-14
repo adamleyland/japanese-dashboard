@@ -44,6 +44,7 @@ import {
 } from "@/lib/kaitenCloudSync";
 import { plateRewards, unlocksBetween } from "@/lib/kaitenRewards.mjs";
 import { getKaitenVocabularyUnlockLevel } from "@/lib/kaitenVocabularyUnlocks.mjs";
+import { getKaitenReviewProgress } from "@/lib/kaitenProgress.mjs";
 import { KAITEN_MASTERY_STREAK, pickSmartFsrsWord, updateFsrsCard } from "@/lib/kaitenFsrs";
 import {
   hapticBoss,
@@ -2274,21 +2275,12 @@ export default function SushiGame({
   const masteredCount = Object.values(save?.fsrs || {}).filter(
     card => card?.correctStreak >= KAITEN_MASTERY_STREAK,
   ).length;
-  const progress = useMemo(() => {
-    const words = new Set([
-      ...Object.keys(save?.fsrs || {}),
-      ...Object.keys(save?.mastered || {}),
-      ...Object.keys(save?.missed || {}),
-    ]);
-    let correct = 0;
-    let missed = 0;
-    for (const word of words) {
-      const card = save?.fsrs?.[word];
-      correct += Math.max(card?.reps || 0, save?.mastered?.[word] || 0);
-      missed += Math.max(card?.lapses || 0, save?.missed?.[word] || 0);
-    }
-    return { words: words.size, reviews: Math.max(correct, save?.totalServed || 0) + missed };
-  }, [save]);
+  const progress = useMemo(() => getKaitenReviewProgress(save), [save]);
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("kotonoha:kaiten-reviews", {
+      detail: { userId, reviews: progress.reviews },
+    }));
+  }, [progress.reviews, userId]);
   const missedWords = useMemo(
     () =>
       Object.entries(save?.missed || {})

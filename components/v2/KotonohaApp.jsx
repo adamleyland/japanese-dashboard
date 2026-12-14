@@ -86,6 +86,7 @@ import SushiGame from "./SushiGame";
 import { KaitenNavIcon, KotonohaLogo } from "./KotonohaBrand";
 import KotonohaGaming from "./KotonohaGaming";
 import MetricHistorySheet from "./MetricHistorySheet";
+import StudyAchievements from "./StudyAchievements";
 import useLingQStats from "@/hooks/useLingQStats";
 import styles from "./Kotonoha.module.css";
 
@@ -118,6 +119,8 @@ export default function KotonohaApp() {
   const shortsFeedRef = useRef(null);
 
   const [totals, setTotals] = useState(createEmptyTrackingTotals);
+  const [totalsReady, setTotalsReady] = useState(false);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
   const [todayMinutes, setTodayMinutes] = useState(0);
   const [todayBreakdown, setTodayBreakdown] = useState({
     kaitenWords: 0,
@@ -467,6 +470,7 @@ export default function KotonohaApp() {
         writing: Number(serverTotals?.writing || 0) + Number(pending?.writing || 0),
         gaming: Number(serverTotals?.gaming || 0) + Number(pending?.gaming || 0),
       });
+      setTotalsReady(true);
 
       const byDay = new Map();
       let minsToday = 0;
@@ -912,12 +916,16 @@ export default function KotonohaApp() {
   }
 
   const breakdown = [
-    { key: "listening", label: "Listening", value: `${listeningHrs.toFixed(1)}h`, pct: (listeningHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#eab308" },
-    { key: "reading", label: "Reading", value: combinedReadingWords === null ? "—" : `${combinedReadingWords.toLocaleString()}w`, pct: (readingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#3b82f6" },
-    { key: "gaming", label: "Gaming", value: `${gamingHrs.toFixed(1)}h`, pct: (gamingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#8b5cf6" },
-    { key: "shadowing", label: "Shadowing", value: `${shadowingHrs.toFixed(1)}h`, pct: (shadowingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#ef4444" },
-    { key: "writing", label: "Writing", value: `${Math.round(Number(totals.writing || 0)).toLocaleString()}w`, pct: (writingHrs / Math.max(0.1, totalImmersionHours)) * 100, color: "#10b981" },
-  ];
+    { key: "listening", label: "Listening", hours: listeningHrs, color: "#eab308" },
+    { key: "reading", label: "Reading", hours: combinedReadingWords === null ? null : readingHrs, color: "#3b82f6" },
+    { key: "gaming", label: "Gaming", hours: gamingHrs, color: "#8b5cf6" },
+    { key: "shadowing", label: "Shadowing", hours: shadowingHrs, color: "#ef4444" },
+    { key: "writing", label: "Writing", hours: writingHrs, color: "#10b981" },
+  ].map((item) => ({
+    ...item,
+    value: item.hours === null ? "—" : `${item.hours.toFixed(1)}h`,
+    pct: totalImmersionHours > 0 ? ((item.hours ?? 0) / totalImmersionHours) * 100 : 0,
+  }));
 
   function handleQuickLogSubmit(e) {
     e.preventDefault();
@@ -1268,6 +1276,16 @@ export default function KotonohaApp() {
                       {totalImmersionHours.toFixed(0)}h total
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    aria-label="Study achievements"
+                    aria-haspopup="dialog"
+                    title="Study achievements"
+                    onClick={() => setAchievementsOpen(true)}
+                  >
+                    <Trophy size={19} aria-hidden="true" />
+                  </button>
                 </div>
                 <div className={styles.heatmapGrid}>
                   {heatmapDays.map((day) => {
@@ -1379,7 +1397,7 @@ export default function KotonohaApp() {
                             <div
                               style={{
                                 height: "100%",
-                                width: `${Math.max(3, Math.min(100, item.pct))}%`,
+                                width: `${Math.min(100, item.pct)}%`,
                                 background: item.color,
                                 borderRadius: "999px",
                               }}
@@ -1415,6 +1433,9 @@ export default function KotonohaApp() {
                       );
                     })}
                   </div>
+                  <small style={{ color: "var(--k-text-muted)", fontSize: "12px" }}>
+                    Reading and writing hours are estimated from word counts.
+                  </small>
                 </section>
               </div>
             </motion.div>
@@ -1437,6 +1458,17 @@ export default function KotonohaApp() {
         onClose={() => setLookupState({ word: "", context: "" })}
       />
 
+      <StudyAchievements
+        key={userId}
+        userId={userId}
+        totals={totals}
+        totalsReady={totalsReady}
+        quests={clearedVoiceQuests}
+        refreshToken={historyRefreshToken}
+        open={achievementsOpen}
+        onOpen={() => setAchievementsOpen(true)}
+        onClose={() => setAchievementsOpen(false)}
+      />
       {/* Stat Session Log History Sheet */}
       <MetricHistorySheet
         metric={historyMetric}
