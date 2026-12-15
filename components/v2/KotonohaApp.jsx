@@ -181,7 +181,7 @@ export default function KotonohaApp() {
     ? lingqStats.totalWordsRead + dashboardReadingWords
     : null;
   const [todayKey, setTodayKey] = useState(getLocalDayKey);
-  const circuitStorageKey = `kotonoha_circuit_v1:${userId || "local"}:${todayKey}`;
+  const circuitStorageKey = `kotonoha_circuit_v2:${userId || "local"}:${todayKey}`;
   const completedStages = circuitProgress?.key === circuitStorageKey ? circuitProgress.stages : EMPTY_STAGES;
 
   useEffect(() => {
@@ -278,11 +278,10 @@ export default function KotonohaApp() {
         writeLocalJson(`kotonoha_reader_level_v1:${userId || "local"}`, p.readerLevel);
         setReaderLevel(p.readerLevel);
       }
-      // Cross-device Daily Circuit checkmarks (union remote + local for todayKey!)
-      if (p.dailyCircuit && p.dailyCircuit.date === todayKey && Array.isArray(p.dailyCircuit.stages)) {
+      if (p.dailyCircuitV2?.date === todayKey && Array.isArray(p.dailyCircuitV2.stages)) {
         setCircuitProgress((prev) => {
           const currentStages = prev?.key === circuitStorageKey ? prev.stages : EMPTY_STAGES;
-          const mergedSet = new Set([...currentStages, ...localStages, ...p.dailyCircuit.stages]);
+          const mergedSet = new Set([...currentStages, ...localStages, ...p.dailyCircuitV2.stages]);
           writeLocalJson(circuitStorageKey, [...mergedSet]);
           return { key: circuitStorageKey, stages: mergedSet };
         });
@@ -344,9 +343,9 @@ export default function KotonohaApp() {
       const p = res.profile;
       const seedPatch = {};
       if (localStages.length > 0) {
-        const remoteTodayStages = p.dailyCircuit?.date === todayKey && Array.isArray(p.dailyCircuit.stages) ? p.dailyCircuit.stages : [];
+        const remoteTodayStages = p.dailyCircuitV2?.date === todayKey && Array.isArray(p.dailyCircuitV2.stages) ? p.dailyCircuitV2.stages : [];
         if (localStages.some((s) => !remoteTodayStages.includes(s))) {
-          seedPatch.dailyCircuit = { date: todayKey, stages: [...new Set([...remoteTodayStages, ...localStages])] };
+          seedPatch.dailyCircuitV2 = { date: todayKey, stages: [...new Set([...remoteTodayStages, ...localStages])] };
         }
       }
       if (Array.isArray(localClearedQuests) && localClearedQuests.length > 0) {
@@ -387,7 +386,7 @@ export default function KotonohaApp() {
         clearedVoiceQuests: Array.isArray(localClearedQuests) ? localClearedQuests : [],
         journalEntries: localJournal,
         readStoryHistory: Array.isArray(localReadHistory) ? localReadHistory : [],
-        ...(localStages.length > 0 ? { dailyCircuit: { date: todayKey, stages: [...new Set(localStages)] } } : {}),
+        ...(localStages.length > 0 ? { dailyCircuitV2: { date: todayKey, stages: [...new Set(localStages)] } } : {}),
       };
       const up = await syncKotonohaLearningCloud(userId, initialSeed);
       if (up.status === "ok") {
@@ -474,7 +473,7 @@ export default function KotonohaApp() {
         writeLocalJson(circuitStorageKey, stagesArr);
         if (isValidSupabaseUserId(userId)) {
           void syncKotonohaLearningCloud(userId, {
-            dailyCircuit: { date: todayKey, stages: stagesArr },
+            dailyCircuitV2: { date: todayKey, stages: stagesArr },
           });
         }
         return { key: circuitStorageKey, stages: next };
@@ -511,7 +510,6 @@ export default function KotonohaApp() {
 
       const byDay = new Map();
       let minsToday = 0;
-      const inferredTodayStages = new Set();
       let todayKaitenWords = 0;
       let todayArticlesRead = 0;
       let todayLatestArticleTitle = "";
@@ -538,17 +536,14 @@ export default function KotonohaApp() {
           minsToday += minutes;
           const src = String(row.source || "").toLowerCase();
           if (src === "sushi_recall" || src === "sushi_game") {
-            inferredTodayStages.add("recall");
             todayKaitenWords += Math.round(amt);
           } else if (src === "kotonoha_reader") {
-            inferredTodayStages.add("read");
             todayArticlesRead += 1;
             todayReadingWords += Math.round(amt);
             if (!todayLatestArticleTitle && row.note) {
               todayLatestArticleTitle = String(row.note).trim();
             }
           } else if (src === "youtube_v2" || src === "shorts" || row.metric === "listening") {
-            inferredTodayStages.add("listen");
             if (src === "youtube_v2" || src === "shorts") todayYoutubeVideos += 1;
             todayListeningMins += minutes;
           } else if (
@@ -557,7 +552,6 @@ export default function KotonohaApp() {
             row.metric === "shadowing" ||
             row.metric === "writing"
           ) {
-            inferredTodayStages.add("output");
             if (row.metric === "shadowing") todayOutputMins += minutes;
             if (row.metric === "writing") todayJournalWords += Math.round(amt);
           }
@@ -581,33 +575,10 @@ export default function KotonohaApp() {
         journalWords: todayJournalWords,
       });
 
-      // Backfill/union any circuit stages already logged today from another device (Desktop <-> Phone!)
-      if (inferredTodayStages.size > 0) {
-        setCircuitProgress((prev) => {
-          let changed = false;
-          const next = new Set(prev?.key === circuitStorageKey ? prev.stages : readCircuitStages(circuitStorageKey));
-          for (const st of inferredTodayStages) {
-            if (!next.has(st)) {
-              next.add(st);
-              changed = true;
-            }
-          }
-          if (changed) {
-            const arr = [...next];
-            writeLocalJson(circuitStorageKey, arr);
-            if (isValidSupabaseUserId(userId)) {
-              void syncKotonohaLearningCloud(userId, {
-                dailyCircuit: { date: todayKey, stages: arr },
-              });
-            }
-          }
-          return changed ? { key: circuitStorageKey, stages: next } : prev;
-        });
-      }
     } catch (err) {
       console.error("[Kotonoha] Failed to load metrics", err);
     }
-  }, [circuitStorageKey, todayKey, userId]);
+  }, [todayKey, userId]);
 
   useEffect(() => {
     void refreshMetrics();
