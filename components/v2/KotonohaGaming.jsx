@@ -4,13 +4,16 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle2,
+  Clock,
   EyeOff,
   Gamepad2,
   Library,
   Loader2,
   Lock,
   LockOpen,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Search,
   Trophy,
   X,
@@ -26,11 +29,24 @@ import {
 } from "@/lib/gaming/gaming-utils";
 import styles from "./Kotonoha.module.css";
 
-function KotonohaGameDetailSheet({ game, onToggleIncluded, onClose }) {
+function formatSignedHours(minutes) {
+  const hrs = Math.round(((Number(minutes) || 0) / 60) * 10) / 10;
+  if (hrs === 0) return "0h";
+  return `${hrs > 0 ? "+" : ""}${hrs}h`;
+}
+
+function KotonohaGameDetailSheet({ game, onToggleIncluded, onAdjustPlaytime, onClose }) {
   const data = useAchievements(game);
   const art = useGameArtwork(game);
   const metadata = game?.raw?.metadata || {};
   const isIncluded = game?.includeInOverallTotal !== false;
+  const rawMinutes = Number(
+    game?.rawMinutesPlayedTotal !== undefined ? game.rawMinutesPlayedTotal : game?.minutesPlayedTotal || 0,
+  );
+  const adjustmentMinutes = Math.round(Number(game?.playtimeAdjustmentMinutes || 0));
+  const [editingTime, setEditingTime] = useState(false);
+  const [adjustMode, setAdjustMode] = useState("delta"); // "delta" | "exact"
+  const [hoursInput, setHoursInput] = useState("");
   const achievements = data.game?.achievements || [];
   const unlocked = achievements.filter((item) => item.unlocked).length;
   const pct = achievements.length ? Math.round((unlocked / achievements.length) * 100) : 0;
@@ -225,12 +241,40 @@ function KotonohaGameDetailSheet({ game, onToggleIncluded, onClose }) {
             )}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
-              <div style={{ padding: "10px", borderRadius: "14px", background: "var(--k-surface-soft)", display: "grid", gap: "2px" }}>
-                <span className={styles.eyebrow}>Playtime</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingTime((prev) => !prev);
+                  setHoursInput("");
+                }}
+                title="Adjust playtime"
+                style={{
+                  padding: "10px",
+                  borderRadius: "14px",
+                  border: editingTime || adjustmentMinutes !== 0
+                    ? "1px solid rgba(139,92,246,0.45)"
+                    : "1px solid transparent",
+                  background: "var(--k-surface-soft)",
+                  color: "var(--k-text)",
+                  display: "grid",
+                  gap: "2px",
+                  textAlign: "left",
+                  cursor: "pointer",
+                }}
+              >
+                <span className={styles.eyebrow} style={{ display: "inline-flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
+                  <span>Playtime</span>
+                  <Pencil size={10} style={{ opacity: 0.7 }} />
+                </span>
                 <strong style={{ fontSize: "16px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
                   {formatPlaytimeCompact(game.minutesPlayedTotal)}
                 </strong>
-              </div>
+                {adjustmentMinutes !== 0 && (
+                  <span style={{ fontSize: "10px", fontWeight: 700, color: "#8b5cf6", fontVariantNumeric: "tabular-nums" }}>
+                    {formatSignedHours(adjustmentMinutes)} adj
+                  </span>
+                )}
+              </button>
               <div style={{ padding: "10px", borderRadius: "14px", background: "var(--k-surface-soft)", display: "grid", gap: "2px" }}>
                 <span className={styles.eyebrow}>Trophies</span>
                 <strong style={{ fontSize: "16px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
@@ -244,6 +288,146 @@ function KotonohaGameDetailSheet({ game, onToggleIncluded, onClose }) {
                 </strong>
               </div>
             </div>
+
+            {/* Inline Playtime Adjustment Panel (stores signed offset so future Steam/Xbox play keeps auto-tracking!) */}
+            {editingTime && onAdjustPlaytime && (
+              <div
+                style={{
+                  padding: "12px",
+                  borderRadius: "14px",
+                  background: "var(--k-surface-soft)",
+                  border: "1px solid rgba(139,92,246,0.35)",
+                  display: "grid",
+                  gap: "10px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <Clock size={14} color="#8b5cf6" />
+                    <span style={{ fontSize: "12.5px", fontWeight: 800 }}>Adjust Playtime</span>
+                  </div>
+                  {adjustmentMinutes !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onAdjustPlaytime(game, 0)}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        color: "var(--k-accent)",
+                        fontSize: "11.5px",
+                        fontWeight: 800,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        cursor: "pointer",
+                        padding: "2px 4px",
+                      }}
+                    >
+                      <RotateCcw size={11} /> Reset ({formatPlaytimeCompact(rawMinutes)})
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ fontSize: "11.5px", color: "var(--k-text-muted)", lineHeight: 1.4 }}>
+                  Synced: <strong>{formatPlaytimeCompact(rawMinutes)}</strong>
+                  {adjustmentMinutes !== 0 ? (
+                    <>
+                      {" "}· Offset: <strong>{formatSignedHours(adjustmentMinutes)}</strong>
+                      {" "}· Counted: <strong>{formatPlaytimeCompact(game.minutesPlayedTotal)}</strong>
+                    </>
+                  ) : (
+                    " · Offsets keep future Steam/Xbox sessions tracking automatically."
+                  )}
+                </div>
+
+                {/* Quick 1-Tap Hour Offset Pills */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "5px" }}>
+                  {[-20, -10, -5, -1, 1].map((deltaHrs) => (
+                    <button
+                      key={deltaHrs}
+                      type="button"
+                      className={styles.secondaryBtn}
+                      style={{ padding: "7px 4px", fontSize: "11.5px", fontWeight: 800 }}
+                      onClick={() => {
+                        const nextAdj = Math.max(-rawMinutes, adjustmentMinutes + deltaHrs * 60);
+                        onAdjustPlaytime(game, nextAdj);
+                      }}
+                    >
+                      {deltaHrs > 0 ? `+${deltaHrs}h` : `${deltaHrs}h`}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Mode Switch + Custom Hours Input */}
+                <div style={{ display: "flex", gap: "5px" }}>
+                  {[
+                    { key: "delta", label: "Add / Subtract hrs" },
+                    { key: "exact", label: "Set Exact hrs" },
+                  ].map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      onClick={() => {
+                        setAdjustMode(m.key);
+                        setHoursInput(
+                          m.key === "exact"
+                            ? String(Math.round((Number(game.minutesPlayedTotal || 0) / 60) * 10) / 10)
+                            : "",
+                        );
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: "5px 8px",
+                        borderRadius: "8px",
+                        border: "1px solid var(--k-border)",
+                        background: adjustMode === m.key ? "rgba(139,92,246,0.18)" : "transparent",
+                        color: adjustMode === m.key ? "#8b5cf6" : "var(--k-text-muted)",
+                        fontSize: "11px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Number(hoursInput);
+                    if (!Number.isFinite(parsed)) return;
+                    if (adjustMode === "exact") {
+                      const targetMins = Math.max(0, Math.round(parsed * 60));
+                      onAdjustPlaytime(game, targetMins - rawMinutes);
+                    } else {
+                      if (parsed === 0) return;
+                      const nextAdj = Math.max(-rawMinutes, adjustmentMinutes + Math.round(parsed * 60));
+                      onAdjustPlaytime(game, nextAdj);
+                    }
+                    setHoursInput("");
+                  }}
+                  style={{ display: "flex", gap: "6px" }}
+                >
+                  <input
+                    type="number"
+                    step="0.5"
+                    className={styles.input}
+                    style={{ flex: 1, fontSize: "13.5px", padding: "8px 10px" }}
+                    placeholder={adjustMode === "exact" ? "Exact hours (e.g. 25)" : "Hours (e.g. -20 or 2.5)"}
+                    value={hoursInput}
+                    onChange={(e) => setHoursInput(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className={styles.primaryBtn}
+                    style={{ padding: "8px 14px", fontSize: "12.5px", flexShrink: 0 }}
+                  >
+                    Apply
+                  </button>
+                </form>
+              </div>
+            )}
 
             {achievements.length > 0 && (
               <div style={{ height: "6px", borderRadius: "999px", background: "var(--k-surface-soft)", overflow: "hidden" }}>
@@ -516,6 +700,17 @@ export default function KotonohaGaming({
     onNotify?.(willInclude ? `Included ${game.title} in total` : `Excluded ${game.title} from total`);
   };
 
+  const handleAdjustPlaytime = (game, nextAdjustmentMinutes) => {
+    if (!game || !gamingData?.setGamePlaytimeAdjustment) return;
+    haptic?.();
+    gamingData.setGamePlaytimeAdjustment(game, nextAdjustmentMinutes);
+    if (nextAdjustmentMinutes === 0) {
+      onNotify?.(`Reset ${game.title} playtime to synced total`);
+    } else {
+      onNotify?.(`Adjusted ${game.title} (${formatSignedHours(nextAdjustmentMinutes)})`);
+    }
+  };
+
   return (
     <>
       <section className={styles.card} style={{ display: "grid", gap: "12px" }}>
@@ -717,12 +912,13 @@ export default function KotonohaGaming({
         )}
       </AnimatePresence>
 
-      {/* Clicked Game Detail, Count Toggle & Achievements Sheet */}
+      {/* Clicked Game Detail, Count Toggle, Playtime Adjuster & Achievements Sheet */}
       <AnimatePresence>
         {selectedGame && (
           <KotonohaGameDetailSheet
             game={selectedGame}
             onToggleIncluded={handleToggleGameIncluded}
+            onAdjustPlaytime={handleAdjustPlaytime}
             onClose={() => setSelectedGameKey("")}
           />
         )}

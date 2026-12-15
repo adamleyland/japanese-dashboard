@@ -6,10 +6,15 @@ import { supabase } from "@/lib/supabase";
 import {
   addExcludedGame,
   fetchExcludedGames,
+  fetchGamePlaytimeAdjustments,
   removeExcludedGame,
+  upsertGamePlaytimeAdjustment,
 } from "@/lib/exclusions";
 import { mergeNormalizedGames } from "@/lib/gaming/normalizers";
-import { applyIncludeOverrides } from "@/lib/gaming/selectors";
+import {
+  applyIncludeOverrides,
+  applyPlaytimeAdjustments,
+} from "@/lib/gaming/selectors";
 import { getGameStorageKey } from "@/lib/gaming/gaming-utils";
 import { useSteamGames } from "@/hooks/useSteamGames";
 import { useXboxGames } from "@/hooks/useXboxGames";
@@ -17,6 +22,7 @@ import { useLocalGames } from "@/hooks/useLocalGames";
 import { useAchievementSummaries } from "@/hooks/useAchievementSummaries";
 
 const GAMING_INCLUDE_STORAGE_KEY = "jp_gaming_include_overrides";
+const GAMING_PLAYTIME_ADJUSTMENTS_STORAGE_KEY = "jp_gaming_playtime_adjustments";
 
 export function useGamingData(options = {}) {
   const {
@@ -58,6 +64,25 @@ export function useGamingData(options = {}) {
     }
   });
 
+  const [playtimeAdjustments, setPlaytimeAdjustments] = useState(() => {
+    if (typeof window === "undefined") {
+      return {};
+    }
+
+    try {
+      const storedValue = window.localStorage.getItem(GAMING_PLAYTIME_ADJUSTMENTS_STORAGE_KEY);
+      if (!storedValue) {
+        return {};
+      }
+
+      const parsedValue = JSON.parse(storedValue);
+      return parsedValue && typeof parsedValue === "object" ? parsedValue : {};
+    } catch (error) {
+      console.error("Failed to read persisted gaming playtime adjustments", error);
+      return {};
+    }
+  });
+
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -68,6 +93,17 @@ export function useGamingData(options = {}) {
       JSON.stringify(includeOverrides),
     );
   }, [includeOverrides]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    window.localStorage.setItem(
+      GAMING_PLAYTIME_ADJUSTMENTS_STORAGE_KEY,
+      JSON.stringify(playtimeAdjustments),
+    );
+  }, [playtimeAdjustments]);
 
   useEffect(() => {
     if (usesExternalAuthState) {
@@ -119,7 +155,13 @@ export function useGamingData(options = {}) {
 
     const loadExcludedGames = async () => {
       try {
-        const excludedGames = await fetchExcludedGames(authUserId);
+        const [excludedGames, adjustmentRows] = await Promise.all([
+          fetchExcludedGames(authUserId),
+          fetchGamePlaytimeAdjustments(authUserId).catch((err) => {
+            console.error("Failed to load game playtime adjustments from Supabase", err);
+            return null;
+          }),
+        ]);
 
         if (!isActive) {
           return;
@@ -135,6 +177,18 @@ export function useGamingData(options = {}) {
         }, {});
 
         setIncludeOverrides(nextOverrides);
+
+        if (Array.isArray(adjustmentRows)) {
+          const nextAdjustments = adjustmentRows.reduce((acc, row) => {
+            if (!row?.source || !row?.source_game_id) return acc;
+            const mins = Math.round(Number(row.adjustment_minutes) || 0);
+            if (mins !== 0) {
+              acc[`${row.source}:${row.source_game_id}`] = mins;
+            }
+            return acc;
+          }, {});
+          setPlaytimeAdjustments(nextAdjustments);
+        }
       } catch (error) {
         console.error("Failed to load excluded games from Supabase", error);
       }
@@ -153,8 +207,8 @@ export function useGamingData(options = {}) {
   );
 
   const games = useMemo(
-    () => applyIncludeOverrides(mergedGames, includeOverrides),
-    [includeOverrides, mergedGames],
+    () => applyPlaytimeAdjustments(applyIncludeOverrides(mergedGames, includeOverrides), playtimeAdjustments),
+    [includeOverrides, mergedGames, playtimeAdjustments],
   );
 
   const steamDeckGames = useMemo(
@@ -226,6 +280,54 @@ export function useGamingData(options = {}) {
     [includeOverrides, setGameIncluded],
   );
 
+  const setGamePlaytimeAdjustment = useCallback(
+    (game, nextAdjustmentMinutes) => {
+      if (!game) return;
+      const storageKey = getGameStorageKey(game);
+      const roundedMinutes = Math.round(Number(nextAdjustmentMinutes) || 0);
+      const previousMinutes = Math.round(Number(playtimeAdjustments[storageKey]) || 0);
+
+      setPlaytimeAdjustments((current) => {
+        const next = { ...current };
+        if (roundedMinutes === 0) {
+          delete next[storageKey];
+        } else {
+          next[storageKey] = roundedMinutes;
+        }
+        return next;
+      });
+
+      if (!authUserId) {
+        return;
+      }
+
+      const syncAdjustment = async () => {
+        try {
+          await upsertGamePlaytimeAdjustment(
+            authUserId,
+            game.source,
+            game.sourceGameId,
+            roundedMinutes,
+          );
+        } catch (error) {
+          console.error("Failed to sync game playtime adjustment to Supabase", error);
+          setPlaytimeAdjustments((current) => {
+            const next = { ...current };
+            if (previousMinutes === 0) {
+              delete next[storageKey];
+            } else {
+              next[storageKey] = previousMinutes;
+            }
+            return next;
+          });
+        }
+      };
+
+      void syncAdjustment();
+    },
+    [authUserId, playtimeAdjustments],
+  );
+
   const refreshAll = useCallback(() => {
     steamGames.refresh();
     xboxGames.refresh();
@@ -253,6 +355,7 @@ export function useGamingData(options = {}) {
     error: [steamGames.error, xboxGames.error, localGames.error].filter(Boolean).join(" ") || null,
     setGameIncluded,
     toggleGameIncluded,
+    setGamePlaytimeAdjustment,
     refreshAll,
     sourceStatus: {
       steam: steamGames,
