@@ -588,6 +588,27 @@
   display: block;
 }
 
+.videoProgress {
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--k-accent-soft);
+}
+
+.videoProgressFill {
+  height: 100%;
+  transform-origin: left;
+  background: var(--k-accent);
+  transition: transform 200ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .videoProgressFill {
+    transition: none;
+  }
+}
+
 .watchControls {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -24,6 +24,35 @@ import styles from "./Kotonoha.module.css";
 
 const YT_API_SRC = "https://www.youtube.com/iframe_api";
 
+function VideoProgress({ playerRef, loadedIdRef, ready, playing }) {
+  const [percent, setPercent] = useState(0);
+
+  useEffect(() => {
+    if (!ready) return undefined;
+
+    const updateProgress = () => {
+      const player = playerRef.current;
+      const videoId = player?.getVideoData?.()?.video_id;
+      const duration = player?.getDuration?.();
+      const elapsed = player?.getCurrentTime?.();
+      const valid = (!videoId || videoId === loadedIdRef.current) &&
+        Number.isFinite(duration) && duration > 0 && Number.isFinite(elapsed);
+      setPercent(valid ? Math.min(100, Math.max(0, elapsed / duration * 100)) : 0);
+    };
+
+    updateProgress();
+    const timer = window.setInterval(updateProgress, playing ? 200 : 500);
+    return () => window.clearInterval(timer);
+  }, [loadedIdRef, playerRef, playing, ready]);
+
+  const progress = ready ? percent : 0;
+  return (
+    <div className={styles.videoProgress} role="progressbar" aria-label="Video progress" aria-valuenow={Math.round(progress)}>
+      <div className={styles.videoProgressFill} style={{ transform: `scaleX(${progress / 100})` }} />
+    </div>
+  );
+}
+
 function ensureYouTubeApiLoaded() {
   if (typeof window === "undefined") return Promise.reject(new Error("SSR"));
   if (window.YT?.Player) return Promise.resolve(window.YT.Player);
@@ -551,6 +580,14 @@ export default function WatchTab({
             </button>
           )}
         </div>
+
+        <VideoProgress
+          key={currentVideo.id}
+          playerRef={playerRef}
+          loadedIdRef={loadedIdRef}
+          ready={playerReady}
+          playing={isPlaying}
+        />
 
         <div style={{ marginTop: "12px", display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
           <ChannelAvatar src={currentChannelAvatar} name={currentVideo.channel} size={36} />
