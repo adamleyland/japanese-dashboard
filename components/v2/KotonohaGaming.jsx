@@ -251,7 +251,7 @@ function KotonohaGameDetailSheet({ game, onToggleIncluded, onAdjustPlaytime, onC
                 style={{
                   padding: "10px",
                   borderRadius: "14px",
-                  border: editingTime || adjustmentMinutes !== 0
+                  border: editingTime
                     ? "1px solid rgba(139,92,246,0.45)"
                     : "1px solid transparent",
                   background: "var(--k-surface-soft)",
@@ -269,11 +269,6 @@ function KotonohaGameDetailSheet({ game, onToggleIncluded, onAdjustPlaytime, onC
                 <strong style={{ fontSize: "16px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
                   {formatPlaytimeCompact(game.minutesPlayedTotal)}
                 </strong>
-                {adjustmentMinutes !== 0 && (
-                  <span style={{ fontSize: "10px", fontWeight: 700, color: "#8b5cf6", fontVariantNumeric: "tabular-nums" }}>
-                    {formatSignedHours(adjustmentMinutes)} adj
-                  </span>
-                )}
               </button>
               <div style={{ padding: "10px", borderRadius: "14px", background: "var(--k-surface-soft)", display: "grid", gap: "2px" }}>
                 <span className={styles.eyebrow}>Trophies</span>
