@@ -66,13 +66,6 @@ function estimateSpeakingPauseMs(durationSeconds, rate = 1.0, expression = "") {
   return Math.max(1200, Math.min(12000, Math.round(baseSeconds * 1150 + 650)));
 }
 
-function getLocalDayKey(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const mins = Math.floor(safe / 60);
@@ -82,6 +75,7 @@ function formatClock(totalSeconds) {
 
 export default function CircuitFlow({
   userId,
+  todayDayKey,
   completedStages,
   circuitSettings = DEFAULT_CIRCUIT_SETTINGS,
   readerLevel = "N2",
@@ -164,7 +158,6 @@ export default function CircuitFlow({
 
   // ---------------- STAGE 2: Automatic Adaptive i+1 Daily Japanese Read ----------------
   const readLength = circuitSettings?.readLength || "medium";
-  const todayDayKey = getLocalDayKey();
   const [readTapCount, setReadTapCount] = useState(0);
   const storyCacheKey = `kotonoha_daily_read_v4:${userId || "local"}:${todayDayKey}:${readLength}`;
   const readHistoryKey = `kotonoha_read_history_v1:${userId || "local"}`;
