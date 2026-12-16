@@ -317,12 +317,6 @@ export default function CircuitFlow({
   const [showJournalPromptEn, setShowJournalPromptEn] = useState(false);
   const [journalPolish, setJournalPolish] = useState(null);
   const [journalPolishing, setJournalPolishing] = useState(false);
-  // Shadowing Echo Compare (1-tap record + instant self-echo playback for pitch & rhythm noticing!)
-  const [echoState, setEchoState] = useState("idle"); // "idle" | "recording" | "playing"
-  const echoRecorderRef = useRef(null);
-  const echoStreamRef = useRef(null);
-  const echoAudioRef = useRef(null);
-  const echoTimerRef = useRef(null);
   const audioRef = useRef(null);
   const audioBlobUrlRef = useRef("");
   const ttsCacheRef = useRef(new Map());
@@ -838,91 +832,7 @@ export default function CircuitFlow({
     }
   }
 
-  const stopEchoCompare = useCallback(() => {
-    window.clearTimeout(echoTimerRef.current);
-    try {
-      if (echoRecorderRef.current && echoRecorderRef.current.state !== "inactive") {
-        echoRecorderRef.current.stop();
-      }
-    } catch {}
-    if (echoStreamRef.current) {
-      echoStreamRef.current.getTracks().forEach((t) => t.stop());
-      echoStreamRef.current = null;
-    }
-    if (echoAudioRef.current) {
-      try {
-        echoAudioRef.current.pause();
-      } catch {}
-      echoAudioRef.current = null;
-    }
-    setEchoState("idle");
-  }, []);
-
-  async function handleToggleEchoCompare() {
-    hapticTap();
-    if (echoState === "recording") {
-      try {
-        echoRecorderRef.current?.stop?.();
-      } catch {}
-      return;
-    }
-    if (echoState === "playing") {
-      stopEchoCompare();
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      onNotify?.("Mic recording not supported on this browser");
-      return;
-    }
-    setShadowRunning(false);
-    shadowRunningRef.current = false;
-    stopShadowAudio();
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      echoStreamRef.current = stream;
-      const chunks = [];
-      const rec = new MediaRecorder(stream);
-      echoRecorderRef.current = rec;
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-      };
-      rec.onstop = () => {
-        window.clearTimeout(echoTimerRef.current);
-        stream.getTracks().forEach((t) => t.stop());
-        echoStreamRef.current = null;
-        if (!chunks.length) {
-          setEchoState("idle");
-          return;
-        }
-        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-        const url = URL.createObjectURL(blob);
-        const el = new Audio(url);
-        echoAudioRef.current = el;
-        setEchoState("playing");
-        el.onended = () => {
-          URL.revokeObjectURL(url);
-          echoAudioRef.current = null;
-          setEchoState("idle");
-        };
-        el.onerror = () => {
-          URL.revokeObjectURL(url);
-          echoAudioRef.current = null;
-          setEchoState("idle");
-        };
-        void el.play().catch(() => setEchoState("idle"));
-      };
-      setEchoState("recording");
-      rec.start(200);
-      echoTimerRef.current = window.setTimeout(() => {
-        try {
-          if (rec.state !== "inactive") rec.stop();
-        } catch {}
-      }, 4500);
-    } catch {
-      setEchoState("idle");
-      onNotify?.("Allow microphone access to use Echo Compare");
-    }
-  }
+  const outputAlreadyDone = completedStages.has("output");
 
   function handleFinishOutput() {
     finishOutput(journalDraft);
@@ -944,13 +854,16 @@ export default function CircuitFlow({
     setShadowPhase("idle");
     setShadowIndex(0);
     setShadowRep(1);
+    const wasOutputAlreadyDone = completedStages.has("output");
     onMarkStageDone("output");
-    if (onCelebrateCircuit) {
+    if (!wasOutputAlreadyDone && onCelebrateCircuit) {
       onCelebrateCircuit();
     } else if (trimmed) {
-      onNotify("Saved journal entry");
+      onNotify?.("Saved entry");
     } else if (bankedSec >= 10) {
-      onNotify(`Banked ${Math.max(1, Math.round(bankedSec / 60))}m shadowing`);
+      onNotify?.(`Banked ${Math.max(1, Math.round(bankedSec / 60))}m shadowing`);
+    } else {
+      onNotify?.("Session banked");
     }
   }
 
@@ -1253,7 +1166,7 @@ export default function CircuitFlow({
                 onCloudQuestCleared={onCloudQuestCleared}
                 onCloudVoiceSettings={onCloudVoiceSettings}
                 onCloudVoiceScore={onCloudVoiceScore}
-                onCelebrateCircuit={onCelebrateCircuit}
+                onCelebrateCircuit={outputAlreadyDone ? undefined : onCelebrateCircuit}
                 onNotify={onNotify}
               />
             ) : outputMode === "shadow" ? (
@@ -1357,8 +1270,27 @@ export default function CircuitFlow({
                       >
                         <InfinityIcon size={15} /> Go Endless
                       </button>
-                      <button type="button" className={styles.primaryBtn} onClick={handleFinishOutput}>
-                        <Check size={16} /> Complete
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        onClick={() => {
+                          if (outputAlreadyDone) {
+                            flushShadowingSeconds();
+                            handleShuffleShadowCards();
+                          } else {
+                            handleFinishOutput();
+                          }
+                        }}
+                      >
+                        {outputAlreadyDone ? (
+                          <>
+                            <Shuffle size={15} /> New Sprint
+                          </>
+                        ) : (
+                          <>
+                            <Check size={16} /> Complete
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -1399,11 +1331,11 @@ export default function CircuitFlow({
                               : "Ready — tap Play"}
                         </span>
 
-                        <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                           <button
                             type="button"
                             className={styles.secondaryBtn}
-                            style={{ padding: "4px 8px", fontSize: "11px", fontVariantNumeric: "tabular-nums" }}
+                            style={{ padding: "5px 10px", fontSize: "12px", fontVariantNumeric: "tabular-nums" }}
                             onClick={() => {
                               hapticTap();
                               const rates = [0.85, 1.0, 1.15];
@@ -1418,25 +1350,12 @@ export default function CircuitFlow({
                           <button
                             type="button"
                             className={styles.iconBtn}
-                            style={{ width: "30px", height: "30px" }}
-                            onClick={() => {
-                              hapticTap();
-                              setShowShadowHints((v) => !v);
-                            }}
-                            aria-label="Toggle reading and translation"
-                            title="Show / hide reading & English"
-                          >
-                            {showShadowHints ? <EyeOff size={14} /> : <Eye size={14} />}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            style={{ width: "30px", height: "30px" }}
+                            style={{ width: "34px", height: "34px" }}
                             onClick={handleShuffleShadowCards}
                             aria-label="Shuffle sentences"
                             title="Shuffle deck"
                           >
-                            <Shuffle size={13} />
+                            <Shuffle size={14} />
                           </button>
                         </div>
                       </div>
@@ -1497,47 +1416,41 @@ export default function CircuitFlow({
                       )}
                     </div>
 
-                    {/* Clean Studio Transport Controls (includes 1-tap Echo Compare for pitch & rhythm noticing!) */}
-                    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto auto auto", gap: "6px", alignItems: "center", width: "100%", minWidth: 0 }}>
+                    {/* Spacious YouTube-style Transport Controls (Play · Reveal · Replay · Next) */}
+                    <div className={styles.watchControls} style={{ marginTop: 0 }}>
                       <button
                         type="button"
-                        className={shadowRunning ? styles.secondaryBtn : styles.primaryBtn}
-                        style={{ padding: "12px 10px", fontSize: "13.5px", minWidth: 0 }}
+                        className={`${styles.watchBtn} ${!shadowRunning ? styles.watchBtnPrimary : ""}`}
+                        style={{ minHeight: "50px" }}
                         onClick={handleToggleShadowSprint}
+                        aria-label={shadowRunning ? "Pause shadowing" : "Play shadowing"}
                       >
-                        {shadowRunning ? <Pause size={16} /> : <Play size={16} />}
-                        {shadowRunning ? "Pause" : shadowSec > 0 ? "Resume" : "Play"}
+                        {shadowRunning ? <Pause size={18} /> : <Play size={18} />}
+                        <span>{shadowRunning ? "Pause" : shadowSec > 0 ? "Resume" : "Play"}</span>
                       </button>
                       <button
                         type="button"
-                        className={echoState !== "idle" ? styles.primaryBtn : styles.iconBtn}
+                        className={styles.watchBtn}
                         style={{
-                          width: "40px",
-                          height: "44px",
-                          padding: 0,
-                          background:
-                            echoState === "recording"
-                              ? "#e11d48"
-                              : echoState === "playing"
-                                ? "#4f46e5"
-                                : undefined,
+                          minHeight: "50px",
+                          borderColor: showShadowHints ? "var(--k-accent)" : undefined,
+                          background: showShadowHints ? "var(--k-accent-soft)" : undefined,
+                          color: showShadowHints ? "var(--k-accent)" : undefined,
                         }}
-                        onClick={() => void handleToggleEchoCompare()}
-                        aria-label="Echo compare"
-                        title={
-                          echoState === "recording"
-                            ? "Recording… tap to play back your echo"
-                            : echoState === "playing"
-                              ? "Playing your echo…"
-                              : "Record & hear your own echo"
-                        }
+                        onClick={() => {
+                          hapticTap();
+                          setShowShadowHints((v) => !v);
+                        }}
+                        aria-label={showShadowHints ? "Hide reading and translation" : "Reveal reading and translation"}
+                        title="Show / hide reading & English"
                       >
-                        <Mic2 size={15} />
+                        {showShadowHints ? <EyeOff size={17} /> : <Eye size={17} />}
+                        <span>{showShadowHints ? "Hide" : "Reveal"}</span>
                       </button>
                       <button
                         type="button"
-                        className={styles.iconBtn}
-                        style={{ width: "40px", height: "44px" }}
+                        className={styles.watchBtn}
+                        style={{ minHeight: "50px" }}
                         onClick={() => {
                           hapticTap();
                           runShadowStep(shadowIndex, 1, { autoContinue: shadowRunningRef.current });
@@ -1545,36 +1458,46 @@ export default function CircuitFlow({
                         aria-label="Replay line"
                         title="Replay sentence"
                       >
-                        <RotateCcw size={15} />
+                        <RotateCcw size={17} />
+                        <span>Replay</span>
                       </button>
                       <button
                         type="button"
-                        className={styles.iconBtn}
-                        style={{ width: "40px", height: "44px" }}
+                        className={styles.watchBtn}
+                        style={{ minHeight: "50px" }}
                         onClick={handleNextShadowCard}
                         aria-label="Next line"
                         title="Next sentence"
                       >
-                        <SkipForward size={16} />
+                        <SkipForward size={18} />
+                        <span>Next</span>
                       </button>
+                    </div>
+
+                    {/* Clean Full-Width Bank / Complete Action Button */}
+                    {(shadowSec >= 10 || !outputAlreadyDone) && (
                       <button
                         type="button"
                         className={styles.primaryBtn}
                         style={{
-                          height: "44px",
-                          padding: shadowSec >= 10 ? "0 10px" : "0",
-                          width: shadowSec >= 10 ? "auto" : "40px",
-                          background: "var(--k-emerald)",
-                          fontSize: "11.5px",
+                          width: "100%",
+                          minHeight: "46px",
+                          fontSize: "13.5px",
+                          background: shadowSec >= 10 ? "var(--k-emerald)" : "var(--k-accent)",
                         }}
                         onClick={handleFinishOutput}
-                        aria-label="Bank and finish"
-                        title="Bank shadowing time & complete"
+                        aria-label={outputAlreadyDone ? "Bank shadowing time" : "Bank and complete output"}
                       >
                         <Check size={16} />
-                        {shadowSec >= 10 && <span>Bank</span>}
+                        <span>
+                          {outputAlreadyDone
+                            ? `Bank ${shadowSec >= 60 ? `${Math.max(1, Math.round(shadowSec / 60))}m` : `${shadowSec}s`} Shadowing`
+                            : shadowSec >= 10
+                              ? `Bank ${shadowSec >= 60 ? `${Math.max(1, Math.round(shadowSec / 60))}m` : `${shadowSec}s`} & Complete`
+                              : "Complete Output"}
+                        </span>
                       </button>
-                    </div>
+                    )}
                   </>
                 )}
               </div>
@@ -1729,7 +1652,7 @@ export default function CircuitFlow({
                         }}
                         disabled={!journalDraft.trim()}
                       >
-                        <Check size={16} /> Save &amp; Finish
+                        <Check size={16} /> {outputAlreadyDone ? "Save Entry" : "Save & Complete"}
                       </button>
                     </div>
                   </div>
