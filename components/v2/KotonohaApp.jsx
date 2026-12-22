@@ -108,6 +108,36 @@ function readCircuitStages(key) {
   return Array.isArray(stages) ? stages : [];
 }
 
+function readCircuitListenProgress(key, dayKey) {
+  const saved = readLocalJson(key, null);
+  if (!saved || typeof saved !== "object" || saved.date !== dayKey) return null;
+  return {
+    date: dayKey,
+    seconds: Math.max(0, Math.floor(Number(saved.seconds || 0))),
+    updatedAt: Number(saved.updatedAt || 0),
+    resetAt: Number(saved.resetAt || 0),
+  };
+}
+
+function mergeLocalAndRemoteCircuitListen(localProg, remoteProg, dayKey) {
+  const a = localProg && localProg.date === dayKey ? localProg : null;
+  const b = remoteProg && remoteProg.date === dayKey ? remoteProg : null;
+  if (!a) return b;
+  if (!b) return a;
+  const resetA = Number(a.resetAt || 0);
+  const resetB = Number(b.resetAt || 0);
+  const updatedA = Number(a.updatedAt || 0);
+  const updatedB = Number(b.updatedAt || 0);
+  if (resetA > resetB && resetA >= updatedB) return a;
+  if (resetB > resetA && resetB >= updatedA) return b;
+  return {
+    date: dayKey,
+    seconds: Math.max(0, Math.floor(Number(a.seconds || 0)), Math.floor(Number(b.seconds || 0))),
+    updatedAt: Math.max(updatedA, updatedB),
+    resetAt: Math.max(resetA, resetB),
+  };
+}
+
 function getLocalDayKey(dateInput = new Date()) {
   const d = new Date(dateInput);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -140,6 +170,8 @@ export default function KotonohaApp() {
   const [todayMinutes, setTodayMinutes] = useState(0);
   const [todayBreakdown, setTodayBreakdown] = useState(EMPTY_TODAY_BREAKDOWN);
   const [circuitCelebrateOpen, setCircuitCelebrateOpen] = useState(false);
+  const [circuitCelebratedState, setCircuitCelebratedState] = useState(null);
+  const [circuitListenProgress, setCircuitListenProgress] = useState(null);
   const [dailyActivity, setDailyActivity] = useState(() => new Map());
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(60);
   const [circuitProgress, setCircuitProgress] = useState(null);
@@ -182,7 +214,11 @@ export default function KotonohaApp() {
     : null;
   const [todayKey, setTodayKey] = useState(getLocalDayKey);
   const circuitStorageKey = `kotonoha_circuit_v2:${userId || "local"}:${todayKey}`;
+  const circuitCelebratedKey = `kotonoha_circuit_celebrated_v1:${userId || "local"}:${todayKey}`;
+  const circuitListenKey = `kotonoha_circuit_listen_v1:${userId || "local"}`;
   const completedStages = circuitProgress?.key === circuitStorageKey ? circuitProgress.stages : EMPTY_STAGES;
+  const circuitCelebratedToday =
+    circuitCelebratedState?.key === circuitCelebratedKey ? Boolean(circuitCelebratedState.celebrated) : false;
 
   useEffect(() => {
     let timer;
@@ -195,6 +231,8 @@ export default function KotonohaApp() {
         setTodayMinutes(0);
         setTodayBreakdown(EMPTY_TODAY_BREAKDOWN);
         setCircuitCelebrateOpen(false);
+        setCircuitCelebratedState(null);
+        setCircuitListenProgress(null);
         return;
       }
       const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
@@ -285,6 +323,18 @@ export default function KotonohaApp() {
           writeLocalJson(circuitStorageKey, [...mergedSet]);
           return { key: circuitStorageKey, stages: mergedSet };
         });
+        if (p.dailyCircuitV2.celebrated) {
+          writeLocalJson(circuitCelebratedKey, true);
+          setCircuitCelebratedState({ key: circuitCelebratedKey, celebrated: true });
+        }
+      }
+      if (p.circuitListenProgress?.date === todayKey) {
+        const localListen = readCircuitListenProgress(circuitListenKey, todayKey);
+        const mergedListen = mergeLocalAndRemoteCircuitListen(localListen, p.circuitListenProgress, todayKey);
+        if (mergedListen) {
+          writeLocalJson(circuitListenKey, mergedListen);
+          setCircuitListenProgress(mergedListen);
+        }
       }
       // Cross-device Voice Quests cleared (union across all 24 scenarios!)
       if (Array.isArray(p.clearedVoiceQuests)) {
@@ -320,7 +370,7 @@ export default function KotonohaApp() {
       }
       setLastSyncedAt(new Date());
     },
-    [circuitStorageKey, todayKey, userId],
+    [circuitCelebratedKey, circuitListenKey, circuitStorageKey, todayKey, userId],
   );
 
   const syncCloudProfile = useCallback(async () => {
@@ -329,6 +379,8 @@ export default function KotonohaApp() {
 
     const localDeck = readVocabDeck(userId);
     const localStages = readCircuitStages(circuitStorageKey);
+    const localCelebrated = Boolean(readLocalJson(circuitCelebratedKey, false));
+    const localListen = readCircuitListenProgress(circuitListenKey, todayKey);
     const localJournal = readJournalEntries(userId);
     const localClearedQuests = readLocalJson("kotonoha_voice_quests_cleared_v1", []);
     const readHistoryKey = `kotonoha_read_history_v1:${userId || "local"}`;
@@ -342,10 +394,27 @@ export default function KotonohaApp() {
       // Push back any newer local-only items not yet present in cloud (seamless upgrade & offline recovery!)
       const p = res.profile;
       const seedPatch = {};
-      if (localStages.length > 0) {
+      if (localStages.length > 0 || localCelebrated) {
         const remoteTodayStages = p.dailyCircuitV2?.date === todayKey && Array.isArray(p.dailyCircuitV2.stages) ? p.dailyCircuitV2.stages : [];
-        if (localStages.some((s) => !remoteTodayStages.includes(s))) {
-          seedPatch.dailyCircuitV2 = { date: todayKey, stages: [...new Set([...remoteTodayStages, ...localStages])] };
+        const remoteCelebrated = p.dailyCircuitV2?.date === todayKey && Boolean(p.dailyCircuitV2.celebrated);
+        if (localStages.some((s) => !remoteTodayStages.includes(s)) || (localCelebrated && !remoteCelebrated)) {
+          seedPatch.dailyCircuitV2 = {
+            date: todayKey,
+            stages: [...new Set([...remoteTodayStages, ...localStages])],
+            ...(localCelebrated || remoteCelebrated ? { celebrated: true } : {}),
+          };
+        }
+      }
+      if (localListen) {
+        const remoteListen = p.circuitListenProgress?.date === todayKey ? p.circuitListenProgress : null;
+        const mergedListen = mergeLocalAndRemoteCircuitListen(localListen, remoteListen, todayKey);
+        if (
+          mergedListen &&
+          (!remoteListen ||
+            mergedListen.seconds !== Number(remoteListen.seconds || 0) ||
+            mergedListen.resetAt !== Number(remoteListen.resetAt || 0))
+        ) {
+          seedPatch.circuitListenProgress = mergedListen;
         }
       }
       if (Array.isArray(localClearedQuests) && localClearedQuests.length > 0) {
@@ -386,7 +455,16 @@ export default function KotonohaApp() {
         clearedVoiceQuests: Array.isArray(localClearedQuests) ? localClearedQuests : [],
         journalEntries: localJournal,
         readStoryHistory: Array.isArray(localReadHistory) ? localReadHistory : [],
-        ...(localStages.length > 0 ? { dailyCircuitV2: { date: todayKey, stages: [...new Set(localStages)] } } : {}),
+        ...(localStages.length > 0 || localCelebrated
+          ? {
+              dailyCircuitV2: {
+                date: todayKey,
+                stages: [...new Set(localStages)],
+                ...(localCelebrated ? { celebrated: true } : {}),
+              },
+            }
+          : {}),
+        ...(localListen ? { circuitListenProgress: localListen } : {}),
       };
       const up = await syncKotonohaLearningCloud(userId, initialSeed);
       if (up.status === "ok") {
@@ -394,7 +472,7 @@ export default function KotonohaApp() {
         setCloudSyncStatus((prev) => (prev === "live" ? "live" : "synced"));
       }
     }
-  }, [applyRemoteProfile, circuitStorageKey, todayKey, userId]);
+  }, [applyRemoteProfile, circuitCelebratedKey, circuitListenKey, circuitStorageKey, todayKey, userId]);
 
   useEffect(() => {
     const localDeck = readVocabDeck(userId);
@@ -412,12 +490,17 @@ export default function KotonohaApp() {
     setFeedAccounts(Array.isArray(localFeedAccounts) && localFeedAccounts.length > 0 ? localFeedAccounts : DEFAULT_FEED_ACCOUNTS);
     setFeedIncludeLiveJp(typeof localFeedLive === "boolean" ? localFeedLive : true);
     setCircuitProgress({ key: circuitStorageKey, stages: new Set(readCircuitStages(circuitStorageKey)) });
+    setCircuitCelebratedState({
+      key: circuitCelebratedKey,
+      celebrated: Boolean(readLocalJson(circuitCelebratedKey, false)),
+    });
+    setCircuitListenProgress(readCircuitListenProgress(circuitListenKey, todayKey));
 
     if (isValidSupabaseUserId(userId)) {
       void flushPendingTrackingEvents(userId).catch(() => {});
     }
     void syncCloudProfile();
-  }, [circuitStorageKey, syncCloudProfile, userId]);
+  }, [circuitCelebratedKey, circuitListenKey, circuitStorageKey, syncCloudProfile, todayKey, userId]);
 
   const updateCircuitSetting = useCallback(
     (patch) => {
@@ -442,6 +525,19 @@ export default function KotonohaApp() {
   );
 
   const openCircuitCelebration = useCallback(() => {
+    const alreadyCelebrated =
+      circuitCelebratedToday || Boolean(readLocalJson(circuitCelebratedKey, false));
+    if (alreadyCelebrated) return;
+
+    writeLocalJson(circuitCelebratedKey, true);
+    setCircuitCelebratedState({ key: circuitCelebratedKey, celebrated: true });
+    if (isValidSupabaseUserId(userId)) {
+      const stagesArr = [...new Set([...readCircuitStages(circuitStorageKey), ...completedStages, "output"])];
+      void syncKotonohaLearningCloud(userId, {
+        dailyCircuitV2: { date: todayKey, stages: stagesArr, celebrated: true },
+      });
+    }
+
     // Refresh live KaitenKotoba today word count straight from local save before opening
     const kaitenLocal = readLocalJson(`kotonoha_sushi_rpg_v2:${userId || "local"}`, null);
     const localDailyServed =
@@ -460,7 +556,30 @@ export default function KotonohaApp() {
     playCircuitCompleteFanfare();
     hapticBoss();
     setCircuitCelebrateOpen(true);
-  }, [syncedDailyStory, todayKey, userId]);
+  }, [circuitCelebratedKey, circuitCelebratedToday, circuitStorageKey, completedStages, syncedDailyStory, todayKey, userId]);
+
+  const handlePersistCircuitListen = useCallback(
+    ({ seconds, isReset = false, syncCloud = true } = {}) => {
+      if (todayKey !== getLocalDayKey()) return;
+      const safeSec = Math.max(0, Math.floor(Number(seconds || 0)));
+      const now = Date.now();
+      const prevLocal = readCircuitListenProgress(circuitListenKey, todayKey);
+      const nextProgress = {
+        date: todayKey,
+        seconds: safeSec,
+        updatedAt: now,
+        resetAt: isReset ? now : Number(prevLocal?.resetAt || 0),
+      };
+      writeLocalJson(circuitListenKey, nextProgress);
+      setCircuitListenProgress(nextProgress);
+      if (syncCloud && isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, {
+          circuitListenProgress: nextProgress,
+        });
+      }
+    },
+    [circuitListenKey, todayKey, userId],
+  );
 
   const markStageDone = useCallback(
     (stageKey) => {
@@ -1097,6 +1216,9 @@ export default function KotonohaApp() {
                 userId={userId}
                 todayDayKey={todayKey}
                 completedStages={completedStages}
+                circuitCelebratedToday={circuitCelebratedToday}
+                circuitListenProgress={circuitListenProgress}
+                onPersistCircuitListen={handlePersistCircuitListen}
                 circuitSettings={circuitSettings}
                 readerLevel={readerLevel}
                 onChangeReaderLevel={handleChangeReaderLevel}

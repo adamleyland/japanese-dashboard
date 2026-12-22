@@ -23,6 +23,17 @@ import { hapticBank, hapticTap } from "@/lib/haptics";
 import styles from "./Kotonoha.module.css";
 
 const YT_API_SRC = "https://www.youtube.com/iframe_api";
+const CIRCUIT_LISTEN_CLOUD_SYNC_INTERVAL_SEC = 15;
+
+function disableYouTubeCaptions(player) {
+  if (!player) return;
+  try {
+    player.setOption?.("captions", "track", {});
+    player.setOption?.("cc", "track", {});
+    player.unloadModule?.("captions");
+    player.unloadModule?.("cc");
+  } catch {}
+}
 
 function VideoProgress({ playerRef, loadedIdRef, ready, playing }) {
   const [percent, setPercent] = useState(0);
@@ -147,6 +158,9 @@ function ChannelAvatar({ src, name, size = 36 }) {
 
 export default function WatchTab({
   circuitMode = false,
+  todayDayKey = "",
+  persistedListenProgress = null,
+  onPersistListenProgress,
   defaultTargetMinutes = 20,
   onOpenShorts,
   onBankListeningSeconds,
@@ -205,7 +219,23 @@ export default function WatchTab({
   const [playerActivated, setPlayerActivated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [thumbFallback, setThumbFallback] = useState(false);
-  const [stopwatchSec, setStopwatchSec] = useState(0);
+  const initialCircuitSec =
+    circuitMode && persistedListenProgress?.date && (!todayDayKey || persistedListenProgress.date === todayDayKey)
+      ? Math.max(0, Math.floor(Number(persistedListenProgress.seconds || 0)))
+      : 0;
+  const [stopwatchSec, setStopwatchSec] = useState(initialCircuitSec);
+  const stopwatchSecRef = useRef(initialCircuitSec);
+  const lastCloudSyncedSecRef = useRef(initialCircuitSec);
+  const localResetAtRef = useRef(
+    circuitMode && persistedListenProgress?.date && (!todayDayKey || persistedListenProgress.date === todayDayKey)
+      ? Number(persistedListenProgress.resetAt || 0)
+      : 0,
+  );
+  const prevDayKeyRef = useRef(todayDayKey);
+  const onPersistRef = useRef(onPersistListenProgress);
+  const circuitModeRef = useRef(circuitMode);
+  const captionsResetVideoIdRef = useRef("");
+  const captionsResetUntilRef = useRef(0);
   const [targetMinutes, setTargetMinutes] = useState(defaultTargetMinutes); // synced from circuit settings
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState("");
@@ -218,7 +248,43 @@ export default function WatchTab({
   useEffect(() => {
     generateQueueRef.current = generateYoutubeQueue;
     youtubeConnectedRef.current = youtubeConnected;
-  }, [generateYoutubeQueue, youtubeConnected]);
+    onPersistRef.current = onPersistListenProgress;
+    circuitModeRef.current = circuitMode;
+  }, [circuitMode, generateYoutubeQueue, onPersistListenProgress, youtubeConnected]);
+
+  useEffect(() => {
+    stopwatchSecRef.current = stopwatchSec;
+  }, [stopwatchSec]);
+
+  // Reset circuit listening timer cleanly on local midnight rollover
+  useEffect(() => {
+    if (!circuitMode) return;
+    if (prevDayKeyRef.current && todayDayKey && prevDayKeyRef.current !== todayDayKey) {
+      stopwatchSecRef.current = 0;
+      lastCloudSyncedSecRef.current = 0;
+      localResetAtRef.current = 0;
+      setStopwatchSec(0);
+    }
+    prevDayKeyRef.current = todayDayKey;
+  }, [circuitMode, todayDayKey]);
+
+  // Hydrate & live-sync persisted circuit listening seconds across sessions/devices
+  useEffect(() => {
+    if (!circuitMode || !persistedListenProgress) return;
+    if (todayDayKey && persistedListenProgress.date !== todayDayKey) return;
+    const remoteSec = Math.max(0, Math.floor(Number(persistedListenProgress.seconds || 0)));
+    const remoteResetAt = Number(persistedListenProgress.resetAt || 0);
+    if (remoteResetAt > localResetAtRef.current) {
+      localResetAtRef.current = remoteResetAt;
+      stopwatchSecRef.current = remoteSec;
+      lastCloudSyncedSecRef.current = remoteSec;
+      setStopwatchSec(remoteSec);
+    } else if (remoteResetAt === localResetAtRef.current && remoteSec > stopwatchSecRef.current) {
+      stopwatchSecRef.current = remoteSec;
+      lastCloudSyncedSecRef.current = remoteSec;
+      setStopwatchSec(remoteSec);
+    }
+  }, [circuitMode, persistedListenProgress, todayDayKey]);
 
   // Automatic once-per-day YouTube queue refresh on each new local day!
   useEffect(() => {
@@ -288,6 +354,7 @@ export default function WatchTab({
             controls: 1,
             rel: 0,
             modestbranding: 1,
+            cc_load_policy: 0,
             enablejsapi: 1,
             origin: window.location.origin,
           },
@@ -296,9 +363,18 @@ export default function WatchTab({
               if (cancelled) return;
               readyRef.current = true;
               setPlayerReady(true);
+              captionsResetVideoIdRef.current = initialId;
+              captionsResetUntilRef.current = Date.now() + 2500;
+              disableYouTubeCaptions(event.target);
               try {
                 event.target?.playVideo?.();
               } catch {}
+            },
+            onApiChange: (event) => {
+              if (cancelled) return;
+              if (Date.now() <= captionsResetUntilRef.current) {
+                disableYouTubeCaptions(event.target);
+              }
             },
             onStateChange: (event) => {
               if (cancelled) return;
@@ -306,6 +382,14 @@ export default function WatchTab({
               if (!YTState) return;
               const playing = event.data === YTState.PLAYING;
               setIsPlaying(playing);
+              if (playing) {
+                const playingId = event.target?.getVideoData?.()?.video_id || loadedIdRef.current || "";
+                if (playingId && captionsResetVideoIdRef.current !== playingId) {
+                  captionsResetVideoIdRef.current = playingId;
+                  captionsResetUntilRef.current = Date.now() + 2500;
+                  disableYouTubeCaptions(event.target);
+                }
+              }
               if (event.data === YTState.ENDED) {
                 const list = queueRef.current;
                 const nextIdx = indexRef.current + 1;
@@ -381,14 +465,55 @@ export default function WatchTab({
     } catch {}
   }, [currentVideo?.id, isPlaying, playerActivated, playerReady]);
 
-  // Auto-increment immersion stopwatch while playing
+  const flushCircuitListenToCloud = useCallback(() => {
+    if (!circuitModeRef.current || !onPersistRef.current) return;
+    const currentSec = stopwatchSecRef.current;
+    if (currentSec > lastCloudSyncedSecRef.current) {
+      lastCloudSyncedSecRef.current = currentSec;
+      onPersistRef.current({ seconds: currentSec, isReset: false, syncCloud: true });
+    }
+  }, []);
+
+  // Auto-increment immersion stopwatch while playing (with persistent mid-session sync in circuit mode only)
   useEffect(() => {
-    if (!isPlaying) return undefined;
+    if (!isPlaying) {
+      flushCircuitListenToCloud();
+      return undefined;
+    }
     const interval = window.setInterval(() => {
-      setStopwatchSec((prev) => prev + 1);
+      const nextSec = stopwatchSecRef.current + 1;
+      stopwatchSecRef.current = nextSec;
+      setStopwatchSec(nextSec);
+      if (circuitModeRef.current && onPersistRef.current) {
+        const shouldSyncCloud = nextSec - lastCloudSyncedSecRef.current >= CIRCUIT_LISTEN_CLOUD_SYNC_INTERVAL_SEC;
+        if (shouldSyncCloud) {
+          lastCloudSyncedSecRef.current = nextSec;
+        }
+        onPersistRef.current({ seconds: nextSec, isReset: false, syncCloud: shouldSyncCloud });
+      }
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [isPlaying]);
+  }, [flushCircuitListenToCloud, isPlaying]);
+
+  // Persist mid-session circuit listening time when switching tabs, backgrounding mobile, or unmounting
+  useEffect(() => {
+    if (!circuitMode) return undefined;
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        flushCircuitListenToCloud();
+      }
+    };
+    const handlePageHide = () => {
+      flushCircuitListenToCloud();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+      flushCircuitListenToCloud();
+    };
+  }, [circuitMode, flushCircuitListenToCloud]);
 
   const handleTogglePlay = useCallback(() => {
     hapticTap();
@@ -447,13 +572,29 @@ export default function WatchTab({
     }
   }, [generateYoutubeQueue, onNotify, queue, refreshing]);
 
+  const handleResetStopwatch = useCallback(() => {
+    stopwatchSecRef.current = 0;
+    lastCloudSyncedSecRef.current = 0;
+    setStopwatchSec(0);
+    if (circuitModeRef.current && onPersistRef.current) {
+      localResetAtRef.current = Date.now();
+      onPersistRef.current({ seconds: 0, isReset: true, syncCloud: true });
+    }
+  }, []);
+
   const handleBank = useCallback(
     (advanceAfter = false) => {
       if (stopwatchSec >= 10) {
         hapticBank();
         onBankListeningSeconds?.(stopwatchSec);
         onNotify?.(`Banked ${Math.max(1, Math.round(stopwatchSec / 60))}m listening`);
+        stopwatchSecRef.current = 0;
+        lastCloudSyncedSecRef.current = 0;
         setStopwatchSec(0);
+        if (circuitModeRef.current && onPersistRef.current) {
+          localResetAtRef.current = Date.now();
+          onPersistRef.current({ seconds: 0, isReset: true, syncCloud: true });
+        }
       }
       if (advanceAfter) {
         onCompleteStage?.();
@@ -675,7 +816,7 @@ export default function WatchTab({
               type="button"
               className={styles.iconBtn}
               style={{ width: "36px", height: "36px" }}
-              onClick={() => setStopwatchSec(0)}
+              onClick={handleResetStopwatch}
               disabled={!stopwatchSec}
               aria-label="リセット"
             >

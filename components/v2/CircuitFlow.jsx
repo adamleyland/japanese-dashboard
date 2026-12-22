@@ -77,6 +77,9 @@ export default function CircuitFlow({
   userId,
   todayDayKey,
   completedStages,
+  circuitCelebratedToday = false,
+  circuitListenProgress = null,
+  onPersistCircuitListen,
   circuitSettings = DEFAULT_CIRCUIT_SETTINGS,
   readerLevel = "N2",
   onChangeReaderLevel,
@@ -832,7 +835,7 @@ export default function CircuitFlow({
     }
   }
 
-  const outputAlreadyDone = completedStages.has("output");
+  const outputAlreadyDone = completedStages.has("output") || circuitCelebratedToday;
 
   function handleFinishOutput() {
     finishOutput(journalDraft);
@@ -854,7 +857,7 @@ export default function CircuitFlow({
     setShadowPhase("idle");
     setShadowIndex(0);
     setShadowRep(1);
-    const wasOutputAlreadyDone = completedStages.has("output");
+    const wasOutputAlreadyDone = completedStages.has("output") || circuitCelebratedToday;
     onMarkStageDone("output");
     if (!wasOutputAlreadyDone && onCelebrateCircuit) {
       onCelebrateCircuit();
@@ -1077,6 +1080,9 @@ export default function CircuitFlow({
           >
             <WatchTab
               circuitMode
+              todayDayKey={todayDayKey}
+              persistedListenProgress={circuitListenProgress}
+              onPersistListenProgress={onPersistCircuitListen}
               defaultTargetMinutes={circuitSettings?.listenMinutes ?? 20}
               onOpenShorts={onOpenShorts}
               onBankListeningSeconds={onBankListeningSeconds}
@@ -1166,7 +1172,7 @@ export default function CircuitFlow({
                 onCloudQuestCleared={onCloudQuestCleared}
                 onCloudVoiceSettings={onCloudVoiceSettings}
                 onCloudVoiceScore={onCloudVoiceScore}
-                onCelebrateCircuit={outputAlreadyDone ? undefined : onCelebrateCircuit}
+                onCelebrateCircuit={circuitCelebratedToday ? undefined : onCelebrateCircuit}
                 onNotify={onNotify}
               />
             ) : outputMode === "shadow" ? (
@@ -1275,7 +1281,10 @@ export default function CircuitFlow({
                         className={styles.primaryBtn}
                         onClick={() => {
                           if (outputAlreadyDone) {
-                            flushShadowingSeconds();
+                            const bankedSec = flushShadowingSeconds();
+                            if (bankedSec >= 10) {
+                              onNotify?.(`Banked ${Math.max(1, Math.round(bankedSec / 60))}m shadowing`);
+                            }
                             handleShuffleShadowCards();
                           } else {
                             handleFinishOutput();
@@ -1510,6 +1519,7 @@ export default function CircuitFlow({
                 savedWordsSet={savedWordsSet}
                 activeWord={activeWord}
                 onTapWord={onTapWord}
+                outputAlreadyDone={outputAlreadyDone}
               />
             ) : (
               (() => {

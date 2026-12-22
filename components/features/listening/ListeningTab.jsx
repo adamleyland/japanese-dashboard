@@ -1613,6 +1613,12 @@ export default function ListeningTab({
           playerRef.current?.pauseVideo?.();
           return;
         }
+        const playingId = playerRef.current?.getVideoData?.()?.video_id || selectedVideoIdRef.current || "";
+        if (playingId && captionsResetVideoIdRef.current !== playingId) {
+          captionsResetVideoIdRef.current = playingId;
+          captionsResetUntilRef.current = Date.now() + 2500;
+          disableCaptions(playerRef.current);
+        }
         failedVideoIdsRef.current.delete(selectedVideoIdRef.current || "");
         playbackIntentRef.current = false;
         syncPlaybackSession({
@@ -1689,8 +1695,29 @@ export default function ListeningTab({
       }
     };
 
-    const onPlayerReady = () => {
+    const captionsResetVideoIdRef = { current: "" };
+    const captionsResetUntilRef = { current: 0 };
+
+    const disableCaptions = (player) => {
+      if (!player) return;
+      try {
+        player.setOption?.("captions", "track", {});
+        player.setOption?.("cc", "track", {});
+        player.unloadModule?.("captions");
+        player.unloadModule?.("cc");
+      } catch {}
+    };
+
+    const onPlayerApiChange = (event) => {
+      if (Date.now() <= captionsResetUntilRef.current) {
+        disableCaptions(event?.target || playerRef.current);
+      }
+    };
+
+    const onPlayerReady = (event) => {
       playerReadyRef.current = true;
+      captionsResetUntilRef.current = Date.now() + 2500;
+      disableCaptions(event?.target || playerRef.current);
 
       const resumeState = playbackResumeRef.current;
       const nextSnapshot = pendingRestoreRef.current || {
@@ -1738,10 +1765,12 @@ export default function ListeningTab({
           controls: 1,
           rel: 0,
           playsinline: 1,
+          cc_load_policy: 0,
           origin: playerOrigin,
         },
         events: {
           onReady: onPlayerReady,
+          onApiChange: onPlayerApiChange,
           onError: onPlayerError,
           onStateChange: onPlayerState,
         },

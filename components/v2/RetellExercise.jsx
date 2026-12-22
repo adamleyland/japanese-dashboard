@@ -8,7 +8,7 @@ import styles from "./Kotonoha.module.css";
 const MAX_RECORDING_MINUTES = 3;
 const MAX_RECORDING_MS = MAX_RECORDING_MINUTES * 60_000;
 
-export default function RetellExercise({ onFinish, savedWordsSet, activeWord, onTapWord }) {
+export default function RetellExercise({ onFinish, savedWordsSet, activeWord, onTapWord, outputAlreadyDone = false }) {
   const [passage, setPassage] = useState(null);
   const [level, setLevel] = useState("N4");
   const [isRetelling, setIsRetelling] = useState(false);
@@ -270,7 +270,7 @@ export default function RetellExercise({ onFinish, savedWordsSet, activeWord, on
             setShowPassage(false);
             setPassage(null);
           }}>
-            <Check size={16} /> Save &amp; Finish
+            <Check size={16} /> {outputAlreadyDone ? "Save & Bank" : "Save & Finish"}
           </button>
         </>
       )}
