@@ -1008,6 +1008,30 @@ export default function KotonohaApp() {
   const writingHrs = Number(totals.writing || 0) / 1500;
   const totalImmersionHours = listeningHrs + readingHrs + shadowingHrs + gamingHrs + writingHrs;
 
+  const lastSyncedLiveTotalsRef = useRef("");
+  useEffect(() => {
+    if (!isValidSupabaseUserId(userId) || !totalsReady) return;
+    const hasLiveGaming = gamingTotals.totalCount > 0 && Number.isFinite(gamingTotals.totalHours);
+    const hasLiveReading = combinedReadingWords !== null && Number.isFinite(combinedReadingWords);
+    if (!hasLiveGaming && !hasLiveReading) return;
+
+    const payload = {
+      gamingHours: hasLiveGaming ? Math.round(gamingTotals.totalHours * 100) / 100 : null,
+      readingWords: hasLiveReading ? Math.round(combinedReadingWords) : null,
+      lingqWords: lingqStats.hasStats && Number.isFinite(Number(lingqStats.wordsRead)) ? Math.round(Number(lingqStats.wordsRead)) : null,
+      immersionHours: Math.round(totalImmersionHours * 100) / 100,
+      updatedAt: new Date().toISOString(),
+    };
+    const sig = `${payload.gamingHours}|${payload.readingWords}|${payload.lingqWords}|${payload.immersionHours}`;
+    if (sig === lastSyncedLiveTotalsRef.current) return;
+    lastSyncedLiveTotalsRef.current = sig;
+
+    const timer = setTimeout(() => {
+      void syncKotonohaLearningCloud(userId, { liveTotals: payload });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [userId, totalsReady, gamingTotals.totalCount, gamingTotals.totalHours, combinedReadingWords, lingqStats.hasStats, lingqStats.wordsRead, totalImmersionHours]);
+
   async function handleResetKaitenLevels() {
     setResettingKaiten(true);
     try {
