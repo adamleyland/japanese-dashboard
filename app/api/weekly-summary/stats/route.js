@@ -81,40 +81,54 @@ async function fetchXboxGames() {
         String(t?.type || "Game").toLowerCase() !== "app",
     );
 
-    const results = await Promise.all(
-      gameTitles.map(async (t) => {
-        const titleId = String(t.titleId);
-        let minutes = 0;
-        try {
-          const statRes = await fetch(
-            `https://xbl.io/api/v2/achievements/stats/${encodeURIComponent(titleId)}`,
-            { headers, cache: "no-store", signal: AbortSignal.timeout(8000) },
-          );
-          if (statRes.ok) {
-            const statPayload = await statRes.json().catch(() => ({}));
-            const stats = collectStatsNodes(statPayload);
-            const hit = stats.find((s) => s?.name === "MinutesPlayed");
-            const val = Number(hit?.value);
-            if (Number.isFinite(val) && val >= 0) minutes = Math.round(val);
+    const results = [];
+    const batchSize = 4;
+    for (let i = 0; i < gameTitles.length; i += batchSize) {
+      const batch = gameTitles.slice(i, i + batchSize);
+      const batchRes = await Promise.all(
+        batch.map(async (t) => {
+          const titleId = String(t.titleId);
+          let minutes = 0;
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+              const statRes = await fetch(
+                `https://xbl.io/api/v2/achievements/stats/${encodeURIComponent(titleId)}`,
+                { headers, cache: "no-store", signal: AbortSignal.timeout(8000) },
+              );
+              if (statRes.ok) {
+                const statPayload = await statRes.json().catch(() => ({}));
+                const stats = collectStatsNodes(statPayload);
+                const hit = stats.find((s) => s?.name === "MinutesPlayed");
+                const val = Number(hit?.value);
+                if (Number.isFinite(val) && val >= 0) {
+                  minutes = Math.round(val);
+                  break;
+                }
+              }
+            } catch {
+              // retry once
+            }
           }
-        } catch {
-          minutes = 0;
-        }
-        const art =
-          t.displayImage ||
-          t.artworkUrl ||
-          t.boxArt?.tileUrl ||
-          t.images?.[0]?.url ||
-          null;
-        return {
-          source: "xbox",
-          sourceGameId: titleId,
-          title: String(t.name || t.title || "Xbox Game"),
-          artworkUrl: typeof art === "string" && art.startsWith("http") ? art.replace(/^http:\/\//, "https://") : null,
-          minutesTotal: minutes,
-        };
-      }),
-    );
+          const art =
+            t.displayImage ||
+            t.artworkUrl ||
+            t.boxArt?.tileUrl ||
+            t.images?.[0]?.url ||
+            null;
+          return {
+            source: "xbox",
+            sourceGameId: titleId,
+            title: String(t.name || t.title || "Xbox Game"),
+            artworkUrl:
+              typeof art === "string" && art.startsWith("http")
+                ? art.replace(/^http:\/\//, "https://")
+                : null,
+            minutesTotal: minutes,
+          };
+        }),
+      );
+      results.push(...batchRes);
+    }
 
     return results.filter((g) => g.minutesTotal > 0);
   } catch {
