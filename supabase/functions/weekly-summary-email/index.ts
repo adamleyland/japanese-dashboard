@@ -1115,10 +1115,16 @@ Deno.serve(async (req: Request) => {
     const kaiten = getKaitenStats(kaitenRow?.save_data || null, nowMs);
     const practiceWords = await lookupPracticeWords(kaiten.missedWords);
 
+    const syncedGamingHours =
+      kaiten.liveTotals?.gamingHours != null && Number.isFinite(Number(kaiten.liveTotals.gamingHours))
+        ? Number(kaiten.liveTotals.gamingHours)
+        : null;
+    const apiGamingHours = liveOverride?.gamingTotalHours ?? liveApp.gamingTotalHours ?? null;
+    // Prefer the higher of live API vs app-synced total so an OpenXBL timeout can never under-report
     const liveGamingHours =
-      liveOverride?.gamingTotalHours ??
-      liveApp.gamingTotalHours ??
-      (kaiten.liveTotals?.gamingHours != null ? Number(kaiten.liveTotals.gamingHours) : null);
+      syncedGamingHours != null && apiGamingHours != null
+        ? Math.max(syncedGamingHours, apiGamingHours)
+        : syncedGamingHours ?? apiGamingHours;
 
     const currentGamesSnapshot: Record<string, GameSnapshotEntry> | null =
       liveOverride?.gamesSnapshot ?? liveApp.gamesSnapshot ?? null;
@@ -1147,13 +1153,19 @@ Deno.serve(async (req: Request) => {
           ? Math.max(0, liveLingqAllTime - prevLingqWords)
           : 0;
 
-    const liveCombinedReadingAllTime =
+    const syncedReadingWords =
+      kaiten.liveTotals?.readingWords != null && Number.isFinite(Number(kaiten.liveTotals.readingWords))
+        ? Number(kaiten.liveTotals.readingWords)
+        : null;
+    const apiCombinedReadingAllTime =
       liveLingqAllTime != null
         ? liveLingqAllTime +
           Math.max(0, (Number(statsData?.all_time?.reading_words) || 0) - 3052267)
-        : kaiten.liveTotals?.readingWords != null
-          ? Number(kaiten.liveTotals.readingWords)
-          : null;
+        : null;
+    const liveCombinedReadingAllTime =
+      syncedReadingWords != null && apiCombinedReadingAllTime != null
+        ? Math.max(syncedReadingWords, apiCombinedReadingAllTime)
+        : syncedReadingWords ?? apiCombinedReadingAllTime;
 
     const thisWeek = normalizePeriod(statsData?.this_week, {
       extraReadingWords: lingqWeeklyWords,
