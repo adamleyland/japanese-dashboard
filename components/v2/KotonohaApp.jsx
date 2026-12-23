@@ -610,9 +610,9 @@ export default function KotonohaApp() {
           .from("tracking_events")
           .select("metric, amount, unit, source, note, created_at")
           .eq("user_id", userId)
-          .gte("created_at", new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString())
+          .gte("created_at", new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString())
           .order("created_at", { ascending: false })
-          .limit(500),
+          .limit(2000),
       ]);
 
       if (todayKey !== getLocalDayKey()) return;
@@ -992,12 +992,14 @@ export default function KotonohaApp() {
 
   const streakDays = useMemo(() => {
     let count = 0;
-    for (let i = heatmapDays.length - 1; i >= 0; i -= 1) {
-      if (heatmapDays[i].mins >= 5) count += 1;
-      else if (i < heatmapDays.length - 1) break;
+    for (let i = 0; i < 365; i += 1) {
+      const key = getLocalDayKey(new Date(renderAnchorMs - i * 24 * 60 * 60 * 1000));
+      const mins = dailyActivity.get(key) || 0;
+      if (mins >= 5) count += 1;
+      else if (i > 0) break;
     }
     return count;
-  }, [heatmapDays]);
+  }, [dailyActivity, renderAnchorMs]);
 
   const listeningHrs = Number(totals.listening || 0);
   const readingHrs = (combinedReadingWords ?? totals.reading ?? 0) / 10000;
