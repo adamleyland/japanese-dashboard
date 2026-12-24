@@ -30,7 +30,7 @@ import styles from "./Kotonoha.module.css";
 
 const MOVIE_DETAIL_CACHE_KEY = "kotonoha_movie_detail_cache_v4";
 const MOVIE_DETAIL_CACHE_MAX = 150;
-const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v3";
+const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v4";
 
 function readClientMovieCache(imdbId) {
   if (!imdbId) return null;

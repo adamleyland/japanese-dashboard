@@ -3,6 +3,15 @@ import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function shuffle(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 async function tmdbFetchJson(path, timeoutMs = 4500) {
   const apiKey = process.env.TMDB_API_KEY;
   if (!apiKey) return null;
@@ -29,7 +38,7 @@ async function resolveTmdbIdFromMovie(movie) {
   return found?.movie_results?.[0]?.id || null;
 }
 
-async function fetchFullTmdbRecommendation(tmdbId, reason) {
+async function fetchFullTmdbRecommendation(tmdbId, reason, laneKey) {
   const [ja, en] = await Promise.all([
     tmdbFetchJson(
       `/movie/${tmdbId}?language=ja-JP&append_to_response=images,credits,external_ids&include_image_language=ja,en,null`,
@@ -92,6 +101,7 @@ async function fetchFullTmdbRecommendation(tmdbId, reason) {
     runtimeMinutes: Number(ja?.runtime || en?.runtime || 0) || null,
     imdbRating: voteAvg > 0 ? voteAvg.toFixed(1) : "",
     reason: reason || "Acclaimed Japanese cinema",
+    _lane: laneKey,
     posterUrl: posterPath ? `https://image.tmdb.org/t/p/w500${posterPath}` : "",
     backdropUrl: backdropPath
       ? `https://image.tmdb.org/t/p/w1280${backdropPath}`
@@ -126,87 +136,148 @@ export async function POST(request) {
         .filter(Boolean),
     );
 
-    // Prioritize favorites & high-rated watched films, then watchlist as taste seeds
-    const prioritizedSeeds = [
-      ...watched
-        .filter((m) => m?.favorite || Number(m?.rating || 0) >= 4)
-        .sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || Number(b.rating || 0) - Number(a.rating || 0)),
-      ...watched.filter((m) => !m?.favorite && Number(m?.rating || 0) < 4),
-      ...watchlist,
-    ].slice(0, 5);
+    // Pick diverse seeds across watched favorites, other watched films, and watchlist (shuffled so Refresh varies!)
+    const favOrHigh = shuffle(watched.filter((m) => m?.favorite || Number(m?.rating || 0) >= 4));
+    const otherWatched = shuffle(watched.filter((m) => !m?.favorite && Number(m?.rating || 0) < 4));
+    const shuffledWatchlist = shuffle(watchlist);
+
+    const seedPool = [];
+    if (favOrHigh[0]) seedPool.push({ movie: favOrHigh[0], prefix: "Because you loved" });
+    if (otherWatched[0]) seedPool.push({ movie: otherWatched[0], prefix: "Similar to" });
+    if (shuffledWatchlist[0]) seedPool.push({ movie: shuffledWatchlist[0], prefix: "Matches your watchlist" });
+    if (favOrHigh[1]) seedPool.push({ movie: favOrHigh[1], prefix: "Because you loved" });
+    if (otherWatched[1]) seedPool.push({ movie: otherWatched[1], prefix: "Similar to" });
 
     const resolvedSeeds = (
       await Promise.all(
-        prioritizedSeeds.map(async (seed) => {
-          const tmdbId = await resolveTmdbIdFromMovie(seed);
-          return tmdbId ? { tmdbId, label: seed.titleJa || seed.titleEn || "" } : null;
+        seedPool.slice(0, 4).map(async (entry) => {
+          const tmdbId = await resolveTmdbIdFromMovie(entry.movie);
+          return tmdbId
+            ? {
+                tmdbId,
+                label: entry.movie.titleJa || entry.movie.titleEn || "",
+                prefix: entry.prefix,
+              }
+            : null;
         }),
       )
     ).filter(Boolean);
 
     const seedTmdbIds = new Set(resolvedSeeds.map((s) => s.tmdbId));
-    const scoredCandidates = new Map(); // tmdbId -> { score, reason, voteAverage }
+    const lanes = []; // Each lane is an array of { tmdbId, reason, laneKey }
 
-    // Fetch TMDB recommendations from each seed film in parallel
-    await Promise.all(
-      resolvedSeeds.map(async (seed, seedIdx) => {
+    // 1. Personalized seed lanes — strictly capped at 2–3 candidates per seed so one movie NEVER hijacks For You!
+    const seedResults = await Promise.all(
+      resolvedSeeds.map(async (seed) => {
         const data = await tmdbFetchJson(`/movie/${seed.tmdbId}/recommendations?language=ja-JP&page=1`, 4000);
         const results = Array.isArray(data?.results) ? data.results : [];
-        for (const item of results) {
-          if (!item?.id || seedTmdbIds.has(item.id)) continue;
-          if (item.original_language !== "ja") continue;
-          if (!item.overview || Number(item.vote_count || 0) < 25) continue;
-
-          const prev = scoredCandidates.get(item.id);
-          const bonus = seedIdx === 0 ? 2.5 : 1.5;
-          const voteScore = Number(item.vote_average || 6) / 2;
-          if (prev) {
-            prev.score += bonus + 2;
-          } else {
-            scoredCandidates.set(item.id, {
-              tmdbId: item.id,
-              score: bonus + voteScore,
-              reason: seed.label ? `Because you liked ${seed.label}` : "Matches your film taste",
-            });
-          }
-        }
+        const valid = results.filter(
+          (item) =>
+            item?.id &&
+            !seedTmdbIds.has(item.id) &&
+            item.original_language === "ja" &&
+            item.overview &&
+            Number(item.vote_count || 0) >= 25,
+        );
+        return shuffle(valid.slice(0, 10))
+          .slice(0, 3)
+          .map((item) => ({
+            tmdbId: item.id,
+            reason: seed.label ? `${seed.prefix} ${seed.label}` : "Matches your film taste",
+            laneKey: `seed:${seed.tmdbId}`,
+          }));
       }),
     );
+    seedResults.forEach((lane) => {
+      if (lane.length) lanes.push(lane);
+    });
 
-    // Supplement with top acclaimed Japanese cinema from TMDB Discover if needed (or when hitting Refresh)
-    if (scoredCandidates.size < 14) {
-      const page = extraExcludeIds.length > 0 ? Math.min(5, Math.floor(extraExcludeIds.length / 8) + 2) : 1;
-      const discover = await tmdbFetchJson(
-        `/discover/movie?with_original_language=ja&sort_by=vote_count.desc&vote_average.gte=7.2&vote_count.gte=120&language=ja-JP&page=${page}`,
-        4000,
-      );
-      const list = Array.isArray(discover?.results) ? discover.results : [];
-      for (const item of list) {
-        if (!item?.id || seedTmdbIds.has(item.id) || scoredCandidates.has(item.id)) continue;
-        if (!item.overview) continue;
-        scoredCandidates.set(item.id, {
-          tmdbId: item.id,
-          score: Number(item.vote_average || 7) / 2,
-          reason: "Acclaimed Japanese cinema",
-        });
+    // 2. Curated Japanese Cinema Discovery Lanes (live-action drama, thriller/mystery, modern gems, classic cinema)
+    const refreshOffset = extraExcludeIds.length > 0 ? Math.floor(Math.random() * 4) + 1 : Math.floor(Math.random() * 2) + 1;
+    const discoverQueries = [
+      {
+        laneKey: "live-drama",
+        reason: "Acclaimed Japanese live-action",
+        path: `/discover/movie?with_original_language=ja&without_genres=16&sort_by=vote_average.desc&vote_count.gte=150&vote_average.gte=7.3&language=ja-JP&page=${refreshOffset}`,
+      },
+      {
+        laneKey: "thriller-mystery",
+        reason: "Gripping Japanese thriller & mystery",
+        path: `/discover/movie?with_original_language=ja&with_genres=53|9648|80&without_genres=16&sort_by=vote_count.desc&vote_average.gte=7.0&vote_count.gte=60&language=ja-JP&page=${refreshOffset}`,
+      },
+      {
+        laneKey: "modern-jp",
+        reason: "Standout recent Japanese cinema",
+        path: `/discover/movie?with_original_language=ja&primary_release_date.gte=2015-01-01&sort_by=popularity.desc&vote_average.gte=7.1&vote_count.gte=50&language=ja-JP&page=${refreshOffset}`,
+      },
+      {
+        laneKey: "classic-jp",
+        reason: "Timeless Japanese classic",
+        path: `/discover/movie?with_original_language=ja&primary_release_date.lte=2005-12-31&sort_by=vote_count.desc&vote_average.gte=7.5&vote_count.gte=120&language=ja-JP&page=${Math.min(3, refreshOffset)}`,
+      },
+    ];
+
+    const discoverResults = await Promise.all(
+      discoverQueries.map(async (q) => {
+        const data = await tmdbFetchJson(q.path, 4000);
+        const list = Array.isArray(data?.results) ? data.results : [];
+        const valid = list.filter(
+          (item) => item?.id && !seedTmdbIds.has(item.id) && item.overview,
+        );
+        return shuffle(valid.slice(0, 14))
+          .slice(0, 4)
+          .map((item) => ({
+            tmdbId: item.id,
+            reason: q.reason,
+            laneKey: q.laneKey,
+          }));
+      }),
+    );
+    discoverResults.forEach((lane) => {
+      if (lane.length) lanes.push(lane);
+    });
+
+    // Interleave lanes round-robin so the Hero Carousel & Grid mix personal picks + live-action + thrillers + classics!
+    const interleaved = [];
+    const seenTmdb = new Set();
+    const maxLen = Math.max(0, ...lanes.map((l) => l.length));
+    for (let i = 0; i < maxLen; i += 1) {
+      for (const lane of lanes) {
+        const item = lane[i];
+        if (!item || seenTmdb.has(item.tmdbId)) continue;
+        seenTmdb.add(item.tmdbId);
+        interleaved.push(item);
       }
     }
 
-    const topCandidates = [...scoredCandidates.values()]
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 16);
-
     const enriched = await Promise.all(
-      topCandidates.map((c) => fetchFullTmdbRecommendation(c.tmdbId, c.reason)),
+      interleaved.slice(0, 20).map((c) => fetchFullTmdbRecommendation(c.tmdbId, c.reason, c.laneKey)),
     );
 
-    const seen = new Set();
+    // Final diversity pass: max 2 per seed lane, max 2 per director, deduplicated by imdbId
+    const seenImdb = new Set();
+    const laneCounts = new Map();
+    const directorCounts = new Map();
     const recommendations = [];
+
     for (const movie of enriched) {
-      if (!movie || !movie.imdbId || existingImdbIds.has(movie.imdbId) || seen.has(movie.imdbId)) continue;
+      if (!movie || !movie.imdbId || existingImdbIds.has(movie.imdbId) || seenImdb.has(movie.imdbId)) continue;
       if (!movie.descriptionJa) continue;
-      seen.add(movie.imdbId);
-      recommendations.push(movie);
+
+      const laneKey = movie._lane || "general";
+      const laneLimit = laneKey.startsWith("seed:") ? 2 : 3;
+      if ((laneCounts.get(laneKey) || 0) >= laneLimit) continue;
+
+      const dirKey = (movie.director || movie.directorJa || "").toLowerCase();
+      if (dirKey && (directorCounts.get(dirKey) || 0) >= 2) continue;
+
+      seenImdb.add(movie.imdbId);
+      laneCounts.set(laneKey, (laneCounts.get(laneKey) || 0) + 1);
+      if (dirKey) directorCounts.set(dirKey, (directorCounts.get(dirKey) || 0) + 1);
+
+      const cleanMovie = { ...movie };
+      delete cleanMovie._lane;
+      recommendations.push(cleanMovie);
       if (recommendations.length >= 12) break;
     }
 
