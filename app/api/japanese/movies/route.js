@@ -125,7 +125,10 @@ async function fetchTmdbFullDetails(imdbId) {
     if (!ja && !en) return null;
 
     const logos = Array.isArray(ja?.images?.logos) ? ja.images.logos : [];
-    const jaLogo = logos.find((l) => l?.iso_639_1 === "ja" && l?.file_path);
+    const isJapaneseFilm = ja?.original_language === "ja" || en?.original_language === "ja";
+    const jaLogo =
+      logos.find((l) => l?.iso_639_1 === "ja" && l?.file_path) ||
+      (isJapaneseFilm ? logos.find((l) => !l?.iso_639_1 && l?.file_path) : null);
     const fallbackLogo = logos.find((l) => l?.file_path);
 
     const posters = Array.isArray(ja?.images?.posters) ? ja.images.posters : [];

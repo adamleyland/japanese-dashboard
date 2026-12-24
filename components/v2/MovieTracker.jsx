@@ -916,30 +916,27 @@ export default function MovieTracker({
                           ) : null}
 
                           {(hero.logoUrlJa || hero.logoUrl) && !heroLogoFailed[hero.id] ? (
-                            /* eslint-disable-next-line @next/next/no-img-element */
-                            <img
-                              src={hero.logoUrlJa || hero.logoUrl}
-                              alt={hero.titleJa || hero.titleEn}
-                              referrerPolicy="no-referrer"
-                              onError={() => setHeroLogoFailed((p) => ({ ...p, [hero.id]: true }))}
-                              className={styles.recHeroLogo}
-                            />
-                          ) : (
-                            <h2 className={styles.netflixJaHeroTitle}>{hero.titleJa || hero.titleEn}</h2>
-                          )}
-
-                          {hero.logoUrlJa && !heroLogoFailed[hero.id] ? (
-                            hero.titleEn && hero.titleEn !== hero.titleJa ? (
-                              <div className={styles.netflixEnSubtitle}>{hero.titleEn}</div>
-                            ) : null
-                          ) : hero.titleJa ? (
-                            <div className={styles.netflixJaSubtitle}>
-                              {hero.titleJa}
+                            <>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={hero.logoUrlJa || hero.logoUrl}
+                                alt={hero.titleJa || hero.titleEn}
+                                referrerPolicy="no-referrer"
+                                onError={() => setHeroLogoFailed((p) => ({ ...p, [hero.id]: true }))}
+                                className={styles.recHeroLogo}
+                              />
                               {hero.titleEn && hero.titleEn !== hero.titleJa ? (
-                                <span className={styles.netflixEnInline}>{hero.titleEn}</span>
+                                <div className={styles.netflixEnSubtitle}>{hero.titleEn}</div>
                               ) : null}
-                            </div>
-                          ) : null}
+                            </>
+                          ) : (
+                            <>
+                              <h2 className={styles.netflixJaHeroTitle}>{hero.titleJa || hero.titleEn}</h2>
+                              {hero.titleEn && hero.titleJa && hero.titleEn !== hero.titleJa ? (
+                                <div className={styles.netflixEnSubtitle}>{hero.titleEn}</div>
+                              ) : null}
+                            </>
+                          )}
 
                           <div className={styles.netflixMetaLine}>
                             {hero.year ? <span>{hero.year}</span> : null}
@@ -1431,32 +1428,29 @@ export default function MovieTracker({
 
                 <div className={styles.netflixHeroOverlay}>
                   {(activeMovie.logoUrlJa || activeMovie.logoUrl) && !logoFailed ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={activeMovie.logoUrlJa || activeMovie.logoUrl}
-                      alt={activeMovie.titleJa || activeMovie.titleEn}
-                      referrerPolicy="no-referrer"
-                      onError={() => setLogoFailed(true)}
-                      className={styles.netflixTitleLogo}
-                    />
-                  ) : (
-                    <h2 className={styles.netflixJaHeroTitle}>
-                      {activeMovie.titleJa || activeMovie.titleEn}
-                    </h2>
-                  )}
-
-                  {activeMovie.logoUrlJa && !logoFailed ? (
-                    activeMovie.titleEn && activeMovie.titleEn !== activeMovie.titleJa ? (
-                      <div className={styles.netflixEnSubtitle}>{activeMovie.titleEn}</div>
-                    ) : null
-                  ) : activeMovie.titleJa ? (
-                    <div className={styles.netflixJaSubtitle}>
-                      {activeMovie.titleJa}
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={activeMovie.logoUrlJa || activeMovie.logoUrl}
+                        alt={activeMovie.titleJa || activeMovie.titleEn}
+                        referrerPolicy="no-referrer"
+                        onError={() => setLogoFailed(true)}
+                        className={styles.netflixTitleLogo}
+                      />
                       {activeMovie.titleEn && activeMovie.titleEn !== activeMovie.titleJa ? (
-                        <span className={styles.netflixEnInline}>{activeMovie.titleEn}</span>
+                        <div className={styles.netflixEnSubtitle}>{activeMovie.titleEn}</div>
                       ) : null}
-                    </div>
-                  ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <h2 className={styles.netflixJaHeroTitle}>
+                        {activeMovie.titleJa || activeMovie.titleEn}
+                      </h2>
+                      {activeMovie.titleEn && activeMovie.titleJa && activeMovie.titleEn !== activeMovie.titleJa ? (
+                        <div className={styles.netflixEnSubtitle}>{activeMovie.titleEn}</div>
+                      ) : null}
+                    </>
+                  )}
 
                   <div className={styles.netflixMetaLine}>
                     {activeMovie.year ? <span>{activeMovie.year}</span> : null}
