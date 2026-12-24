@@ -29,6 +29,7 @@ import { DEFAULT_CIRCUIT_SETTINGS } from "@/lib/circuitSettings";
 import { getFocusWordsForReading } from "@/lib/kaitenFsrs";
 import { hapticBank, hapticSuccess, hapticTap } from "@/lib/haptics";
 import { addJournalEntry, readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
+import { drawShadowingBatch } from "@/lib/shadowing/session";
 import { DICTATED_RETELL_TRACKING_SOURCE, RETELL_TRACKING_SOURCE } from "@/lib/studyAchievements.mjs";
 import { TappableText, speakJapanese } from "./TappableText";
 import SushiGame from "./SushiGame";
@@ -47,15 +48,6 @@ const STAGES = [
 
 const SHADOW_SPRINT_SIZE = 10;
 const SHADOW_REPEATS_PER_CARD = 2;
-
-function shuffleArray(items) {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
 
 function estimateSpeakingPauseMs(durationSeconds, rate = 1.0, expression = "") {
   const safeRate = Math.max(0.5, Number(rate) || 1.0);
@@ -334,6 +326,9 @@ export default function CircuitFlow({
   const shadowRateRef = useRef(shadowRate);
   const shadowEndlessRef = useRef(shadowEndless);
   const shadowSecRef = useRef(0);
+  const selectedDeckIdRef = useRef(selectedDeckId);
+  const outputAlreadyDone = completedStages.has("output") || circuitCelebratedToday;
+  const outputAlreadyDoneRef = useRef(outputAlreadyDone);
 
   useEffect(() => {
     setShadowEndless(configuredShadowCount === 0);
@@ -357,6 +352,24 @@ export default function CircuitFlow({
   useEffect(() => {
     shadowSecRef.current = shadowSec;
   }, [shadowSec]);
+  useEffect(() => {
+    selectedDeckIdRef.current = selectedDeckId;
+  }, [selectedDeckId]);
+  useEffect(() => {
+    outputAlreadyDoneRef.current = outputAlreadyDone;
+  }, [outputAlreadyDone]);
+
+  const drawFreshShadowBatch = useCallback(
+    (pool, count, { deckKey = "", excludeIds = [] } = {}) => {
+      const safeDeckKey = deckKey || selectedDeckIdRef.current || "fallback";
+      const storageKey = `kotonoha_shadow_seen_v1:${userId || "local"}:${safeDeckKey}`;
+      const seenIds = readLocalJson(storageKey, []);
+      const { batch, nextSeenIds } = drawShadowingBatch(pool, count, seenIds, excludeIds);
+      writeLocalJson(storageKey, nextSeenIds);
+      return batch;
+    },
+    [userId],
+  );
 
   const flushShadowingSeconds = useCallback(() => {
     const secs = shadowSecRef.current;
@@ -396,21 +409,23 @@ export default function CircuitFlow({
           setSelectedDeckId(list[0].id);
         } else {
           setAllDeckCards(fallbackShadowCards);
-          setShadowCards(shuffleArray(fallbackShadowCards));
+          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
+          setShadowCards(drawFreshShadowBatch(fallbackShadowCards, batchSize, { deckKey: "fallback" }));
           setShadowLoading(false);
         }
       })
       .catch(() => {
         if (active) {
           setAllDeckCards(fallbackShadowCards);
-          setShadowCards(shuffleArray(fallbackShadowCards));
+          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
+          setShadowCards(drawFreshShadowBatch(fallbackShadowCards, batchSize, { deckKey: "fallback" }));
           setShadowLoading(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [decks.length, fallbackShadowCards, stage]);
+  }, [configuredShadowCount, decks.length, drawFreshShadowBatch, fallbackShadowCards, stage]);
 
   useEffect(() => {
     if (!selectedDeckId) return undefined;
@@ -425,22 +440,22 @@ export default function CircuitFlow({
         const rawCards = Array.isArray(data?.deck?.cards) ? data.deck.cards : [];
         const playable = rawCards.filter((c) => c.isAudioAvailable || c.hasSentenceAudio);
         const pool = playable.length ? playable : rawCards;
+        const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
         if (!pool.length) {
           setAllDeckCards(fallbackShadowCards);
-          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
-          setShadowCards(shuffleArray(fallbackShadowCards).slice(0, Math.min(batchSize, fallbackShadowCards.length)));
+          setShadowCards(drawFreshShadowBatch(fallbackShadowCards, batchSize, { deckKey: "fallback" }));
         } else {
           setAllDeckCards(pool);
-          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
-          setShadowCards(shuffleArray(pool).slice(0, Math.min(batchSize, pool.length)));
+          setShadowCards(drawFreshShadowBatch(pool, batchSize, { deckKey: selectedDeckId }));
           setShadowIndex(0);
           setShadowRep(1);
         }
       })
       .catch(() => {
         if (active) {
+          const batchSize = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
           setAllDeckCards(fallbackShadowCards);
-          setShadowCards(shuffleArray(fallbackShadowCards));
+          setShadowCards(drawFreshShadowBatch(fallbackShadowCards, batchSize, { deckKey: "fallback" }));
         }
       })
       .finally(() => {
@@ -450,7 +465,7 @@ export default function CircuitFlow({
     return () => {
       active = false;
     };
-  }, [fallbackShadowCards, selectedDeckId]);
+  }, [configuredShadowCount, drawFreshShadowBatch, fallbackShadowCards, selectedDeckId]);
 
   const ensureShadowAudioEl = useCallback(() => {
     if (typeof window === "undefined") return null;
@@ -641,9 +656,12 @@ export default function CircuitFlow({
               setShowShadowHints(false);
               runShadowStep(cardIdx + 1, 1, { autoContinue: true });
             } else if (shadowEndlessRef.current) {
-              // Endless Study Mode: seamlessly reshuffle fresh sentences and keep going!
+              // Endless Study Mode: seamlessly draw fresh unseen sentences and keep going!
               const pool = allDeckCardsRef.current.length ? allDeckCardsRef.current : fallbackShadowCards;
-              const nextBatch = shuffleArray(pool).slice(0, Math.min(Math.max(10, configuredShadowCount || 10), pool.length));
+              const nextBatch = drawFreshShadowBatch(pool, Math.max(10, configuredShadowCount || 10), {
+                deckKey: allDeckCardsRef.current.length ? selectedDeckIdRef.current : "fallback",
+                excludeIds: card?.id ? [card.id] : [],
+              });
               shadowCardsRef.current = nextBatch;
               setShadowCards(nextBatch);
               setShowShadowHints(false);
@@ -654,7 +672,16 @@ export default function CircuitFlow({
               setShadowPhase("done");
               hapticSuccess();
               flushShadowingSeconds();
-              onNotify?.("Shadowing sprint complete!");
+              if (!outputAlreadyDoneRef.current) {
+                onMarkStageDone("output");
+                if (onCelebrateCircuit) {
+                  onCelebrateCircuit();
+                } else {
+                  onNotify?.("Shadowing sprint complete!");
+                }
+              } else {
+                onNotify?.("Shadowing sprint complete!");
+              }
             }
           }
         }, pauseMs);
@@ -716,7 +743,7 @@ export default function CircuitFlow({
         });
       }
     },
-    [configuredShadowCount, ensureShadowAudioEl, fallbackShadowCards, flushShadowingSeconds, onNotify, prefetchShadowCardAudio, stopShadowAudio],
+    [configuredShadowCount, drawFreshShadowBatch, ensureShadowAudioEl, fallbackShadowCards, flushShadowingSeconds, onCelebrateCircuit, onMarkStageDone, onNotify, prefetchShadowCardAudio, stopShadowAudio],
   );
 
   function handleToggleShadowSprint() {
@@ -758,7 +785,11 @@ export default function CircuitFlow({
     hapticTap();
     const sourcePool = allDeckCards.length ? allDeckCards : fallbackShadowCards;
     const count = configuredShadowCount > 0 ? configuredShadowCount : SHADOW_SPRINT_SIZE;
-    const nextBatch = shuffleArray(sourcePool).slice(0, Math.min(count, sourcePool.length));
+    const currentId = shadowCards[shadowIndex]?.id;
+    const nextBatch = drawFreshShadowBatch(sourcePool, count, {
+      deckKey: allDeckCards.length ? selectedDeckId : "fallback",
+      excludeIds: currentId ? [currentId] : [],
+    });
     shadowCardsRef.current = nextBatch;
     setShadowCards(nextBatch);
     setShadowIndex(0);
@@ -834,8 +865,6 @@ export default function CircuitFlow({
       setJournalPolishing(false);
     }
   }
-
-  const outputAlreadyDone = completedStages.has("output") || circuitCelebratedToday;
 
   function handleFinishOutput() {
     finishOutput(journalDraft);
@@ -1483,8 +1512,10 @@ export default function CircuitFlow({
                       </button>
                     </div>
 
-                    {/* Clean Full-Width Bank / Complete Action Button */}
-                    {(shadowSec >= 10 || !outputAlreadyDone) && (
+                    {/* Bank / Complete Action Button:
+                        - In Sprint mode, completing the sprint auto-completes the circuit; before then only allow banking time (no early circuit completion).
+                        - In Endless mode, require at least 1 completed sentence before unlocking Complete Circuit. */}
+                    {shadowEndless && shadowCompletedLines >= 1 && !outputAlreadyDone ? (
                       <button
                         type="button"
                         className={styles.primaryBtn}
@@ -1492,21 +1523,42 @@ export default function CircuitFlow({
                           width: "100%",
                           minHeight: "46px",
                           fontSize: "13.5px",
-                          background: shadowSec >= 10 ? "var(--k-emerald)" : "var(--k-accent)",
+                          background: "var(--k-emerald)",
                         }}
                         onClick={handleFinishOutput}
-                        aria-label={outputAlreadyDone ? "Bank shadowing time" : "Bank and complete output"}
+                        aria-label="Bank and complete circuit"
                       >
                         <Check size={16} />
                         <span>
-                          {outputAlreadyDone
-                            ? `Bank ${shadowSec >= 60 ? `${Math.max(1, Math.round(shadowSec / 60))}m` : `${shadowSec}s`} Shadowing`
-                            : shadowSec >= 10
-                              ? `Bank ${shadowSec >= 60 ? `${Math.max(1, Math.round(shadowSec / 60))}m` : `${shadowSec}s`} & Complete`
-                              : "Complete Output"}
+                          {shadowSec >= 10
+                            ? `Bank ${shadowSec >= 60 ? `${Math.max(1, Math.round(shadowSec / 60))}m` : `${shadowSec}s`} & Complete Circuit`
+                            : "Complete Circuit"}
                         </span>
                       </button>
-                    )}
+                    ) : shadowSec >= 10 ? (
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        style={{
+                          width: "100%",
+                          minHeight: "44px",
+                          fontSize: "13px",
+                        }}
+                        onClick={() => {
+                          hapticTap();
+                          const bankedSec = flushShadowingSeconds();
+                          if (bankedSec >= 10) {
+                            onNotify?.(`Banked ${bankedSec >= 60 ? `${Math.max(1, Math.round(bankedSec / 60))}m` : `${bankedSec}s`} shadowing`);
+                          }
+                        }}
+                        aria-label="Bank shadowing time"
+                      >
+                        <Check size={15} />
+                        <span>
+                          {`Bank ${shadowSec >= 60 ? `${Math.max(1, Math.round(shadowSec / 60))}m` : `${shadowSec}s`} Shadowing`}
+                        </span>
+                      </button>
+                    ) : null}
                   </>
                 )}
               </div>

@@ -9,6 +9,7 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  Clapperboard,
   Clock,
   Cloud,
   Compass,
@@ -83,6 +84,7 @@ import CircuitFlow from "./CircuitFlow";
 import JapaneseFeed from "./JapaneseFeed";
 import WatchTab from "./WatchTab";
 import SushiGame from "./SushiGame";
+import MovieTracker from "./MovieTracker";
 import { KaitenNavIcon, KotonohaLogo } from "./KotonohaBrand";
 import KotonohaGaming from "./KotonohaGaming";
 import MetricHistorySheet from "./MetricHistorySheet";
@@ -186,6 +188,7 @@ export default function KotonohaApp() {
   const feedSwipeStartRef = useRef(null);
   const [feedAccounts, setFeedAccounts] = useState(DEFAULT_FEED_ACCOUNTS);
   const [feedIncludeLiveJp, setFeedIncludeLiveJp] = useState(true);
+  const [watchedMovies, setWatchedMovies] = useState([]);
   const [cloudSyncStatus, setCloudSyncStatus] = useState("idle"); // "idle" | "syncing" | "synced" | "live"
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [confirmKaitenReset, setConfirmKaitenReset] = useState(false);
@@ -368,6 +371,10 @@ export default function KotonohaApp() {
         writeLocalJson(`kotonoha_feed_live_jp_v1:${userId || "local"}`, p.feedIncludeLiveJp);
         setFeedIncludeLiveJp(p.feedIncludeLiveJp);
       }
+      if (Array.isArray(p.watchedMovies)) {
+        writeLocalJson(`kotonoha_watched_movies_v1:${userId || "local"}`, p.watchedMovies);
+        setWatchedMovies(p.watchedMovies);
+      }
       setLastSyncedAt(new Date());
     },
     [circuitCelebratedKey, circuitListenKey, circuitStorageKey, todayKey, userId],
@@ -482,6 +489,7 @@ export default function KotonohaApp() {
     const localCleared = readLocalJson("kotonoha_voice_quests_cleared_v1", []);
     const localFeedAccounts = readLocalJson(`kotonoha_feed_accounts_v1:${userId || "local"}`, null);
     const localFeedLive = readLocalJson(`kotonoha_feed_live_jp_v1:${userId || "local"}`, true);
+    const localWatchedMovies = readLocalJson(`kotonoha_watched_movies_v1:${userId || "local"}`, []);
     setVocabDeck(localDeck);
     setDailyGoalMinutes(localGoal);
     setCircuitSettings(localCircuit);
@@ -489,6 +497,7 @@ export default function KotonohaApp() {
     setClearedVoiceQuests(Array.isArray(localCleared) ? localCleared : []);
     setFeedAccounts(Array.isArray(localFeedAccounts) && localFeedAccounts.length > 0 ? localFeedAccounts : DEFAULT_FEED_ACCOUNTS);
     setFeedIncludeLiveJp(typeof localFeedLive === "boolean" ? localFeedLive : true);
+    setWatchedMovies(Array.isArray(localWatchedMovies) ? localWatchedMovies : []);
     setCircuitProgress({ key: circuitStorageKey, stages: new Set(readCircuitStages(circuitStorageKey)) });
     setCircuitCelebratedState({
       key: circuitCelebratedKey,
@@ -851,6 +860,18 @@ export default function KotonohaApp() {
     [userId],
   );
 
+  const handleUpdateWatchedMovies = useCallback(
+    (nextMovies) => {
+      const safe = Array.isArray(nextMovies) ? nextMovies : [];
+      setWatchedMovies(safe);
+      writeLocalJson(`kotonoha_watched_movies_v1:${userId || "local"}`, safe);
+      if (isValidSupabaseUserId(userId)) {
+        void syncKotonohaLearningCloud(userId, { watchedMovies: safe });
+      }
+    },
+    [userId],
+  );
+
   const logMetric = useCallback(
     async ({ metric, amount, source = "manual", note = "" }) => {
       if (!amount || !Number.isFinite(amount)) return;
@@ -1125,7 +1146,9 @@ export default function KotonohaApp() {
                 ? "Japanese Feed"
                 : activeTab === "play"
                   ? "KaitenKotoba"
-                  : "Progress & Stats"}
+                  : activeTab === "movies"
+                    ? "Japanese Movies"
+                    : "Progress & Stats"}
           </h1>
 
           <div className={styles.headerRight}>
@@ -1597,6 +1620,106 @@ export default function KotonohaApp() {
                   </small>
                 </section>
               </div>
+
+              {/* Mobile-only Japanese Movies Entry Card (on desktop, Movies lives in the left sidebar) */}
+              <section
+                className={`${styles.card} ${styles.mobileOnlyBlock}`}
+                style={{ gap: "12px" }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+                  <div style={{ display: "grid", gap: "2px" }}>
+                    <h3 className={styles.cardTitle}>
+                      <Clapperboard size={16} color="var(--k-accent)" /> Japanese Movies
+                    </h3>
+                    <span className={styles.cardSub} style={{ fontSize: "12px" }}>
+                      {watchedMovies.length > 0
+                        ? `${watchedMovies.length} ${watchedMovies.length === 1 ? "film" : "films"} logged`
+                        : "Personal Letterboxd-style film diary"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    style={{ padding: "8px 12px", fontSize: "12px" }}
+                    onClick={() => {
+                      haptic();
+                      setActiveTab("movies");
+                    }}
+                  >
+                    {watchedMovies.length > 0 ? "View All" : "Add Film"} <ChevronRight size={14} />
+                  </button>
+                </div>
+
+                {watchedMovies.length > 0 && (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                      gap: "8px",
+                    }}
+                  >
+                    {watchedMovies.slice(0, 4).map((movie) => (
+                      <button
+                        key={movie.id}
+                        type="button"
+                        onClick={() => {
+                          haptic();
+                          setActiveTab("movies");
+                        }}
+                        style={{
+                          border: "1px solid var(--k-border-strong)",
+                          borderRadius: "10px",
+                          overflow: "hidden",
+                          padding: 0,
+                          aspectRatio: "2 / 3",
+                          background: "var(--k-surface-soft)",
+                          cursor: "pointer",
+                        }}
+                        aria-label={movie.titleJa || movie.titleEn}
+                      >
+                        {movie.posterUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={movie.posterUrl}
+                            alt={movie.titleEn || movie.titleJa}
+                            referrerPolicy="no-referrer"
+                            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                          />
+                        ) : (
+                          <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "var(--k-text-muted)" }}>
+                            <Film size={16} />
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </motion.div>
+          )}
+
+          {/* TAB 5: JAPANESE MOVIES (LETTERBOXD-STYLE WATCHED FILM DIARY — DESKTOP SIDEBAR + MOBILE VIA PROGRESS) */}
+          {activeTab === "movies" && (
+            <motion.div
+              key="tab-movies"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+            >
+              <MovieTracker
+                movies={watchedMovies}
+                onChangeMovies={handleUpdateWatchedMovies}
+                onBackToProgress={() => setActiveTab("progress")}
+                savedWordsSet={savedWordsSet}
+                activeWord={lookupState.word}
+                onTapWord={(word, context) => {
+                  haptic();
+                  setLookupState({ word, context });
+                }}
+                onNotify={notify}
+                haptic={haptic}
+              />
             </motion.div>
           )}
         </AnimatePresence>
@@ -2490,6 +2613,7 @@ export default function KotonohaApp() {
             { key: "watch", label: "Feed", icon: MessageSquareText },
             { key: "play", label: "KaitenKotoba", customIcon: true },
             { key: "progress", label: "Progress", icon: BarChart3 },
+            { key: "movies", label: "Movies", icon: Clapperboard, desktopOnly: true },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
@@ -2497,7 +2621,7 @@ export default function KotonohaApp() {
               <button
                 key={item.key}
                 type="button"
-                className={`${styles.navBtn} ${active ? styles.navBtnActive : ""}`}
+                className={`${styles.navBtn} ${active ? styles.navBtnActive : ""} ${item.desktopOnly ? styles.desktopOnlyNavBtn : ""}`}
                 onClick={() => {
                   haptic();
                   setActiveTab(item.key);

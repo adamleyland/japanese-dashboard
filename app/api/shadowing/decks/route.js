@@ -285,6 +285,8 @@ function rememberShadowingCard(tracker, card) {
   }
 }
 
+const SHADOWING_CARD_PAGE_SIZE = 1000;
+
 async function runShadowingCardSelectQuery({
   adminClient,
   baseColumns,
@@ -294,8 +296,9 @@ async function runShadowingCardSelectQuery({
   const normalizedBaseColumns = Array.isArray(baseColumns) ? baseColumns : [baseColumns];
   const omittedColumns = new Set();
   const legacyColumns = new Set();
-  let data = [];
+  let firstPageData = [];
   let error = null;
+  let resolvedSelectColumns = "";
   const recoverableColumnNames = [
     ...normalizedBaseColumns,
     ...SHADOWING_CARD_OPTIONAL_ID_COLUMNS,
@@ -303,16 +306,16 @@ async function runShadowingCardSelectQuery({
   ];
 
   while (true) {
-    const selectColumns = buildShadowingCardSelectColumns({
+    resolvedSelectColumns = buildShadowingCardSelectColumns({
       baseColumns: normalizedBaseColumns,
       optionalColumns: SHADOWING_CARD_OPTIONAL_ID_COLUMNS,
       legacyColumns,
       omittedColumns,
     });
 
-    ({ data, error } = await queryBuilder(
-      adminClient.from("shadowing_cards").select(selectColumns),
-    ));
+    ({ data: firstPageData, error } = await queryBuilder(
+      adminClient.from("shadowing_cards").select(resolvedSelectColumns),
+    ).range(0, SHADOWING_CARD_PAGE_SIZE - 1));
 
     if (!error) {
       break;
@@ -352,8 +355,36 @@ async function runShadowingCardSelectQuery({
     );
   }
 
+  const allRows = Array.isArray(firstPageData) ? [...firstPageData] : [];
+
+  if (!error && allRows.length === SHADOWING_CARD_PAGE_SIZE) {
+    let offset = SHADOWING_CARD_PAGE_SIZE;
+    while (true) {
+      const { data: pageRows, error: pageError } = await queryBuilder(
+        adminClient.from("shadowing_cards").select(resolvedSelectColumns),
+      ).range(offset, offset + SHADOWING_CARD_PAGE_SIZE - 1);
+
+      if (pageError) {
+        error = pageError;
+        break;
+      }
+
+      if (!Array.isArray(pageRows) || pageRows.length === 0) {
+        break;
+      }
+
+      allRows.push(...pageRows);
+
+      if (pageRows.length < SHADOWING_CARD_PAGE_SIZE) {
+        break;
+      }
+
+      offset += SHADOWING_CARD_PAGE_SIZE;
+    }
+  }
+
   return {
-    data: data || [],
+    data: allRows,
     error: error || null,
     legacyColumns,
     omittedColumns,
@@ -491,7 +522,8 @@ async function loadShadowingDeck(adminClient, userId, deckId) {
           query
             .eq("user_id", userId)
             .eq("deck_id", deckId)
-            .order("original_order", { ascending: true }),
+            .order("original_order", { ascending: true })
+            .order("id", { ascending: true }),
       }),
     ]);
 
