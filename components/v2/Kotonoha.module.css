@@ -1289,7 +1289,21 @@
 
 .movieTopBar {
   display: grid;
-  gap: 12px;
+  gap: 10px;
+}
+
+.movieHeaderActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.movieHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
 }
 
 .movieSegmented {
@@ -1300,20 +1314,23 @@
   border-radius: 13px;
   background: var(--k-surface-soft);
   border: 1px solid var(--k-border);
+  flex: 1 1 auto;
 }
 
 .movieSegBtn {
   border: none;
   background: transparent;
   color: var(--k-text-muted);
-  padding: 7px 11px;
+  padding: 9px 10px;
   border-radius: 10px;
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  flex: 1 1 0;
   transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
@@ -1323,11 +1340,89 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
+.movieSegLabel,
+.movieSegCount {
+  display: none;
+}
+
 .movieSegCount {
   font-size: 11px;
   font-weight: 800;
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
+}
+
+.movieAddBtn {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.movieFilterRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.movieFavFilterBtn {
+  padding: 8px 10px;
+  font-size: 12px;
+  flex-shrink: 0;
+  min-height: 36px;
+}
+
+.movieFavFilterLabel {
+  display: none;
+}
+
+.movieSortSelect {
+  padding: 8px 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+  min-height: 36px;
+  max-width: 96px;
+}
+
+@media (min-width: 640px) {
+  .movieHeaderActions {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .movieHeaderLeft {
+    width: auto;
+  }
+
+  .movieSegmented {
+    flex: 0 0 auto;
+  }
+
+  .movieSegBtn {
+    flex: 0 0 auto;
+    padding: 7px 12px;
+  }
+
+  .movieSegLabel,
+  .movieSegCount {
+    display: inline;
+  }
+
+  .movieAddBtn {
+    width: auto;
+    padding: 9px 14px;
+  }
+
+  .movieFavFilterLabel {
+    display: inline;
+  }
+
+  .movieSortSelect {
+    max-width: none;
+    padding: 8px 10px;
+  }
 }
 
 .moviePosterGrid {

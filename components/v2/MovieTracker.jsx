@@ -707,15 +707,15 @@ export default function MovieTracker({
 
   return (
     <div style={{ display: "grid", gap: "16px", width: "100%", minWidth: 0 }}>
-      {/* Clean Header + Watched / Watchlist Switcher */}
+      {/* Clean Header + Watched / Watchlist / For You Switcher */}
       <div className={styles.movieTopBar}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+        <div className={styles.movieHeaderActions}>
+          <div className={styles.movieHeaderLeft}>
             {onBackToProgress && (
               <button
                 type="button"
                 className={`${styles.iconBtn} ${styles.mobileOnlyInlineFlex}`}
-                style={{ width: "36px", height: "36px", flexShrink: 0 }}
+                style={{ width: "38px", height: "38px", flexShrink: 0 }}
                 onClick={() => {
                   haptic?.();
                   onBackToProgress();
@@ -726,59 +726,70 @@ export default function MovieTracker({
               </button>
             )}
 
-            <div className={styles.movieSegmented}>
+            <div className={styles.movieSegmented} role="tablist" aria-label="Movie sections">
               <button
                 type="button"
+                role="tab"
+                aria-selected={listTab === "watched"}
+                aria-label={`Watched (${stats.watchedCount})`}
+                title={`Watched (${stats.watchedCount})`}
                 className={`${styles.movieSegBtn} ${listTab === "watched" ? styles.movieSegBtnActive : ""}`}
                 onClick={() => {
                   haptic?.();
                   setListTab("watched");
                 }}
               >
-                <Eye size={14} />
-                <span>Watched</span>
+                <Eye size={17} />
+                <span className={styles.movieSegLabel}>Watched</span>
                 <span className={styles.movieSegCount}>{stats.watchedCount}</span>
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={listTab === "watchlist"}
+                aria-label={`Want to Watch (${stats.watchlistCount})`}
+                title={`Want to Watch (${stats.watchlistCount})`}
                 className={`${styles.movieSegBtn} ${listTab === "watchlist" ? styles.movieSegBtnActive : ""}`}
                 onClick={() => {
                   haptic?.();
                   setListTab("watchlist");
                 }}
               >
-                <Bookmark size={14} />
-                <span>Want to Watch</span>
+                <Bookmark size={17} />
+                <span className={styles.movieSegLabel}>Want to Watch</span>
                 <span className={styles.movieSegCount}>{stats.watchlistCount}</span>
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={listTab === "discover"}
+                aria-label="For You"
+                title="For You"
                 className={`${styles.movieSegBtn} ${listTab === "discover" ? styles.movieSegBtnActive : ""}`}
                 onClick={() => {
                   haptic?.();
                   setListTab("discover");
                 }}
               >
-                <Sparkles size={14} />
-                <span>For You</span>
+                <Sparkles size={17} />
+                <span className={styles.movieSegLabel}>For You</span>
               </button>
             </div>
           </div>
 
           <button
             type="button"
-            className={styles.primaryBtn}
-            style={{ padding: "9px 14px", fontSize: "13px" }}
+            className={`${styles.primaryBtn} ${styles.movieAddBtn}`}
             onClick={() => openSearchWithQuery("")}
           >
             <Plus size={15} strokeWidth={2.5} /> Add Film
           </button>
         </div>
 
-        {/* Subtle Filter & Sort Strip (only on Watched / Watchlist when list has movies) */}
+        {/* Single-Row Search, Favorites, and Sort Strip */}
         {listTab !== "discover" && currentTabMovies.length > 0 && (
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-            <div style={{ position: "relative", flex: "1 1 180px", minWidth: 0 }}>
+          <div className={styles.movieFilterRow}>
+            <div style={{ position: "relative", flex: "1 1 0", minWidth: 0 }}>
               <Search
                 size={14}
                 style={{
@@ -794,7 +805,7 @@ export default function MovieTracker({
                 type="search"
                 className={styles.input}
                 style={{ padding: "8px 10px 8px 32px", fontSize: "13px", borderRadius: "12px", background: "var(--k-surface)" }}
-                placeholder={listTab === "watchlist" ? "Filter watchlist…" : "Filter watched films…"}
+                placeholder={listTab === "watchlist" ? "Search watchlist…" : "Search films…"}
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
               />
@@ -803,28 +814,30 @@ export default function MovieTracker({
             {listTab === "watched" && (
               <button
                 type="button"
-                className={favoritesOnly ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "8px 12px", fontSize: "12px" }}
+                className={`${favoritesOnly ? styles.primaryBtn : styles.secondaryBtn} ${styles.movieFavFilterBtn}`}
+                aria-label="Filter favorites"
+                aria-pressed={favoritesOnly}
+                title="Favorites"
                 onClick={() => {
                   haptic?.();
                   setFavoritesOnly((v) => !v);
                 }}
               >
-                <Heart size={13} fill={favoritesOnly ? "currentColor" : "none"} /> Favorites
+                <Heart size={14} fill={favoritesOnly ? "currentColor" : "none"} />
+                <span className={styles.movieFavFilterLabel}>Favorites</span>
               </button>
             )}
 
             <select
-              className={styles.secondaryBtn}
-              style={{ padding: "8px 10px", fontSize: "12px" }}
+              className={`${styles.secondaryBtn} ${styles.movieSortSelect}`}
               aria-label="Sort movies"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
-              <option value="recent">{listTab === "watchlist" ? "Recently Added" : "Recently Watched"}</option>
-              {listTab === "watched" && <option value="rating">Highest Rated</option>}
-              <option value="year">Release Year</option>
-              <option value="title">Title A–Z</option>
+              <option value="recent">{listTab === "watchlist" ? "Added" : "Recent"}</option>
+              {listTab === "watched" && <option value="rating">Rated</option>}
+              <option value="year">Year</option>
+              <option value="title">A–Z</option>
             </select>
           </div>
         )}

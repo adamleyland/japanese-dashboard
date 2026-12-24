@@ -57,43 +57,41 @@ export function WordLookupSheet({
   onSaveWord,
   onClose,
 }) {
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState("");
-  const [savedNow, setSavedNow] = useState(false);
+  const lookupKey = word ? `${word}::${contextSentence.slice(0, 60)}` : "";
+  const [lookupState, setLookupState] = useState({ key: "", result: null, error: "" });
+  const [savedForWord, setSavedForWord] = useState("");
 
   useEffect(() => {
     if (!word) return undefined;
     const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    setSavedNow(false);
 
-    fetch(`/api/japanese/lookup?word=${encodeURIComponent(word)}`, {
+    const params = new URLSearchParams({ word });
+    if (contextSentence) params.set("context", contextSentence.slice(0, 220));
+    fetch(`/api/japanese/lookup?${params.toString()}`, {
       signal: controller.signal,
     })
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
         if (controller.signal.aborted) return;
         if (!ok) {
-          setError(data?.error || "Could not look up this word.");
-          setResult(null);
+          setLookupState({ key: lookupKey, result: null, error: data?.error || "Could not look up this word." });
         } else {
-          setResult(data);
+          setLookupState({ key: lookupKey, result: data, error: "" });
         }
       })
       .catch((err) => {
         if (err?.name !== "AbortError") {
-          setError("Dictionary lookup failed.");
+          setLookupState({ key: lookupKey, result: null, error: "Dictionary lookup failed." });
         }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => controller.abort();
-  }, [word]);
+  }, [contextSentence, lookupKey, word]);
 
+  const loading = Boolean(word) && lookupState.key !== lookupKey;
+  const result = lookupState.key === lookupKey ? lookupState.result : null;
+  const error = lookupState.key === lookupKey ? lookupState.error : "";
+  const savedNow = savedForWord === lookupKey;
   const primary = result?.primary || null;
   const displayWord = primary?.word || word;
   const displayReading = primary?.reading || "";
@@ -108,7 +106,7 @@ export function WordLookupSheet({
       jlpt: primary?.jlpt?.[0] || "",
       contextSentence,
     });
-    setSavedNow(true);
+    setSavedForWord(lookupKey);
   }
 
   return (
@@ -161,6 +159,9 @@ export function WordLookupSheet({
                   ))}
                   {primary?.isCommon ? (
                     <span className={`${styles.badge} ${styles.badgeEmerald}`}>Common</span>
+                  ) : null}
+                  {primary?.isName ? (
+                    <span className={`${styles.badge} ${styles.badgeAccent}`}>Name</span>
                   ) : null}
                 </div>
               </div>
