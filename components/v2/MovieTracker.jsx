@@ -7,21 +7,52 @@ import {
   Bookmark,
   Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   Clock,
   Eye,
   Film,
   Heart,
+  Info,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Star,
   Trash2,
   X,
 } from "lucide-react";
+import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
+
+const MOVIE_DETAIL_CACHE_KEY = "kotonoha_movie_detail_cache_v2";
+const MOVIE_DETAIL_CACHE_MAX = 150;
+const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v1";
+
+function readClientMovieCache(imdbId) {
+  if (!imdbId) return null;
+  const cache = readLocalJson(MOVIE_DETAIL_CACHE_KEY, {});
+  const entry = cache && typeof cache === "object" ? cache[String(imdbId)] : null;
+  return entry && Number(entry.metadataVersion || 0) >= 2 && entry.descriptionJa ? entry : null;
+}
+
+function writeClientMovieCache(movie) {
+  if (!movie?.id || !movie?.descriptionJa) return;
+  const cache = readLocalJson(MOVIE_DETAIL_CACHE_KEY, {});
+  const next = cache && typeof cache === "object" ? { ...cache } : {};
+  next[String(movie.id)] = { ...movie, _cachedAt: Date.now() };
+  const keys = Object.keys(next);
+  if (keys.length > MOVIE_DETAIL_CACHE_MAX) {
+    keys
+      .sort((a, b) => Number(next[a]?._cachedAt || 0) - Number(next[b]?._cachedAt || 0))
+      .slice(0, keys.length - MOVIE_DETAIL_CACHE_MAX)
+      .forEach((k) => delete next[k]);
+  }
+  writeLocalJson(MOVIE_DETAIL_CACHE_KEY, next);
+}
 
 const QUICK_PICKS = [
   "千と千尋の神隠し",
@@ -71,12 +102,20 @@ export default function MovieTracker({
   onNotify,
   haptic,
 }) {
-  const [listTab, setListTab] = useState("watched"); // "watched" | "watchlist"
+  const [listTab, setListTab] = useState("watched"); // "watched" | "watchlist" | "discover"
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
+
+  const [recs, setRecs] = useState([]);
+  const [recsLoading, setRecsLoading] = useState(false);
+  const [recsError, setRecsError] = useState("");
+  const [heroIdx, setHeroIdx] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState({});
+  const [heroLogoFailed, setHeroLogoFailed] = useState({});
 
   const [filterText, setFilterText] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -113,6 +152,143 @@ export default function MovieTracker({
 
   const watchedMovies = useMemo(() => movies.filter((m) => getMovieStatus(m) === "watched"), [movies]);
   const watchlistMovies = useMemo(() => movies.filter((m) => getMovieStatus(m) === "watchlist"), [movies]);
+
+  const tasteSignature = useMemo(
+    () =>
+      movies
+        .map((m) => `${m.id}:${getMovieStatus(m)}:${m.rating || 0}:${m.favorite ? 1 : 0}`)
+        .sort()
+        .join("|"),
+    [movies],
+  );
+
+  const loadRecommendations = useCallback(
+    async ({ forceRefresh = false } = {}) => {
+      if (!forceRefresh) {
+        const cached = readLocalJson(MOVIE_RECS_CACHE_KEY, null);
+        if (cached && cached.signature === tasteSignature && Array.isArray(cached.items) && cached.items.length > 0) {
+          setRecs(cached.items);
+          setRecsError("");
+          return;
+        }
+      }
+
+      setRecsLoading(true);
+      setRecsError("");
+      try {
+        const excludeIds = forceRefresh ? recs.map((r) => r.id) : [];
+        const res = await fetch("/api/japanese/movies/recommend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            watched: watchedMovies.map((m) => ({
+              id: m.id,
+              titleEn: m.titleEn,
+              titleJa: m.titleJa,
+              director: m.director,
+              rating: m.rating,
+              favorite: m.favorite,
+            })),
+            watchlist: watchlistMovies.map((m) => ({
+              id: m.id,
+              titleEn: m.titleEn,
+              titleJa: m.titleJa,
+            })),
+            excludeIds,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !Array.isArray(data?.recommendations)) {
+          setRecsError(data?.error || "Could not load recommendations.");
+          return;
+        }
+        const items = data.recommendations;
+        items.forEach((item) => writeClientMovieCache(item));
+        setRecs(items);
+        setHeroIdx(0);
+        setHeroImgFailed({});
+        setHeroLogoFailed({});
+        writeLocalJson(MOVIE_RECS_CACHE_KEY, {
+          signature: tasteSignature,
+          items,
+          updatedAt: Date.now(),
+        });
+      } catch {
+        setRecsError("Could not load recommendations right now.");
+      } finally {
+        setRecsLoading(false);
+      }
+    },
+    [recs, tasteSignature, watchlistMovies, watchedMovies],
+  );
+
+  useEffect(() => {
+    if (listTab === "discover" && recs.length === 0 && !recsLoading) {
+      void loadRecommendations({ forceRefresh: false });
+    }
+  }, [listTab, loadRecommendations, recs.length, recsLoading]);
+
+  const spotlightRecs = useMemo(() => recs.slice(0, 5), [recs]);
+
+  // Auto-advance the Netflix-style hero carousel every 7s
+  useEffect(() => {
+    if (listTab !== "discover" || spotlightRecs.length <= 1 || heroPaused || activeMovie || searchOpen) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      setHeroIdx((prev) => (prev + 1) % spotlightRecs.length);
+    }, 7000);
+    return () => window.clearInterval(timer);
+  }, [activeMovie, heroPaused, listTab, searchOpen, spotlightRecs.length]);
+
+  const handleQuickAddToWatchlist = useCallback(
+    (rec, e) => {
+      e?.stopPropagation?.();
+      if (!rec?.id) return;
+      haptic?.();
+      const existing = savedById.get(String(rec.id));
+      if (existing) {
+        onNotify?.(
+          getMovieStatus(existing) === "watched"
+            ? `"${rec.titleJa || rec.titleEn}" is already in Watched`
+            : `"${rec.titleJa || rec.titleEn}" is already in Watchlist`,
+        );
+        return;
+      }
+      const now = Date.now();
+      const entry = {
+        ...rec,
+        status: "watchlist",
+        rating: 0,
+        favorite: false,
+        watchedDate: "",
+        notes: "",
+        loggedAt: now,
+        updatedAt: now,
+      };
+      onChangeMovies?.([entry, ...movies]);
+      onNotify?.(`Added "${entry.titleJa || entry.titleEn}" to Want to Watch`);
+    },
+    [haptic, movies, onChangeMovies, onNotify, savedById],
+  );
+
+  const openRecommendedMovie = useCallback(
+    (rec) => {
+      haptic?.();
+      const existing = savedById.get(String(rec.id));
+      const movieToOpen = existing ? { ...rec, ...existing } : { ...rec, status: "watchlist" };
+      setBackdropFailed(false);
+      setLogoFailed(false);
+      setActiveMovie(movieToOpen);
+      setDraftStatus(existing ? getMovieStatus(existing) : "watchlist");
+      setDraftRating(Number(existing?.rating || 0));
+      setDraftFavorite(Boolean(existing?.favorite));
+      setDraftWatchedDate(existing?.watchedDate || getTodayIso());
+      setDraftNotes(existing?.notes || "");
+      setDetailLoading(false);
+    },
+    [haptic, savedById],
+  );
 
   const stats = useMemo(() => {
     const rated = watchedMovies.filter((m) => Number(m?.rating || 0) > 0);
@@ -225,6 +401,38 @@ export default function MovieTracker({
     async (baseMovie, { autoPersistIfSaved = false } = {}) => {
       if (!baseMovie?.imdbId && !baseMovie?.id) return;
       const imdbId = String(baseMovie.imdbId || baseMovie.id);
+
+      // Instant 0ms hit from localStorage cache if already fetched before
+      const cached = readClientMovieCache(imdbId);
+      if (cached) {
+        setBackdropFailed(false);
+        setLogoFailed(false);
+        setActiveMovie((prev) =>
+          prev && String(prev.id) === imdbId
+            ? {
+                ...prev,
+                ...cached,
+                posterUrl: cached.posterUrl || prev.posterUrl,
+              }
+            : prev,
+        );
+        if (autoPersistIfSaved && savedById.has(imdbId)) {
+          const nextList = movies.map((m) =>
+            String(m.id) === imdbId
+              ? {
+                  ...m,
+                  ...cached,
+                  posterUrl: cached.posterUrl || m.posterUrl,
+                  updatedAt: Date.now(),
+                }
+              : m,
+          );
+          onChangeMovies?.(nextList);
+        }
+        setDetailLoading(false);
+        return;
+      }
+
       detailAbortRef.current?.abort();
       const controller = new AbortController();
       detailAbortRef.current = controller;
@@ -244,6 +452,7 @@ export default function MovieTracker({
         const data = await res.json().catch(() => ({}));
         if (controller.signal.aborted) return;
         if (res.ok && data?.movie) {
+          writeClientMovieCache(data.movie);
           setBackdropFailed(false);
           setLogoFailed(false);
           setActiveMovie((prev) =>
@@ -277,6 +486,58 @@ export default function MovieTracker({
     },
     [movies, onChangeMovies, savedById],
   );
+
+  // Silently pre-warm & cache any saved movies that are missing v2 あらすじ/backdrop so clicking them is instant (0ms)!
+  const prewarmAttemptedRef = useRef(new Set());
+  useEffect(() => {
+    const stale = movies.find(
+      (m) =>
+        m?.id &&
+        !prewarmAttemptedRef.current.has(String(m.id)) &&
+        (Number(m.metadataVersion || 0) < 2 || !m.backdropUrl || !m.descriptionJa),
+    );
+    if (!stale) return undefined;
+
+    const imdbId = String(stale.imdbId || stale.id);
+    prewarmAttemptedRef.current.add(imdbId);
+    let cancelled = false;
+
+    const cached = readClientMovieCache(imdbId);
+    if (cached) {
+      const nextList = movies.map((m) =>
+        String(m.id) === imdbId
+          ? { ...m, ...cached, posterUrl: cached.posterUrl || m.posterUrl, updatedAt: Date.now() }
+          : m,
+      );
+      onChangeMovies?.(nextList);
+      return undefined;
+    }
+
+    const params = new URLSearchParams({
+      imdbId,
+      title: stale.titleEn || "",
+      year: stale.year ? String(stale.year) : "",
+      posterUrl: stale.posterUrl || "",
+      cast: stale.cast || "",
+    });
+    fetch(`/api/japanese/movies?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.movie) return;
+        writeClientMovieCache(data.movie);
+        const nextList = movies.map((m) =>
+          String(m.id) === imdbId
+            ? { ...m, ...data.movie, posterUrl: data.movie.posterUrl || m.posterUrl, updatedAt: Date.now() }
+            : m,
+        );
+        onChangeMovies?.(nextList);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [movies, onChangeMovies]);
 
   const openSearchWithQuery = useCallback(
     (initialQuery = "") => {
@@ -488,6 +749,17 @@ export default function MovieTracker({
                 <span>Want to Watch</span>
                 <span className={styles.movieSegCount}>{stats.watchlistCount}</span>
               </button>
+              <button
+                type="button"
+                className={`${styles.movieSegBtn} ${listTab === "discover" ? styles.movieSegBtnActive : ""}`}
+                onClick={() => {
+                  haptic?.();
+                  setListTab("discover");
+                }}
+              >
+                <Sparkles size={14} />
+                <span>For You</span>
+              </button>
             </div>
           </div>
 
@@ -501,8 +773,8 @@ export default function MovieTracker({
           </button>
         </div>
 
-        {/* Subtle Filter & Sort Strip (only when current list has movies) */}
-        {currentTabMovies.length > 0 && (
+        {/* Subtle Filter & Sort Strip (only on Watched / Watchlist when list has movies) */}
+        {listTab !== "discover" && currentTabMovies.length > 0 && (
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
             <div style={{ position: "relative", flex: "1 1 180px", minWidth: 0 }}>
               <Search
@@ -556,8 +828,273 @@ export default function MovieTracker({
         )}
       </div>
 
-      {/* Letterboxd Poster Wall or Clean Empty State */}
-      {currentTabMovies.length === 0 ? (
+      {/* FOR YOU TAB: NETFLIX-STYLE HERO CAROUSEL + CURATED GRID */}
+      {listTab === "discover" ? (
+        <div style={{ display: "grid", gap: "18px" }}>
+          {recsLoading && recs.length === 0 ? (
+            <section className={styles.card} style={{ padding: "48px 20px", textAlign: "center", display: "grid", gap: "10px", justifyItems: "center" }}>
+              <Loader2 size={24} className="animate-spin" color="var(--k-accent)" />
+              <div style={{ fontSize: "15px", fontWeight: 800 }}>Curating Japanese films for your taste…</div>
+              <div style={{ fontSize: "13px", color: "var(--k-text-muted)" }}>
+                Analyzing your watched films, ratings, and watchlist
+              </div>
+            </section>
+          ) : recsError && recs.length === 0 ? (
+            <section className={styles.card} style={{ padding: "32px 20px", textAlign: "center", display: "grid", gap: "12px", justifyItems: "center" }}>
+              <div style={{ fontSize: "14px", color: "var(--k-text-muted)" }}>{recsError}</div>
+              <button type="button" className={styles.primaryBtn} onClick={() => void loadRecommendations({ forceRefresh: true })}>
+                <RefreshCw size={14} /> Try Again
+              </button>
+            </section>
+          ) : (
+            <>
+              {/* Netflix-Style Spotlight Hero Carousel */}
+              {spotlightRecs.length > 0 && (() => {
+                const safeIdx = heroIdx % spotlightRecs.length;
+                const hero = spotlightRecs[safeIdx];
+                const savedHero = savedById.get(String(hero.id));
+                const heroStatus = savedHero ? getMovieStatus(savedHero) : null;
+                return (
+                  <div
+                    className={styles.recHeroCarousel}
+                    onMouseEnter={() => setHeroPaused(true)}
+                    onMouseLeave={() => setHeroPaused(false)}
+                    onTouchStart={() => setHeroPaused(true)}
+                    onTouchEnd={() => setHeroPaused(false)}
+                  >
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={hero.id}
+                        className={styles.recHeroSlide}
+                        initial={{ opacity: 0.25 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0.25 }}
+                        transition={{ duration: 0.35 }}
+                        onClick={() => openRecommendedMovie(hero)}
+                      >
+                        {hero.backdropUrl && !heroImgFailed[hero.id] ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={hero.backdropUrl}
+                            alt={hero.titleEn || hero.titleJa}
+                            referrerPolicy="no-referrer"
+                            onError={() => setHeroImgFailed((p) => ({ ...p, [hero.id]: true }))}
+                            className={styles.netflixBackdropImg}
+                          />
+                        ) : hero.posterUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={hero.posterUrl}
+                            alt=""
+                            aria-hidden="true"
+                            referrerPolicy="no-referrer"
+                            className={styles.movieDetailBackdropImg}
+                          />
+                        ) : null}
+                        <div className={styles.recHeroScrim} />
+
+                        <div className={styles.recHeroContent}>
+                          {hero.reason ? (
+                            <span className={styles.recReasonPill}>
+                              <Sparkles size={11} /> {hero.reason}
+                            </span>
+                          ) : null}
+
+                          {hero.logoUrlJa && !heroLogoFailed[hero.id] ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={hero.logoUrlJa}
+                              alt={hero.titleJa || hero.titleEn}
+                              referrerPolicy="no-referrer"
+                              onError={() => setHeroLogoFailed((p) => ({ ...p, [hero.id]: true }))}
+                              className={styles.recHeroLogo}
+                            />
+                          ) : (
+                            <h2 className={styles.netflixJaHeroTitle}>{hero.titleJa || hero.titleEn}</h2>
+                          )}
+
+                          {hero.titleEn && hero.titleJa && hero.titleEn !== hero.titleJa ? (
+                            <div className={styles.netflixEnSubtitle}>{hero.titleEn}</div>
+                          ) : null}
+
+                          <div className={styles.netflixMetaLine}>
+                            {hero.year ? <span>{hero.year}</span> : null}
+                            {hero.runtimeMinutes ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                                <Clock size={11} /> {hero.runtimeMinutes}m
+                              </span>
+                            ) : null}
+                            {hero.imdbRating ? <span style={{ color: "#fbbf24" }}>★ {hero.imdbRating}</span> : null}
+                            {(hero.directorJa || hero.director) ? (
+                              <span>{hero.directorJa || hero.director}</span>
+                            ) : null}
+                          </div>
+
+                          {hero.descriptionJa ? (
+                            <p className={styles.recHeroSynopsis}>{hero.descriptionJa}</p>
+                          ) : null}
+
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "4px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className={heroStatus ? styles.recHeroBtnAdded : styles.recHeroBtnPrimary}
+                              onClick={(e) => handleQuickAddToWatchlist(hero, e)}
+                            >
+                              {heroStatus === "watched" ? (
+                                <>
+                                  <Check size={15} /> Watched
+                                </>
+                              ) : heroStatus === "watchlist" ? (
+                                <>
+                                  <Check size={15} /> In Watchlist
+                                </>
+                              ) : (
+                                <>
+                                  <Plus size={16} strokeWidth={2.5} /> Want to Watch
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.recHeroBtnGlass}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRecommendedMovie(hero);
+                              }}
+                            >
+                              <Info size={15} /> Details
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    </AnimatePresence>
+
+                    {/* Carousel Prev / Next Arrows */}
+                    {spotlightRecs.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          className={`${styles.recCarouselArrow} ${styles.recCarouselArrowLeft}`}
+                          aria-label="Previous recommendation"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            haptic?.();
+                            setHeroIdx((prev) => (prev - 1 + spotlightRecs.length) % spotlightRecs.length);
+                          }}
+                        >
+                          <ChevronLeft size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.recCarouselArrow} ${styles.recCarouselArrowRight}`}
+                          aria-label="Next recommendation"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            haptic?.();
+                            setHeroIdx((prev) => (prev + 1) % spotlightRecs.length);
+                          }}
+                        >
+                          <ChevronRight size={18} />
+                        </button>
+
+                        {/* Sleek Slide Dots */}
+                        <div className={styles.recCarouselDots}>
+                          {spotlightRecs.map((item, idx) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              aria-label={`Show spotlight ${idx + 1}`}
+                              className={`${styles.recCarouselDot} ${idx === safeIdx ? styles.recCarouselDotActive : ""}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHeroIdx(idx);
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Section Header + Refresh Picks */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+                <div>
+                  <div className={styles.eyebrow}>Recommended For You</div>
+                  <div style={{ fontSize: "13px", color: "var(--k-text-muted)", marginTop: "2px" }}>
+                    Tap + to save to Want to Watch, or tap any poster for あらすじ
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  style={{ padding: "8px 12px", fontSize: "12px", flexShrink: 0 }}
+                  disabled={recsLoading}
+                  onClick={() => {
+                    haptic?.();
+                    void loadRecommendations({ forceRefresh: true });
+                  }}
+                >
+                  <RefreshCw size={13} className={recsLoading ? "animate-spin" : undefined} />
+                  {recsLoading ? "Refreshing…" : "Refresh Picks"}
+                </button>
+              </div>
+
+              {/* Clean Curated Poster Grid with 1-Tap Quick Add */}
+              <section className={styles.moviePosterGrid} aria-label="Recommended Japanese movies">
+                {recs.map((rec) => {
+                  const saved = savedById.get(String(rec.id));
+                  const status = saved ? getMovieStatus(saved) : null;
+                  return (
+                    <div key={rec.id} className={styles.moviePosterCard} onClick={() => openRecommendedMovie(rec)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRecommendedMovie(rec); } }}>
+                      <div className={styles.moviePosterFrame}>
+                        {rec.posterUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={rec.posterUrl}
+                            alt={rec.titleEn || rec.titleJa}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className={styles.moviePosterImg}
+                          />
+                        ) : (
+                          <div className={styles.moviePosterFallback}>
+                            <Film size={24} />
+                            <span>{rec.titleJa || rec.titleEn}</span>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          className={`${styles.recQuickAddBtn} ${status ? styles.recQuickAddBtnDone : ""}`}
+                          aria-label={status ? "In your list" : `Add ${rec.titleEn || rec.titleJa} to Want to Watch`}
+                          title={status ? "Already in your list" : "Add to Want to Watch"}
+                          onClick={(e) => handleQuickAddToWatchlist(rec, e)}
+                        >
+                          {status ? <Check size={13} strokeWidth={2.8} /> : <Plus size={14} strokeWidth={2.8} />}
+                        </button>
+                      </div>
+
+                      <div className={styles.moviePosterCaption}>
+                        <div className={styles.movieCaptionTitle}>{rec.titleJa || rec.titleEn}</div>
+                        {rec.titleEn && rec.titleJa && rec.titleEn !== rec.titleJa ? (
+                          <div className={styles.movieCaptionEn}>{rec.titleEn}</div>
+                        ) : null}
+                        <div className={styles.movieCaptionMeta}>
+                          <span>{rec.year || ""}</span>
+                          {rec.imdbRating ? <span className={styles.moviePosterStars}>★ {rec.imdbRating}</span> : null}
+                        </div>
+                        {rec.reason ? <div className={styles.recCardReason}>{rec.reason}</div> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            </>
+          )}
+        </div>
+      ) : currentTabMovies.length === 0 ? (
         <section
           className={styles.card}
           style={{
@@ -644,9 +1181,12 @@ export default function MovieTracker({
                 )}
               </div>
 
-              {/* Clean Letterboxd-style caption below the poster so artwork breathes */}
+              {/* Clean Letterboxd-style caption below the poster: prominent Japanese title + smaller English subtitle */}
               <div className={styles.moviePosterCaption}>
                 <div className={styles.movieCaptionTitle}>{movie.titleJa || movie.titleEn}</div>
+                {movie.titleEn && movie.titleJa && movie.titleEn !== movie.titleJa ? (
+                  <div className={styles.movieCaptionEn}>{movie.titleEn}</div>
+                ) : null}
                 <div className={styles.movieCaptionMeta}>
                   {getMovieStatus(movie) === "watched" && movie.rating > 0 ? (
                     <span className={styles.moviePosterStars}>{"★".repeat(Math.round(movie.rating))}</span>
@@ -866,23 +1406,23 @@ export default function MovieTracker({
                 </button>
 
                 <div className={styles.netflixHeroOverlay}>
-                  {activeMovie.logoUrl && !logoFailed ? (
+                  {activeMovie.logoUrlJa && !logoFailed ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={activeMovie.logoUrl}
-                      alt={activeMovie.titleEn || activeMovie.titleJa}
+                      src={activeMovie.logoUrlJa}
+                      alt={activeMovie.titleJa || activeMovie.titleEn}
                       referrerPolicy="no-referrer"
                       onError={() => setLogoFailed(true)}
                       className={styles.netflixTitleLogo}
                     />
                   ) : (
-                    <h2 className={styles.netflixFallbackTitle}>
-                      {activeMovie.titleEn || activeMovie.titleJa}
+                    <h2 className={styles.netflixJaHeroTitle}>
+                      {activeMovie.titleJa || activeMovie.titleEn}
                     </h2>
                   )}
 
-                  {activeMovie.titleJa ? (
-                    <div className={styles.netflixJaSubtitle}>{activeMovie.titleJa}</div>
+                  {activeMovie.titleEn && activeMovie.titleJa && activeMovie.titleEn !== activeMovie.titleJa ? (
+                    <div className={styles.netflixEnSubtitle}>{activeMovie.titleEn}</div>
                   ) : null}
 
                   <div className={styles.netflixMetaLine}>

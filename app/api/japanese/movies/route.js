@@ -4,6 +4,29 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const USER_AGENT = "KotonohaJapaneseTracker/1.0 (https://kotonoha.app)";
+const DETAIL_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const DETAIL_CACHE_MAX = 500;
+const movieDetailCache = new Map();
+const inflightDetailRequests = new Map();
+
+function readServerDetailCache(imdbId) {
+  const entry = movieDetailCache.get(imdbId);
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt > DETAIL_CACHE_TTL_MS) {
+    movieDetailCache.delete(imdbId);
+    return null;
+  }
+  return entry.movie;
+}
+
+function writeServerDetailCache(imdbId, movie) {
+  if (!imdbId || !movie?.descriptionJa) return;
+  if (movieDetailCache.size >= DETAIL_CACHE_MAX) {
+    const oldestKey = movieDetailCache.keys().next().value;
+    if (oldestKey) movieDetailCache.delete(oldestKey);
+  }
+  movieDetailCache.set(imdbId, { movie, cachedAt: Date.now() });
+}
 
 function optimizeImdbPoster(url) {
   const raw = String(url || "").trim();
@@ -67,10 +90,42 @@ function parseRuntimeMinutes(value) {
   return match ? Number(match[1]) : null;
 }
 
+async function fetchTmdbJapaneseLogo(imdbId) {
+  const apiKey = process.env.TMDB_API_KEY;
+  if (!apiKey || !/^tt\d+$/i.test(String(imdbId || ""))) return "";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const findRes = await fetch(
+      `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(apiKey)}&external_source=imdb_id`,
+      { signal: controller.signal },
+    );
+    if (!findRes.ok) return "";
+    const findData = await findRes.json().catch(() => null);
+    const tmdbId = findData?.movie_results?.[0]?.id;
+    if (!tmdbId) return "";
+
+    const imgRes = await fetch(
+      `https://api.themoviedb.org/3/movie/${tmdbId}/images?api_key=${encodeURIComponent(apiKey)}&include_image_language=ja`,
+      { signal: controller.signal },
+    );
+    if (!imgRes.ok) return "";
+    const imgData = await imgRes.json().catch(() => null);
+    const jaLogo = Array.isArray(imgData?.logos)
+      ? imgData.logos.find((l) => l?.iso_639_1 === "ja" && l?.file_path)
+      : null;
+    return jaLogo?.file_path ? `https://image.tmdb.org/t/p/w500${jaLogo.file_path}` : "";
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchCinemetaByImdbId(imdbId) {
   if (!/^tt\d+$/i.test(String(imdbId || ""))) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const res = await fetch(`https://v3-cinemeta.strem.io/meta/movie/${encodeURIComponent(imdbId)}.json`, {
       headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
@@ -131,7 +186,7 @@ async function fetchWikidataByImdbId(imdbId) {
     LIMIT 1`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const res = await fetch(
       `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
@@ -199,6 +254,7 @@ Return ONLY strict valid JSON with keys: titleJa, titleEn, directorJa, descripti
       body: JSON.stringify({
         model,
         temperature: 0.3,
+        max_tokens: 450,
         response_format: { type: "json_object" },
         messages: [{ role: "user", content: prompt }],
       }),
@@ -229,58 +285,97 @@ export async function GET(request) {
       const fallbackPoster = optimizeImdbPoster(searchParams.get("posterUrl") || "");
       const fallbackCast = String(searchParams.get("cast") || "").trim();
 
-      const [cinemeta, wiki] = await Promise.all([
-        fetchCinemetaByImdbId(imdbId),
-        fetchWikidataByImdbId(imdbId),
-      ]);
-
-      let titleEn = cinemeta?.titleEn || wiki?.enTitle || fallbackTitle;
-      let titleJa = wiki?.jaTitle || "";
-      let director = cinemeta?.director || wiki?.director || "";
-      let directorJa = wiki?.directorJa || "";
-      let descriptionEn = cinemeta?.descriptionEn || "";
-      let descriptionJa = "";
-      const year = cinemeta?.year || fallbackYear;
-
-      // Always generate a real story-focused Japanese あらすじ (never Wikipedia release/award metadata!)
-      const ai = await generateBilingualPlotSynopsis({
-        titleEn,
-        titleJa,
-        year,
-        director,
-        descriptionEn,
-      });
-
-      if (ai) {
-        if (!titleJa && ai.titleJa) titleJa = String(ai.titleJa).trim();
-        if (!titleEn && ai.titleEn) titleEn = String(ai.titleEn).trim();
-        if (!directorJa && ai.directorJa) directorJa = String(ai.directorJa).trim();
-        if (ai.descriptionJa) descriptionJa = String(ai.descriptionJa).trim();
-        if (!descriptionEn && ai.descriptionEn) descriptionEn = String(ai.descriptionEn).trim();
+      const cached = readServerDetailCache(imdbId);
+      if (cached) {
+        return NextResponse.json(
+          {
+            ok: true,
+            cached: true,
+            movie: {
+              ...cached,
+              posterUrl: cached.posterUrl || fallbackPoster,
+            },
+          },
+          {
+            headers: {
+              "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+            },
+          },
+        );
       }
 
-      return NextResponse.json({
-        ok: true,
-        movie: {
-          id: imdbId,
-          imdbId,
-          titleEn: titleEn || fallbackTitle || titleJa,
-          titleJa: titleJa || "",
-          year,
-          director,
-          directorJa,
-          runtimeMinutes: cinemeta?.runtimeMinutes || wiki?.runtimeMinutes || null,
-          imdbRating: cinemeta?.imdbRating || "",
-          genres: cinemeta?.genres?.length ? cinemeta.genres : wiki?.genres || [],
-          cast: cinemeta?.cast || fallbackCast,
-          posterUrl: fallbackPoster || cinemeta?.posterUrl || "",
-          backdropUrl: cinemeta?.backdropUrl || `https://images.metahub.space/background/medium/${imdbId}/img`,
-          logoUrl: cinemeta?.logoUrl || `https://images.metahub.space/logo/medium/${imdbId}/img`,
-          descriptionJa,
-          descriptionEn,
-          metadataVersion: 2,
+      let task = inflightDetailRequests.get(imdbId);
+      if (!task) {
+        task = (async () => {
+          const [cinemeta, wiki, logoUrlJa] = await Promise.all([
+            fetchCinemetaByImdbId(imdbId),
+            fetchWikidataByImdbId(imdbId),
+            fetchTmdbJapaneseLogo(imdbId),
+          ]);
+
+          let titleEn = cinemeta?.titleEn || wiki?.enTitle || fallbackTitle;
+          let titleJa = wiki?.jaTitle || "";
+          let director = cinemeta?.director || wiki?.director || "";
+          let directorJa = wiki?.directorJa || "";
+          let descriptionEn = cinemeta?.descriptionEn || "";
+          let descriptionJa = "";
+          const year = cinemeta?.year || fallbackYear;
+
+          const ai = await generateBilingualPlotSynopsis({
+            titleEn,
+            titleJa,
+            year,
+            director,
+            descriptionEn,
+          });
+
+          if (ai) {
+            if (!titleJa && ai.titleJa) titleJa = String(ai.titleJa).trim();
+            if (!titleEn && ai.titleEn) titleEn = String(ai.titleEn).trim();
+            if (!directorJa && ai.directorJa) directorJa = String(ai.directorJa).trim();
+            if (ai.descriptionJa) descriptionJa = String(ai.descriptionJa).trim();
+            if (!descriptionEn && ai.descriptionEn) descriptionEn = String(ai.descriptionEn).trim();
+          }
+
+          const movie = {
+            id: imdbId,
+            imdbId,
+            titleEn: titleEn || fallbackTitle || titleJa,
+            titleJa: titleJa || "",
+            year,
+            director,
+            directorJa,
+            runtimeMinutes: cinemeta?.runtimeMinutes || wiki?.runtimeMinutes || null,
+            imdbRating: cinemeta?.imdbRating || "",
+            genres: cinemeta?.genres?.length ? cinemeta.genres : wiki?.genres || [],
+            cast: cinemeta?.cast || fallbackCast,
+            posterUrl: fallbackPoster || cinemeta?.posterUrl || "",
+            backdropUrl: cinemeta?.backdropUrl || `https://images.metahub.space/background/medium/${imdbId}/img`,
+            logoUrl: cinemeta?.logoUrl || `https://images.metahub.space/logo/medium/${imdbId}/img`,
+            logoUrlJa: logoUrlJa || "",
+            descriptionJa,
+            descriptionEn,
+            metadataVersion: 2,
+          };
+
+          writeServerDetailCache(imdbId, movie);
+          return movie;
+        })().finally(() => {
+          inflightDetailRequests.delete(imdbId);
+        });
+
+        inflightDetailRequests.set(imdbId, task);
+      }
+
+      const movie = await task;
+      return NextResponse.json(
+        { ok: true, movie },
+        {
+          headers: movie.descriptionJa
+            ? { "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400" }
+            : { "Cache-Control": "no-store" },
         },
-      });
+      );
     }
 
     if (!query) {

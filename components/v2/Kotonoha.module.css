@@ -1429,9 +1429,21 @@
 }
 
 .movieCaptionTitle {
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 800;
   color: var(--k-text);
+  line-height: 1.3;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.movieCaptionEn {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--k-text-muted);
+  opacity: 0.85;
   line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1644,22 +1656,29 @@
   filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.85));
 }
 
-.netflixFallbackTitle {
+.netflixJaHeroTitle {
   margin: 0;
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 900;
-  line-height: 1.15;
-  color: #fff;
-  letter-spacing: -0.02em;
-  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.85);
+  line-height: 1.18;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.9);
 }
 
-.netflixJaSubtitle {
-  font-size: 15px;
-  font-weight: 800;
-  color: #fff;
+@media (min-width: 768px) {
+  .netflixJaHeroTitle {
+    font-size: 33px;
+  }
+}
+
+.netflixEnSubtitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+  letter-spacing: 0.02em;
   line-height: 1.25;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
 }
 
 .netflixMetaLine {
@@ -1734,4 +1753,250 @@
   .movieModalFooter {
     padding: 14px 20px;
   }
+}
+
+/* ============================================================================
+   NETFLIX-STYLE "FOR YOU" HERO CAROUSEL & QUICK-ADD CARDS
+   ============================================================================ */
+
+.recHeroCarousel {
+  position: relative;
+  width: 100%;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #0a0c12;
+  border: 1px solid var(--k-border-strong);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
+}
+
+.recHeroSlide {
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .recHeroSlide {
+    min-height: 380px;
+  }
+}
+
+.recHeroScrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to top, rgba(8, 10, 16, 0.97) 0%, rgba(8, 10, 16, 0.62) 48%, rgba(8, 10, 16, 0.16) 82%, rgba(8, 10, 16, 0.35) 100%),
+    linear-gradient(to right, rgba(8, 10, 16, 0.85) 0%, rgba(8, 10, 16, 0.38) 52%, rgba(8, 10, 16, 0) 100%);
+}
+
+.recHeroContent {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 540px;
+  padding: 24px 22px 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+@media (min-width: 768px) {
+  .recHeroContent {
+    padding: 28px 30px 38px;
+  }
+}
+
+.recReasonPill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(225, 29, 72, 0.88);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.recHeroLogo {
+  max-width: min(260px, 72%);
+  max-height: 76px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: left bottom;
+  display: block;
+  margin-top: 2px;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.88));
+}
+
+.recHeroSynopsis {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.86);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+}
+
+.recHeroBtnPrimary {
+  border: none;
+  border-radius: 12px;
+  padding: 10px 16px;
+  background: #ffffff;
+  color: #0a0c12;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.recHeroBtnPrimary:hover {
+  opacity: 0.92;
+}
+
+.recHeroBtnPrimary:active {
+  transform: scale(0.96);
+}
+
+.recHeroBtnAdded {
+  border: 1px solid rgba(16, 185, 129, 0.55);
+  border-radius: 12px;
+  padding: 10px 16px;
+  background: rgba(16, 185, 129, 0.24);
+  backdrop-filter: blur(8px);
+  color: #6ee7b7;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.recHeroBtnGlass {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.recHeroBtnGlass:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.recCarouselArrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(10, 12, 18, 0.58);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 3;
+  transition: background 140ms ease;
+}
+
+.recCarouselArrow:hover {
+  background: rgba(10, 12, 18, 0.85);
+}
+
+.recCarouselArrowLeft {
+  left: 10px;
+}
+
+.recCarouselArrowRight {
+  right: 10px;
+}
+
+.recCarouselDots {
+  position: absolute;
+  bottom: 12px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 3;
+}
+
+.recCarouselDot {
+  border: none;
+  padding: 0;
+  width: 18px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.34);
+  cursor: pointer;
+  transition: width 200ms ease, background 200ms ease;
+}
+
+.recCarouselDotActive {
+  width: 30px;
+  background: #ffffff;
+}
+
+.recQuickAddBtn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(10, 12, 18, 0.72);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.recQuickAddBtn:hover {
+  background: var(--k-accent);
+  transform: scale(1.08);
+}
+
+.recQuickAddBtnDone {
+  background: rgba(16, 185, 129, 0.92);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.recCardReason {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--k-text-muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin-top: 1px;
 }
