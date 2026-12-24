@@ -1632,9 +1632,17 @@ export default function KotonohaApp() {
                       <Clapperboard size={16} color="var(--k-accent)" /> Japanese Movies
                     </h3>
                     <span className={styles.cardSub} style={{ fontSize: "12px" }}>
-                      {watchedMovies.length > 0
-                        ? `${watchedMovies.length} ${watchedMovies.length === 1 ? "film" : "films"} logged`
-                        : "Personal Letterboxd-style film diary"}
+                      {(() => {
+                        const watchedCount = watchedMovies.filter((m) => m?.status !== "watchlist").length;
+                        const watchlistCount = watchedMovies.filter((m) => m?.status === "watchlist").length;
+                        if (watchedCount === 0 && watchlistCount === 0) {
+                          return "Watched diary & want-to-watch list";
+                        }
+                        const parts = [];
+                        if (watchedCount > 0) parts.push(`${watchedCount} watched`);
+                        if (watchlistCount > 0) parts.push(`${watchlistCount} to watch`);
+                        return parts.join(" · ");
+                      })()}
                     </span>
                   </div>
                   <button

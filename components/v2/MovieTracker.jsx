@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, animate, motion, useMotionValue } from "framer-motion";
 import {
   ArrowLeft,
+  Bookmark,
   Calendar,
   Check,
   Clapperboard,
   Clock,
+  Eye,
   Film,
   Heart,
   Loader2,
@@ -40,6 +42,10 @@ function getTodayIso() {
   return `${y}-${m}-${day}`;
 }
 
+function getMovieStatus(movie) {
+  return movie?.status === "watchlist" ? "watchlist" : "watched";
+}
+
 function formatWatchedDate(iso) {
   if (!iso) return "";
   try {
@@ -65,6 +71,7 @@ export default function MovieTracker({
   onNotify,
   haptic,
 }) {
+  const [listTab, setListTab] = useState("watched"); // "watched" | "watchlist"
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
@@ -75,13 +82,14 @@ export default function MovieTracker({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sortBy, setSortBy] = useState("recent"); // "recent" | "rating" | "year" | "title"
 
-  const [activeMovie, setActiveMovie] = useState(null); // movie being viewed or logged
+  const [activeMovie, setActiveMovie] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [descLang, setDescLang] = useState("both"); // "both" | "ja" | "en"
+  const [descLang, setDescLang] = useState("ja"); // "ja" | "en" | "both"
   const [backdropFailed, setBackdropFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
-  // Editable diary fields inside the modal
+  // Editable diary fields inside the popup
+  const [draftStatus, setDraftStatus] = useState("watched");
   const [draftRating, setDraftRating] = useState(0);
   const [draftFavorite, setDraftFavorite] = useState(false);
   const [draftWatchedDate, setDraftWatchedDate] = useState(getTodayIso);
@@ -91,7 +99,11 @@ export default function MovieTracker({
   const searchAbortRef = useRef(null);
   const detailAbortRef = useRef(null);
 
-  const watchedById = useMemo(() => {
+  // Smooth pull-down-to-dismiss gesture on the locked hero header (mobile)
+  const sheetY = useMotionValue(0);
+  const pullStartRef = useRef(null);
+
+  const savedById = useMemo(() => {
     const map = new Map();
     for (const m of movies) {
       if (m?.id) map.set(String(m.id), m);
@@ -99,20 +111,29 @@ export default function MovieTracker({
     return map;
   }, [movies]);
 
+  const watchedMovies = useMemo(() => movies.filter((m) => getMovieStatus(m) === "watched"), [movies]);
+  const watchlistMovies = useMemo(() => movies.filter((m) => getMovieStatus(m) === "watchlist"), [movies]);
+
   const stats = useMemo(() => {
-    const count = movies.length;
-    const rated = movies.filter((m) => Number(m?.rating || 0) > 0);
+    const rated = watchedMovies.filter((m) => Number(m?.rating || 0) > 0);
     const avg = rated.length
       ? rated.reduce((sum, m) => sum + Number(m.rating || 0), 0) / rated.length
       : 0;
-    const favs = movies.filter((m) => Boolean(m?.favorite)).length;
-    return { count, avg, favs };
-  }, [movies]);
+    const favs = watchedMovies.filter((m) => Boolean(m?.favorite)).length;
+    return {
+      watchedCount: watchedMovies.length,
+      watchlistCount: watchlistMovies.length,
+      avg,
+      favs,
+    };
+  }, [watchedMovies, watchlistMovies]);
+
+  const currentTabMovies = listTab === "watchlist" ? watchlistMovies : watchedMovies;
 
   const filteredMovies = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const list = movies.filter((m) => {
-      if (favoritesOnly && !m.favorite) return false;
+    const list = currentTabMovies.filter((m) => {
+      if (listTab === "watched" && favoritesOnly && !m.favorite) return false;
       if (!q) return true;
       const hay = [m.titleEn, m.titleJa, m.director, m.directorJa, m.notes, String(m.year || "")]
         .filter(Boolean)
@@ -122,7 +143,7 @@ export default function MovieTracker({
     });
 
     return [...list].sort((a, b) => {
-      if (sortBy === "rating") {
+      if (sortBy === "rating" && listTab === "watched") {
         const diff = Number(b.rating || 0) - Number(a.rating || 0);
         if (diff !== 0) return diff;
       } else if (sortBy === "year") {
@@ -131,15 +152,16 @@ export default function MovieTracker({
       } else if (sortBy === "title") {
         return String(a.titleEn || a.titleJa || "").localeCompare(String(b.titleEn || b.titleJa || ""));
       }
-      // Default: most recently watched
-      const dateA = String(a.watchedDate || "");
-      const dateB = String(b.watchedDate || "");
-      if (dateB !== dateA) return dateB.localeCompare(dateA);
+      if (listTab === "watched") {
+        const dateA = String(a.watchedDate || "");
+        const dateB = String(b.watchedDate || "");
+        if (dateB !== dateA) return dateB.localeCompare(dateA);
+      }
       return Number(b.updatedAt || b.loggedAt || 0) - Number(a.updatedAt || a.loggedAt || 0);
     });
-  }, [favoritesOnly, filterText, movies, sortBy]);
+  }, [currentTabMovies, favoritesOnly, filterText, listTab, sortBy]);
 
-  // Debounced movie search
+  // Debounced search
   useEffect(() => {
     if (!searchOpen) return undefined;
     const trimmed = searchQuery.trim();
@@ -187,23 +209,20 @@ export default function MovieTracker({
   }, [searchOpen]);
 
   useEffect(() => {
+    if (activeMovie) {
+      sheetY.set(0);
+    }
+  }, [activeMovie, sheetY]);
+
+  useEffect(() => {
     return () => {
       searchAbortRef.current?.abort();
       detailAbortRef.current?.abort();
     };
   }, []);
 
-  const openSearchWithQuery = useCallback(
-    (initialQuery = "") => {
-      haptic?.();
-      setSearchQuery(initialQuery);
-      setSearchOpen(true);
-    },
-    [haptic],
-  );
-
   const fetchAndEnrichMovie = useCallback(
-    async (baseMovie, { autoPersistIfWatched = false } = {}) => {
+    async (baseMovie, { autoPersistIfSaved = false } = {}) => {
       if (!baseMovie?.imdbId && !baseMovie?.id) return;
       const imdbId = String(baseMovie.imdbId || baseMovie.id);
       detailAbortRef.current?.abort();
@@ -236,7 +255,7 @@ export default function MovieTracker({
                 }
               : prev,
           );
-          if (autoPersistIfWatched && watchedById.has(imdbId)) {
+          if (autoPersistIfSaved && savedById.has(imdbId)) {
             const nextList = movies.map((m) =>
               String(m.id) === imdbId
                 ? {
@@ -256,7 +275,16 @@ export default function MovieTracker({
         if (!controller.signal.aborted) setDetailLoading(false);
       }
     },
-    [movies, onChangeMovies, watchedById],
+    [movies, onChangeMovies, savedById],
+  );
+
+  const openSearchWithQuery = useCallback(
+    (initialQuery = "") => {
+      haptic?.();
+      setSearchQuery(initialQuery);
+      setSearchOpen(true);
+    },
+    [haptic],
   );
 
   const openSavedMovie = useCallback(
@@ -265,15 +293,15 @@ export default function MovieTracker({
       setBackdropFailed(false);
       setLogoFailed(false);
       setActiveMovie(movie);
+      setDraftStatus(getMovieStatus(movie));
       setDraftRating(Number(movie.rating || 0));
       setDraftFavorite(Boolean(movie.favorite));
       setDraftWatchedDate(movie.watchedDate || getTodayIso());
       setDraftNotes(movie.notes || "");
 
-      // Auto-upgrade older entries so they get the Netflix backdrop, title logo, and real Japanese plot synopsis
       const needsUpgrade = Number(movie.metadataVersion || 0) < 2 || !movie.backdropUrl || !movie.descriptionJa;
       if (needsUpgrade && (movie.imdbId || movie.id)) {
-        void fetchAndEnrichMovie(movie, { autoPersistIfWatched: true });
+        void fetchAndEnrichMovie(movie, { autoPersistIfSaved: true });
       } else {
         setDetailLoading(false);
       }
@@ -284,7 +312,8 @@ export default function MovieTracker({
   const openSearchResult = useCallback(
     async (candidate) => {
       haptic?.();
-      const existing = watchedById.get(String(candidate.imdbId));
+      const existing = savedById.get(String(candidate.imdbId));
+      const defaultStatus = existing ? getMovieStatus(existing) : listTab;
       const initialMovie = existing || {
         id: candidate.imdbId,
         imdbId: candidate.imdbId,
@@ -301,38 +330,40 @@ export default function MovieTracker({
         logoUrl: `https://images.metahub.space/logo/medium/${candidate.imdbId}/img`,
         descriptionJa: "",
         descriptionEn: "",
+        status: defaultStatus,
       };
 
       setBackdropFailed(false);
       setLogoFailed(false);
       setSearchOpen(false);
       setActiveMovie(initialMovie);
+      setDraftStatus(defaultStatus);
       setDraftRating(Number(existing?.rating || 0));
       setDraftFavorite(Boolean(existing?.favorite));
       setDraftWatchedDate(existing?.watchedDate || getTodayIso());
       setDraftNotes(existing?.notes || "");
 
-      // If we already have v2 metadata saved, no need to refetch
       if (Number(existing?.metadataVersion || 0) >= 2 && existing?.titleJa && existing?.descriptionJa && existing?.backdropUrl) {
         setDetailLoading(false);
         return;
       }
 
-      await fetchAndEnrichMovie(initialMovie, { autoPersistIfWatched: Boolean(existing) });
+      await fetchAndEnrichMovie(initialMovie, { autoPersistIfSaved: Boolean(existing) });
     },
-    [fetchAndEnrichMovie, haptic, watchedById],
+    [fetchAndEnrichMovie, haptic, listTab, savedById],
   );
 
   const handleSaveMovie = useCallback(() => {
     if (!activeMovie) return;
     haptic?.();
     const now = Date.now();
-    const existing = watchedById.get(String(activeMovie.id));
+    const existing = savedById.get(String(activeMovie.id));
     const entry = {
       ...activeMovie,
-      rating: draftRating,
-      favorite: draftFavorite,
-      watchedDate: draftWatchedDate || getTodayIso(),
+      status: draftStatus,
+      rating: draftStatus === "watched" ? draftRating : 0,
+      favorite: draftStatus === "watched" ? draftFavorite : false,
+      watchedDate: draftStatus === "watched" ? draftWatchedDate || getTodayIso() : "",
       notes: draftNotes.trim(),
       loggedAt: existing?.loggedAt || now,
       updatedAt: now,
@@ -343,9 +374,21 @@ export default function MovieTracker({
       : [entry, ...movies];
 
     onChangeMovies?.(next);
+    setListTab(draftStatus);
     setActiveMovie(null);
-    onNotify?.(existing ? "Updated film diary entry" : `Added "${entry.titleJa || entry.titleEn}"`);
-  }, [activeMovie, draftFavorite, draftNotes, draftRating, draftWatchedDate, haptic, movies, onChangeMovies, onNotify, watchedById]);
+    const label = entry.titleJa || entry.titleEn;
+    if (existing) {
+      onNotify?.(
+        getMovieStatus(existing) !== draftStatus
+          ? draftStatus === "watched"
+            ? `Moved "${label}" to Watched`
+            : `Moved "${label}" to Watchlist`
+          : "Saved changes",
+      );
+    } else {
+      onNotify?.(draftStatus === "watched" ? `Added "${label}" to Watched` : `Added "${label}" to Watchlist`);
+    }
+  }, [activeMovie, draftFavorite, draftNotes, draftRating, draftStatus, draftWatchedDate, haptic, movies, onChangeMovies, onNotify, savedById]);
 
   const handleRemoveMovie = useCallback(() => {
     if (!activeMovie) return;
@@ -353,15 +396,56 @@ export default function MovieTracker({
     const next = movies.filter((m) => String(m.id) !== String(activeMovie.id));
     onChangeMovies?.(next);
     setActiveMovie(null);
-    onNotify?.("Removed from watched list");
+    onNotify?.("Removed from library");
   }, [activeMovie, haptic, movies, onChangeMovies, onNotify]);
 
-  const isEditingExisting = Boolean(activeMovie && watchedById.has(String(activeMovie.id)));
+  // Mobile pull-down handlers attached to the locked hero header
+  const handleHeroTouchStart = useCallback(
+    (e) => {
+      if (e.touches.length !== 1) return;
+      pullStartRef.current = { y: e.touches[0].clientY, time: performance.now() };
+    },
+    [],
+  );
+
+  const handleHeroTouchMove = useCallback(
+    (e) => {
+      const start = pullStartRef.current;
+      if (!start || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - start.y;
+      if (dy > 0) {
+        sheetY.set(dy);
+      } else {
+        sheetY.set(0);
+      }
+    },
+    [sheetY],
+  );
+
+  const handleHeroTouchEnd = useCallback(
+    (e) => {
+      const start = pullStartRef.current;
+      pullStartRef.current = null;
+      if (!start || !e.changedTouches.length) return;
+      const dy = e.changedTouches[0].clientY - start.y;
+      const dt = Math.max(1, performance.now() - start.time);
+      const velocity = dy / dt;
+      if (dy > 95 || (dy > 45 && velocity > 0.45)) {
+        animate(sheetY, 640, { duration: 0.18, ease: "easeIn" });
+        window.setTimeout(() => setActiveMovie(null), 150);
+      } else {
+        animate(sheetY, 0, { type: "spring", stiffness: 460, damping: 34 });
+      }
+    },
+    [sheetY],
+  );
+
+  const isEditingExisting = Boolean(activeMovie && savedById.has(String(activeMovie.id)));
 
   return (
-    <div style={{ display: "grid", gap: "14px", width: "100%", minWidth: 0 }}>
-      {/* Mobile Back-to-Progress Bar + Hero Summary */}
-      <section className={styles.card} style={{ display: "grid", gap: "14px" }}>
+    <div style={{ display: "grid", gap: "16px", width: "100%", minWidth: 0 }}>
+      {/* Clean Header + Watched / Watchlist Switcher */}
+      <div className={styles.movieTopBar}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
             {onBackToProgress && (
@@ -374,43 +458,51 @@ export default function MovieTracker({
                   onBackToProgress();
                 }}
                 aria-label="Back to Progress"
-                title="Back to Progress"
               >
                 <ArrowLeft size={16} />
               </button>
             )}
-            <div style={{ minWidth: 0 }}>
-              <div className={styles.eyebrow}>Japanese Cinema Diary</div>
-              <div style={{ display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap", marginTop: "2px" }}>
-                <span style={{ fontSize: "22px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
-                  {stats.count} {stats.count === 1 ? "Film" : "Films"}
-                </span>
-                {stats.avg > 0 && (
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "#f59e0b", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                    <Star size={13} fill="#f59e0b" strokeWidth={2} /> {stats.avg.toFixed(1)} avg
-                  </span>
-                )}
-                {stats.favs > 0 && (
-                  <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--k-accent)", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                    <Heart size={13} fill="var(--k-accent)" strokeWidth={2} /> {stats.favs}
-                  </span>
-                )}
-              </div>
+
+            <div className={styles.movieSegmented}>
+              <button
+                type="button"
+                className={`${styles.movieSegBtn} ${listTab === "watched" ? styles.movieSegBtnActive : ""}`}
+                onClick={() => {
+                  haptic?.();
+                  setListTab("watched");
+                }}
+              >
+                <Eye size={14} />
+                <span>Watched</span>
+                <span className={styles.movieSegCount}>{stats.watchedCount}</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.movieSegBtn} ${listTab === "watchlist" ? styles.movieSegBtnActive : ""}`}
+                onClick={() => {
+                  haptic?.();
+                  setListTab("watchlist");
+                }}
+              >
+                <Bookmark size={14} />
+                <span>Want to Watch</span>
+                <span className={styles.movieSegCount}>{stats.watchlistCount}</span>
+              </button>
             </div>
           </div>
 
           <button
             type="button"
             className={styles.primaryBtn}
-            style={{ padding: "10px 14px", fontSize: "13px" }}
+            style={{ padding: "9px 14px", fontSize: "13px" }}
             onClick={() => openSearchWithQuery("")}
           >
-            <Plus size={15} strokeWidth={2.5} /> Log Movie
+            <Plus size={15} strokeWidth={2.5} /> Add Film
           </button>
         </div>
 
-        {/* Filter & Sort Controls (only when library has movies) */}
-        {movies.length > 0 && (
+        {/* Subtle Filter & Sort Strip (only when current list has movies) */}
+        {currentTabMovies.length > 0 && (
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
             <div style={{ position: "relative", flex: "1 1 180px", minWidth: 0 }}>
               <Search
@@ -427,70 +519,76 @@ export default function MovieTracker({
               <input
                 type="search"
                 className={styles.input}
-                style={{ padding: "8px 10px 8px 32px", fontSize: "13px", borderRadius: "12px" }}
-                placeholder="Filter your films (EN / 日本語)…"
+                style={{ padding: "8px 10px 8px 32px", fontSize: "13px", borderRadius: "12px", background: "var(--k-surface)" }}
+                placeholder={listTab === "watchlist" ? "Filter watchlist…" : "Filter watched films…"}
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
               />
             </div>
 
-            <button
-              type="button"
-              className={favoritesOnly ? styles.primaryBtn : styles.secondaryBtn}
-              style={{ padding: "8px 12px", fontSize: "12px" }}
-              onClick={() => {
-                haptic?.();
-                setFavoritesOnly((v) => !v);
-              }}
-            >
-              <Heart size={13} fill={favoritesOnly ? "currentColor" : "none"} /> Favorites
-            </button>
+            {listTab === "watched" && (
+              <button
+                type="button"
+                className={favoritesOnly ? styles.primaryBtn : styles.secondaryBtn}
+                style={{ padding: "8px 12px", fontSize: "12px" }}
+                onClick={() => {
+                  haptic?.();
+                  setFavoritesOnly((v) => !v);
+                }}
+              >
+                <Heart size={13} fill={favoritesOnly ? "currentColor" : "none"} /> Favorites
+              </button>
+            )}
 
             <select
               className={styles.secondaryBtn}
               style={{ padding: "8px 10px", fontSize: "12px" }}
-              aria-label="Sort watched movies"
+              aria-label="Sort movies"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
-              <option value="recent">Recently Watched</option>
-              <option value="rating">Highest Rated</option>
+              <option value="recent">{listTab === "watchlist" ? "Recently Added" : "Recently Watched"}</option>
+              {listTab === "watched" && <option value="rating">Highest Rated</option>}
               <option value="year">Release Year</option>
               <option value="title">Title A–Z</option>
             </select>
           </div>
         )}
-      </section>
+      </div>
 
-      {/* Letterboxd Poster Wall or Empty State */}
-      {movies.length === 0 ? (
+      {/* Letterboxd Poster Wall or Clean Empty State */}
+      {currentTabMovies.length === 0 ? (
         <section
           className={styles.card}
           style={{
             display: "grid",
             gap: "14px",
             textAlign: "center",
-            padding: "30px 20px",
+            padding: "36px 20px",
             justifyItems: "center",
           }}
         >
           <div
             style={{
-              width: "54px",
-              height: "54px",
-              borderRadius: "18px",
+              width: "52px",
+              height: "52px",
+              borderRadius: "16px",
               background: "var(--k-accent-soft)",
               color: "var(--k-accent)",
               display: "grid",
               placeItems: "center",
             }}
           >
-            <Clapperboard size={26} />
+            {listTab === "watchlist" ? <Bookmark size={24} /> : <Clapperboard size={24} />}
           </div>
           <div style={{ display: "grid", gap: "5px", maxWidth: "360px" }}>
-            <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 800 }}>Your Japanese Film Wall</h2>
-            <p style={{ margin: 0, fontSize: "13.5px", color: "var(--k-text-muted)", lineHeight: 1.5 }}>
-              Keep a Letterboxd-style diary of every Japanese movie you watch — with posters, Japanese titles, and bilingual synopses.
+            <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 800 }}>
+              {listTab === "watchlist" ? "Your Watchlist is Empty" : "Your Japanese Film Wall"}
+            </h2>
+            <p style={{ margin: 0, fontSize: "13.5px", color: "var(--k-text-muted)", lineHeight: 1.55 }}>
+              {listTab === "watchlist"
+                ? "Save Japanese films you want to watch next — move them to Watched in one tap when you finish."
+                : "Search in English or Japanese to build a clean diary of every Japanese film you've watched."}
             </p>
           </div>
 
@@ -500,7 +598,7 @@ export default function MovieTracker({
                 key={pick}
                 type="button"
                 className={styles.secondaryBtn}
-                style={{ padding: "7px 11px", fontSize: "12px", borderRadius: "999px" }}
+                style={{ padding: "7px 12px", fontSize: "12px", borderRadius: "999px" }}
                 onClick={() => openSearchWithQuery(pick)}
               >
                 <Sparkles size={12} color="var(--k-accent)" /> {pick}
@@ -509,11 +607,11 @@ export default function MovieTracker({
           </div>
         </section>
       ) : filteredMovies.length === 0 ? (
-        <section className={styles.card} style={{ textAlign: "center", padding: "26px 16px", color: "var(--k-text-muted)", fontSize: "13.5px" }}>
-          No watched movies match your filter.
+        <section className={styles.card} style={{ textAlign: "center", padding: "28px 16px", color: "var(--k-text-muted)", fontSize: "13.5px" }}>
+          No films match your filter.
         </section>
       ) : (
-        <section className={styles.moviePosterGrid} aria-label="Watched Japanese movies">
+        <section className={styles.moviePosterGrid} aria-label={listTab === "watchlist" ? "Want to watch movies" : "Watched movies"}>
           {filteredMovies.map((movie) => (
             <button
               key={movie.id}
@@ -534,31 +632,30 @@ export default function MovieTracker({
                   />
                 ) : (
                   <div className={styles.moviePosterFallback}>
-                    <Film size={26} />
+                    <Film size={24} />
                     <span>{movie.titleJa || movie.titleEn}</span>
                   </div>
                 )}
 
-                {movie.favorite && (
+                {movie.favorite && getMovieStatus(movie) === "watched" && (
                   <span className={styles.movieFavBadge} aria-label="Favorite">
-                    <Heart size={11} fill="currentColor" strokeWidth={2.5} />
+                    <Heart size={10} fill="currentColor" strokeWidth={2.5} />
                   </span>
                 )}
+              </div>
 
-                <div className={styles.moviePosterVignette}>
-                  <div className={styles.moviePosterJaTitle}>
-                    {movie.titleJa || movie.titleEn}
-                  </div>
-                  <div className={styles.moviePosterMetaRow}>
-                    <span className={styles.moviePosterStars}>
-                      {movie.rating > 0
-                        ? "★".repeat(Math.round(movie.rating))
-                        : movie.year || ""}
-                    </span>
-                    {movie.rating > 0 && movie.year ? (
-                      <span style={{ opacity: 0.78 }}>{movie.year}</span>
-                    ) : null}
-                  </div>
+              {/* Clean Letterboxd-style caption below the poster so artwork breathes */}
+              <div className={styles.moviePosterCaption}>
+                <div className={styles.movieCaptionTitle}>{movie.titleJa || movie.titleEn}</div>
+                <div className={styles.movieCaptionMeta}>
+                  {getMovieStatus(movie) === "watched" && movie.rating > 0 ? (
+                    <span className={styles.moviePosterStars}>{"★".repeat(Math.round(movie.rating))}</span>
+                  ) : (
+                    <span>{movie.year || ""}</span>
+                  )}
+                  {getMovieStatus(movie) === "watched" && movie.rating > 0 && movie.year ? (
+                    <span>{movie.year}</span>
+                  ) : null}
                 </div>
               </div>
             </button>
@@ -579,15 +676,14 @@ export default function MovieTracker({
           >
             <motion.div
               key="movie-search-sheet"
-              className={styles.sheet}
-              style={{ maxWidth: "520px", maxHeight: "86dvh", display: "grid", gridTemplateRows: "auto auto minmax(0, 1fr)", gap: "12px" }}
+              className={styles.movieSearchSheet}
               initial={{ y: 24, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 24, opacity: 0 }}
               transition={{ type: "spring", stiffness: 420, damping: 32 }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
                 <h2 className={styles.cardTitle} style={{ fontSize: "17px" }}>
                   <Clapperboard size={17} color="var(--k-accent)" /> Search Movies
                 </h2>
@@ -602,7 +698,7 @@ export default function MovieTracker({
                 </button>
               </div>
 
-              <div style={{ position: "relative" }}>
+              <div style={{ position: "relative", flexShrink: 0 }}>
                 <Search
                   size={15}
                   style={{
@@ -619,13 +715,13 @@ export default function MovieTracker({
                   type="search"
                   className={styles.input}
                   style={{ paddingLeft: "36px" }}
-                  placeholder="Search English or Japanese title (e.g. 千と千尋, Shoplifters)…"
+                  placeholder="English or Japanese title (e.g. 千と千尋, Shoplifters)…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
 
-              <div style={{ overflowY: "auto", display: "grid", gap: "8px", alignContent: "start", paddingRight: "2px" }}>
+              <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
                 {!searchQuery.trim() ? (
                   <div style={{ display: "grid", gap: "10px", padding: "6px 0" }}>
                     <div className={styles.eyebrow}>Popular Japanese Films</div>
@@ -657,7 +753,8 @@ export default function MovieTracker({
                   </div>
                 ) : (
                   searchResults.map((item) => {
-                    const alreadyWatched = watchedById.has(String(item.imdbId));
+                    const saved = savedById.get(String(item.imdbId));
+                    const savedStatus = saved ? getMovieStatus(saved) : null;
                     return (
                       <button
                         key={item.imdbId}
@@ -687,9 +784,13 @@ export default function MovieTracker({
                             {item.cast ? <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>· {item.cast}</span> : null}
                           </div>
                         </div>
-                        {alreadyWatched ? (
+                        {savedStatus === "watched" ? (
                           <span className={`${styles.badge} ${styles.badgeEmerald}`} style={{ flexShrink: 0 }}>
                             <Check size={11} /> Watched
+                          </span>
+                        ) : savedStatus === "watchlist" ? (
+                          <span className={`${styles.badge} ${styles.badgeIndigo}`} style={{ flexShrink: 0 }}>
+                            <Bookmark size={11} /> Watchlist
                           </span>
                         ) : (
                           <Plus size={16} color="var(--k-accent)" style={{ flexShrink: 0 }} />
@@ -704,7 +805,7 @@ export default function MovieTracker({
         ) : null}
       </AnimatePresence>
 
-      {/* LETTERBOXD-STYLE MOVIE DETAIL & LOG SHEET */}
+      {/* NETFLIX-STYLE MOVIE DETAIL POPUP (LOCKED HERO + SMOOTH SCROLLABLE BODY + PULL-DOWN ON MOBILE) */}
       <AnimatePresence>
         {activeMovie ? (
           <motion.div
@@ -717,228 +818,200 @@ export default function MovieTracker({
           >
             <motion.div
               key="movie-detail-sheet"
-              className={styles.sheet}
-              style={{
-                maxWidth: "560px",
-                maxHeight: "90dvh",
-                padding: 0,
-                overflow: "hidden",
-                display: "grid",
-                gridTemplateRows: "minmax(0, 1fr)",
-              }}
-              initial={{ y: 24, opacity: 0 }}
+              className={styles.movieModalSheet}
+              style={{ y: sheetY }}
+              initial={{ y: 36, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 24, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 420, damping: 32 }}
+              exit={{ y: 36, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 420, damping: 34 }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ overflowY: "auto", display: "grid" }}>
-                {/* Netflix-Style Widescreen Hero Backdrop + Title Logo */}
-                <div className={styles.netflixHero}>
-                  {activeMovie.backdropUrl && !backdropFailed ? (
+              {/* LOCKED WIDESCREEN HERO ARTWORK (PULL DOWN ON MOBILE TO DISMISS ENTIRE POPUP) */}
+              <div
+                className={styles.netflixHero}
+                onTouchStart={handleHeroTouchStart}
+                onTouchMove={handleHeroTouchMove}
+                onTouchEnd={handleHeroTouchEnd}
+              >
+                <div className={styles.netflixGrabHandle} aria-hidden="true" />
+
+                {activeMovie.backdropUrl && !backdropFailed ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={activeMovie.backdropUrl}
+                    alt={activeMovie.titleEn || activeMovie.titleJa}
+                    referrerPolicy="no-referrer"
+                    onError={() => setBackdropFailed(true)}
+                    className={styles.netflixBackdropImg}
+                  />
+                ) : activeMovie.posterUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={activeMovie.posterUrl}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className={styles.movieDetailBackdropImg}
+                  />
+                ) : null}
+                <div className={styles.netflixHeroScrim} />
+
+                <button
+                  type="button"
+                  className={styles.netflixCloseBtn}
+                  onClick={() => setActiveMovie(null)}
+                  aria-label="Close movie details"
+                >
+                  <X size={16} />
+                </button>
+
+                <div className={styles.netflixHeroOverlay}>
+                  {activeMovie.logoUrl && !logoFailed ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={activeMovie.backdropUrl}
+                      src={activeMovie.logoUrl}
                       alt={activeMovie.titleEn || activeMovie.titleJa}
                       referrerPolicy="no-referrer"
-                      onError={() => setBackdropFailed(true)}
-                      className={styles.netflixBackdropImg}
+                      onError={() => setLogoFailed(true)}
+                      className={styles.netflixTitleLogo}
                     />
-                  ) : activeMovie.posterUrl ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={activeMovie.posterUrl}
-                      alt=""
-                      aria-hidden="true"
-                      referrerPolicy="no-referrer"
-                      className={styles.movieDetailBackdropImg}
-                    />
+                  ) : (
+                    <h2 className={styles.netflixFallbackTitle}>
+                      {activeMovie.titleEn || activeMovie.titleJa}
+                    </h2>
+                  )}
+
+                  {activeMovie.titleJa ? (
+                    <div className={styles.netflixJaSubtitle}>{activeMovie.titleJa}</div>
                   ) : null}
-                  <div className={styles.netflixHeroScrim} />
 
-                  <button
-                    type="button"
-                    className={styles.iconBtn}
-                    style={{
-                      position: "absolute",
-                      top: "12px",
-                      right: "12px",
-                      width: "34px",
-                      height: "34px",
-                      background: "rgba(10,12,18,0.72)",
-                      borderColor: "rgba(255,255,255,0.22)",
-                      color: "#fff",
-                      zIndex: 3,
-                    }}
-                    onClick={() => setActiveMovie(null)}
-                    aria-label="Close movie details"
-                  >
-                    <X size={16} />
-                  </button>
-
-                  <div className={styles.netflixHeroOverlay}>
-                    {activeMovie.logoUrl && !logoFailed ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={activeMovie.logoUrl}
-                        alt={activeMovie.titleEn || activeMovie.titleJa}
-                        referrerPolicy="no-referrer"
-                        onError={() => setLogoFailed(true)}
-                        className={styles.netflixTitleLogo}
-                      />
-                    ) : (
-                      <h2 className={styles.netflixFallbackTitle}>
-                        {activeMovie.titleEn || activeMovie.titleJa}
-                      </h2>
-                    )}
-
-                    <div style={{ display: "grid", gap: "5px" }}>
-                      {activeMovie.titleJa ? (
-                        <div className={styles.netflixJaSubtitle}>
-                          {activeMovie.titleJa}
-                          {activeMovie.titleEn && !logoFailed ? (
-                            <span style={{ opacity: 0.72, fontWeight: 600, fontSize: "12.5px", marginLeft: "8px" }}>
-                              {activeMovie.titleEn}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", fontSize: "12px", color: "rgba(255,255,255,0.88)", fontWeight: 700 }}>
-                        {activeMovie.year ? <span>{activeMovie.year}</span> : null}
-                        {activeMovie.runtimeMinutes ? (
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                            <Clock size={11} /> {activeMovie.runtimeMinutes}m
-                          </span>
-                        ) : null}
-                        {activeMovie.imdbRating ? (
-                          <span style={{ color: "#fbbf24", display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                            ★ {activeMovie.imdbRating}
-                          </span>
-                        ) : null}
-                        {(activeMovie.directorJa || activeMovie.director) ? (
-                          <span style={{ opacity: 0.9 }}>
-                            {activeMovie.directorJa && activeMovie.director
-                              ? `${activeMovie.directorJa} (${activeMovie.director})`
-                              : activeMovie.directorJa || activeMovie.director}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {Array.isArray(activeMovie.genres) && activeMovie.genres.length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", marginTop: "2px" }}>
-                          {activeMovie.genres.slice(0, 4).map((g) => (
-                            <span
-                              key={g}
-                              style={{
-                                fontSize: "10.5px",
-                                fontWeight: 700,
-                                padding: "2px 8px",
-                                borderRadius: "999px",
-                                background: "rgba(255,255,255,0.14)",
-                                backdropFilter: "blur(6px)",
-                                color: "#fff",
-                              }}
-                            >
-                              {g}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                  <div className={styles.netflixMetaLine}>
+                    {activeMovie.year ? <span>{activeMovie.year}</span> : null}
+                    {activeMovie.runtimeMinutes ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                        <Clock size={11} /> {activeMovie.runtimeMinutes}m
+                      </span>
+                    ) : null}
+                    {activeMovie.imdbRating ? (
+                      <span style={{ color: "#fbbf24" }}>★ {activeMovie.imdbRating}</span>
+                    ) : null}
+                    {(activeMovie.directorJa || activeMovie.director) ? (
+                      <span style={{ opacity: 0.9 }}>
+                        {activeMovie.directorJa || activeMovie.director}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
+              </div>
 
-                {/* Body: Bilingual Synopses + Personal Diary Controls */}
-                <div style={{ padding: "16px 18px 20px", display: "grid", gap: "14px" }}>
-                  {detailLoading ? (
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "10px 0", color: "var(--k-text-muted)", fontSize: "13px" }}>
-                      <Loader2 size={15} className="animate-spin" /> Loading Japanese title & synopses…
-                    </div>
-                  ) : (activeMovie.descriptionJa || activeMovie.descriptionEn) ? (
-                    <div style={{ display: "grid", gap: "10px" }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                        <span className={styles.eyebrow}>Synopsis</span>
-                        <div style={{ display: "flex", gap: "4px" }}>
-                          {[
-                            { key: "both", label: "Both" },
-                            { key: "ja", label: "日本語" },
-                            { key: "en", label: "EN" },
-                          ].map((opt) => (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              className={descLang === opt.key ? styles.primaryBtn : styles.secondaryBtn}
-                              style={{ padding: "4px 9px", fontSize: "11px", borderRadius: "999px" }}
-                              onClick={() => setDescLang(opt.key)}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
+              {/* SCROLLABLE BODY (NEVER CUT OFF ON DESKTOP OR MOBILE) */}
+              <div className={styles.movieModalBody}>
+                {/* Status Switcher: Watched vs Want to Watch */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                  <div className={styles.movieSegmented}>
+                    <button
+                      type="button"
+                      className={`${styles.movieSegBtn} ${draftStatus === "watched" ? styles.movieSegBtnActive : ""}`}
+                      onClick={() => {
+                        haptic?.();
+                        setDraftStatus("watched");
+                      }}
+                    >
+                      <Check size={14} /> Watched
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.movieSegBtn} ${draftStatus === "watchlist" ? styles.movieSegBtnActive : ""}`}
+                      onClick={() => {
+                        haptic?.();
+                        setDraftStatus("watchlist");
+                      }}
+                    >
+                      <Bookmark size={14} /> Want to Watch
+                    </button>
+                  </div>
+
+                  {draftStatus === "watched" && (
+                    <button
+                      type="button"
+                      className={draftFavorite ? styles.primaryBtn : styles.secondaryBtn}
+                      style={{ padding: "7px 12px", fontSize: "12px", borderRadius: "999px" }}
+                      onClick={() => {
+                        haptic?.();
+                        setDraftFavorite((v) => !v);
+                      }}
+                    >
+                      <Heart size={13} fill={draftFavorite ? "currentColor" : "none"} />
+                      {draftFavorite ? "Favorite" : "Like"}
+                    </button>
+                  )}
+                </div>
+
+                {/* Clean Synopsis Section (日本語 / English / Both) */}
+                {detailLoading ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "8px 0", color: "var(--k-text-muted)", fontSize: "13px" }}>
+                    <Loader2 size={15} className="animate-spin" /> Loading Japanese title & あらすじ…
+                  </div>
+                ) : (activeMovie.descriptionJa || activeMovie.descriptionEn) ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <span className={styles.eyebrow}>あらすじ · Synopsis</span>
+                      <div style={{ display: "flex", gap: "4px" }}>
+                        {[
+                          { key: "ja", label: "日本語" },
+                          { key: "en", label: "EN" },
+                          { key: "both", label: "Both" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            className={descLang === opt.key ? styles.primaryBtn : styles.secondaryBtn}
+                            style={{ padding: "4px 10px", fontSize: "11px", borderRadius: "999px" }}
+                            onClick={() => setDescLang(opt.key)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
-
-                      {(descLang === "both" || descLang === "ja") && activeMovie.descriptionJa ? (
-                        <div
-                          style={{
-                            padding: "12px 14px",
-                            borderRadius: "14px",
-                            background: "var(--k-surface-soft)",
-                            border: "1px solid var(--k-border)",
-                            fontSize: "14px",
-                            lineHeight: 1.75,
-                          }}
-                        >
-                          <div style={{ fontSize: "10.5px", fontWeight: 800, color: "var(--k-accent)", marginBottom: "4px", letterSpacing: "0.06em" }}>
-                            日本語あらすじ
-                          </div>
-                          {onTapWord ? (
-                            <TappableText
-                              text={activeMovie.descriptionJa}
-                              savedWordsSet={savedWordsSet}
-                              activeWord={activeWord}
-                              onTapWord={onTapWord}
-                            />
-                          ) : (
-                            activeMovie.descriptionJa
-                          )}
-                        </div>
-                      ) : null}
-
-                      {(descLang === "both" || descLang === "en") && activeMovie.descriptionEn ? (
-                        <div
-                          style={{
-                            padding: "12px 14px",
-                            borderRadius: "14px",
-                            background: "var(--k-surface-soft)",
-                            border: "1px solid var(--k-border)",
-                            fontSize: "13px",
-                            lineHeight: 1.55,
-                            color: "var(--k-text-soft)",
-                          }}
-                        >
-                          <div style={{ fontSize: "10.5px", fontWeight: 800, color: "var(--k-text-muted)", marginBottom: "4px", letterSpacing: "0.06em" }}>
-                            ENGLISH DESCRIPTION
-                          </div>
-                          {activeMovie.descriptionEn}
-                        </div>
-                      ) : null}
                     </div>
-                  ) : null}
 
-                  {/* Letterboxd-Style Rating + Favorite + Watched Date + Notes */}
-                  <div
-                    style={{
-                      padding: "14px",
-                      borderRadius: "16px",
-                      background: "var(--k-surface-soft)",
-                      border: "1px solid var(--k-border)",
-                      display: "grid",
-                      gap: "12px",
-                    }}
-                  >
+                    {(descLang === "ja" || descLang === "both") && activeMovie.descriptionJa ? (
+                      <div className={styles.movieSynopsisJa}>
+                        {onTapWord ? (
+                          <TappableText
+                            text={activeMovie.descriptionJa}
+                            savedWordsSet={savedWordsSet}
+                            activeWord={activeWord}
+                            onTapWord={onTapWord}
+                          />
+                        ) : (
+                          activeMovie.descriptionJa
+                        )}
+                      </div>
+                    ) : null}
+
+                    {(descLang === "en" || descLang === "both") && activeMovie.descriptionEn ? (
+                      <p className={styles.movieSynopsisEn}>{activeMovie.descriptionEn}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* Genres */}
+                {Array.isArray(activeMovie.genres) && activeMovie.genres.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {activeMovie.genres.slice(0, 4).map((g) => (
+                      <span key={g} className={styles.badge}>
+                        {g}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Watched Diary Controls (Rating + Date + Optional Notes) */}
+                <div className={styles.movieDiaryBox}>
+                  {draftStatus === "watched" && (
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "4px" }} role="group" aria-label="Star rating">
+                      <div style={{ display: "flex", alignItems: "center", gap: "3px" }} role="group" aria-label="Star rating">
                         {[1, 2, 3, 4, 5].map((starVal) => {
                           const filled = draftRating >= starVal;
                           return (
@@ -953,103 +1026,84 @@ export default function MovieTracker({
                               style={{
                                 border: "none",
                                 background: "transparent",
-                                padding: "3px",
+                                padding: "2px",
                                 cursor: "pointer",
                                 color: filled ? "#f59e0b" : "var(--k-border-strong)",
                                 display: "grid",
                                 placeItems: "center",
                               }}
                             >
-                              <Star size={24} fill={filled ? "#f59e0b" : "none"} strokeWidth={1.8} />
+                              <Star size={23} fill={filled ? "#f59e0b" : "none"} strokeWidth={1.8} />
                             </button>
                           );
                         })}
                       </div>
 
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <button
-                          type="button"
-                          className={draftFavorite ? styles.primaryBtn : styles.secondaryBtn}
-                          style={{ padding: "7px 11px", fontSize: "12px" }}
-                          onClick={() => {
-                            haptic?.();
-                            setDraftFavorite((v) => !v);
-                          }}
-                        >
-                          <Heart size={13} fill={draftFavorite ? "currentColor" : "none"} />
-                          {draftFavorite ? "Favorite" : "Like"}
-                        </button>
-
-                        <label
+                      <label className={styles.movieDatePill}>
+                        <Calendar size={13} />
+                        <input
+                          type="date"
+                          value={draftWatchedDate}
+                          onChange={(e) => setDraftWatchedDate(e.target.value)}
                           style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "5px",
-                            padding: "6px 9px",
-                            borderRadius: "11px",
-                            border: "1px solid var(--k-border-strong)",
-                            background: "var(--k-surface)",
-                            fontSize: "12px",
-                            fontWeight: 700,
-                            color: "var(--k-text-soft)",
+                            border: "none",
+                            background: "transparent",
+                            color: "inherit",
+                            font: "inherit",
+                            outline: "none",
+                            width: "110px",
                           }}
-                        >
-                          <Calendar size={13} />
-                          <input
-                            type="date"
-                            value={draftWatchedDate}
-                            onChange={(e) => setDraftWatchedDate(e.target.value)}
-                            style={{
-                              border: "none",
-                              background: "transparent",
-                              color: "inherit",
-                              font: "inherit",
-                              outline: "none",
-                              width: "112px",
-                            }}
-                          />
-                        </label>
-                      </div>
+                        />
+                      </label>
                     </div>
+                  )}
 
-                    <textarea
-                      className={styles.textarea}
-                      style={{ minHeight: "74px", fontSize: "13px", background: "var(--k-surface)" }}
-                      placeholder="Short review or thoughts (optional)…"
-                      value={draftNotes}
-                      onChange={(e) => setDraftNotes(e.target.value)}
-                    />
+                  <textarea
+                    className={styles.textarea}
+                    style={{ minHeight: "68px", fontSize: "13px", background: "var(--k-surface)" }}
+                    placeholder={
+                      draftStatus === "watchlist"
+                        ? "Why do you want to watch this? (optional)…"
+                        : "Short review or thoughts (optional)…"
+                    }
+                    value={draftNotes}
+                    onChange={(e) => setDraftNotes(e.target.value)}
+                  />
 
-                    {isEditingExisting && activeMovie.watchedDate && (
-                      <div style={{ fontSize: "11.5px", color: "var(--k-text-muted)" }}>
-                        Logged {formatWatchedDate(activeMovie.watchedDate)}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Save / Remove Actions */}
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    {isEditingExisting && (
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        style={{ padding: "12px 14px", color: "var(--k-accent)" }}
-                        onClick={handleRemoveMovie}
-                        title="Remove from watched list"
-                      >
-                        <Trash2 size={15} /> Remove
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      style={{ flex: 1, padding: "12px 16px", fontSize: "14px" }}
-                      onClick={handleSaveMovie}
-                    >
-                      <Check size={16} /> {isEditingExisting ? "Save Changes" : "Add to Watched"}
-                    </button>
-                  </div>
+                  {isEditingExisting && draftStatus === "watched" && activeMovie.watchedDate && (
+                    <div style={{ fontSize: "11.5px", color: "var(--k-text-muted)" }}>
+                      Logged {formatWatchedDate(activeMovie.watchedDate)}
+                    </div>
+                  )}
                 </div>
+              </div>
+
+              {/* LOCKED ACTION FOOTER */}
+              <div className={styles.movieModalFooter}>
+                {isEditingExisting && (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    style={{ padding: "11px 14px", color: "var(--k-accent)" }}
+                    onClick={handleRemoveMovie}
+                    title="Remove from library"
+                  >
+                    <Trash2 size={15} /> Remove
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  style={{ flex: 1, padding: "11px 16px", fontSize: "14px" }}
+                  onClick={handleSaveMovie}
+                >
+                  {draftStatus === "watchlist" ? <Bookmark size={15} /> : <Check size={16} />}
+                  {isEditingExisting
+                    ? "Save Changes"
+                    : draftStatus === "watchlist"
+                      ? "Add to Watchlist"
+                      : "Add to Watched"}
+                </button>
               </div>
             </motion.div>
           </motion.div>
