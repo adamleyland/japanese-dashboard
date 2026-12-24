@@ -928,7 +928,11 @@ export default function MovieTracker({
                             <h2 className={styles.netflixJaHeroTitle}>{hero.titleJa || hero.titleEn}</h2>
                           )}
 
-                          {hero.titleJa ? (
+                          {hero.logoUrlJa && !heroLogoFailed[hero.id] ? (
+                            hero.titleEn && hero.titleEn !== hero.titleJa ? (
+                              <div className={styles.netflixEnSubtitle}>{hero.titleEn}</div>
+                            ) : null
+                          ) : hero.titleJa ? (
                             <div className={styles.netflixJaSubtitle}>
                               {hero.titleJa}
                               {hero.titleEn && hero.titleEn !== hero.titleJa ? (
@@ -989,35 +993,9 @@ export default function MovieTracker({
                       </motion.div>
                     </AnimatePresence>
 
-                    {/* Carousel Prev / Next Arrows */}
+                    {/* Clean Bottom-Right Controls (Arrows + Progress Bars — never overlaps title/synopsis!) */}
                     {spotlightRecs.length > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          className={`${styles.recCarouselArrow} ${styles.recCarouselArrowLeft}`}
-                          aria-label="Previous recommendation"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            haptic?.();
-                            setHeroIdx((prev) => (prev - 1 + spotlightRecs.length) % spotlightRecs.length);
-                          }}
-                        >
-                          <ChevronLeft size={18} />
-                        </button>
-                        <button
-                          type="button"
-                          className={`${styles.recCarouselArrow} ${styles.recCarouselArrowRight}`}
-                          aria-label="Next recommendation"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            haptic?.();
-                            setHeroIdx((prev) => (prev + 1) % spotlightRecs.length);
-                          }}
-                        >
-                          <ChevronRight size={18} />
-                        </button>
-
-                        {/* Sleek Slide Dots */}
+                      <div className={styles.recCarouselControls}>
                         <div className={styles.recCarouselDots}>
                           {spotlightRecs.map((item, idx) => (
                             <button
@@ -1032,7 +1010,33 @@ export default function MovieTracker({
                             />
                           ))}
                         </div>
-                      </>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <button
+                            type="button"
+                            className={styles.recCarouselArrow}
+                            aria-label="Previous recommendation"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              haptic?.();
+                              setHeroIdx((prev) => (prev - 1 + spotlightRecs.length) % spotlightRecs.length);
+                            }}
+                          >
+                            <ChevronLeft size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.recCarouselArrow}
+                            aria-label="Next recommendation"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              haptic?.();
+                              setHeroIdx((prev) => (prev + 1) % spotlightRecs.length);
+                            }}
+                          >
+                            <ChevronRight size={16} />
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 );
@@ -1441,7 +1445,11 @@ export default function MovieTracker({
                     </h2>
                   )}
 
-                  {activeMovie.titleJa ? (
+                  {activeMovie.logoUrlJa && !logoFailed ? (
+                    activeMovie.titleEn && activeMovie.titleEn !== activeMovie.titleJa ? (
+                      <div className={styles.netflixEnSubtitle}>{activeMovie.titleEn}</div>
+                    ) : null
+                  ) : activeMovie.titleJa ? (
                     <div className={styles.netflixJaSubtitle}>
                       {activeMovie.titleJa}
                       {activeMovie.titleEn && activeMovie.titleEn !== activeMovie.titleJa ? (

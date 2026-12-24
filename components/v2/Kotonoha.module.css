@@ -1910,16 +1910,16 @@
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 540px;
-  padding: 24px 22px 34px;
+  max-width: 560px;
+  padding: 24px 20px 52px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 @media (min-width: 768px) {
   .recHeroContent {
-    padding: 28px 30px 38px;
+    padding: 32px 34px 36px;
   }
 }
 
@@ -1928,26 +1928,31 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
-  background: rgba(225, 29, 72, 0.88);
-  color: #fff;
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.92);
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.01em;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.recReasonPill svg {
+  color: #fb7185;
 }
 
 .recHeroLogo {
-  max-width: min(260px, 72%);
-  max-height: 76px;
+  max-width: min(270px, 74%);
+  max-height: 88px;
   width: auto;
   height: auto;
   object-fit: contain;
   object-position: left bottom;
   display: block;
   margin-top: 2px;
-  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.88));
+  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.9));
 }
 
 .recHeroSynopsis {
@@ -2020,44 +2025,49 @@
   background: rgba(255, 255, 255, 0.22);
 }
 
-.recCarouselArrow {
+.recCarouselControls {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 34px;
-  height: 34px;
+  bottom: 14px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  z-index: 3;
+}
+
+@media (min-width: 768px) {
+  .recCarouselControls {
+    bottom: 22px;
+    right: 26px;
+  }
+}
+
+.recCarouselArrow {
+  width: 32px;
+  height: 32px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(10, 12, 18, 0.58);
-  backdrop-filter: blur(6px);
+  background: rgba(10, 12, 18, 0.65);
+  backdrop-filter: blur(8px);
   color: #fff;
   display: grid;
   place-items: center;
   cursor: pointer;
-  z-index: 3;
-  transition: background 140ms ease;
+  transition: background 140ms ease, transform 120ms ease;
 }
 
 .recCarouselArrow:hover {
-  background: rgba(10, 12, 18, 0.85);
+  background: rgba(10, 12, 18, 0.9);
 }
 
-.recCarouselArrowLeft {
-  left: 10px;
-}
-
-.recCarouselArrowRight {
-  right: 10px;
+.recCarouselArrow:active {
+  transform: scale(0.92);
 }
 
 .recCarouselDots {
-  position: absolute;
-  bottom: 12px;
-  right: 18px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  z-index: 3;
+  gap: 5px;
 }
 
 .recCarouselDot {
