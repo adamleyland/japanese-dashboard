@@ -8,7 +8,6 @@ const USER_AGENT = "KotonohaJapaneseTracker/1.0 (https://kotonoha.app)";
 function optimizeImdbPoster(url) {
   const raw = String(url || "").trim();
   if (!raw) return "";
-  // Request a crisp 600px wide portrait poster from Amazon's image CDN
   return raw.replace(/\._V1_.*\.(jpg|jpeg|png|webp)$/i, "._V1_UX600_.$1");
 }
 
@@ -16,7 +15,12 @@ function isMovieSuggestion(item) {
   if (!item?.id || !String(item.id).startsWith("tt")) return false;
   const qid = String(item.qid || item.q || "").toLowerCase();
   if (!qid) return true;
-  if (qid.includes("tvseries") || qid.includes("tvminiseries") || qid.includes("tvepisode") || qid.includes("videogame")) {
+  if (
+    qid.includes("tvseries") ||
+    qid.includes("tvminiseries") ||
+    qid.includes("tvepisode") ||
+    qid.includes("videogame")
+  ) {
     return false;
   }
   return (
@@ -55,9 +59,55 @@ async function searchImdbMovies(query) {
     .filter((item) => item.title);
 }
 
+function parseRuntimeMinutes(value) {
+  if (Number.isFinite(Number(value)) && Number(value) > 0) {
+    return Math.round(Number(value));
+  }
+  const match = String(value || "").match(/(\d+)\s*min/i);
+  return match ? Number(match[1]) : null;
+}
+
+async function fetchCinemetaByImdbId(imdbId) {
+  if (!/^tt\d+$/i.test(String(imdbId || ""))) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`https://v3-cinemeta.strem.io/meta/movie/${encodeURIComponent(imdbId)}.json`, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => null);
+    const meta = json?.meta;
+    if (!meta) return null;
+
+    const directors = Array.isArray(meta.director) ? meta.director.filter(Boolean).join(", ") : String(meta.director || "");
+    const genres = Array.isArray(meta.genres) ? meta.genres.filter(Boolean).slice(0, 4) : [];
+    const cast = Array.isArray(meta.cast) ? meta.cast.filter(Boolean).slice(0, 4).join(", ") : "";
+
+    return {
+      titleEn: String(meta.name || "").trim(),
+      year: Number.isFinite(Number(meta.year)) ? Number(meta.year) : Number.parseInt(String(meta.releaseInfo || ""), 10) || null,
+      posterUrl: String(meta.poster || "").trim(),
+      backdropUrl: String(meta.background || "").trim(),
+      logoUrl: String(meta.logo || "").trim(),
+      descriptionEn: String(meta.description || "").trim(),
+      director: directors,
+      genres,
+      cast,
+      runtimeMinutes: parseRuntimeMinutes(meta.runtime),
+      imdbRating: meta.imdbRating ? String(meta.imdbRating).trim() : "",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchWikidataByImdbId(imdbId) {
   if (!/^tt\d+$/i.test(String(imdbId || ""))) return null;
-  const sparql = `SELECT ?item ?jaTitle ?enTitle ?jaArticle ?enArticle ?runtime
+  const sparql = `SELECT ?item ?jaTitle ?enTitle ?jaArticle ?runtime
     (GROUP_CONCAT(DISTINCT ?directorEn; separator=", ") AS ?directorsEn)
     (GROUP_CONCAT(DISTINCT ?directorJa; separator="・") AS ?directorsJa)
     (GROUP_CONCAT(DISTINCT ?genreEn; separator=", ") AS ?genresEn)
@@ -67,7 +117,6 @@ async function fetchWikidataByImdbId(imdbId) {
       OPTIONAL { ?item rdfs:label ?enTitle FILTER(LANG(?enTitle)="en") }
       OPTIONAL { ?item wdt:P2047 ?runtime . }
       OPTIONAL { ?jaArticle schema:about ?item ; schema:isPartOf <https://ja.wikipedia.org/> . }
-      OPTIONAL { ?enArticle schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> . }
       OPTIONAL {
         ?item wdt:P57 ?director .
         OPTIONAL { ?director rdfs:label ?directorEn FILTER(LANG(?directorEn)="en") }
@@ -78,11 +127,11 @@ async function fetchWikidataByImdbId(imdbId) {
         ?genre rdfs:label ?genreEn FILTER(LANG(?genreEn)="en")
       }
     }
-    GROUP BY ?item ?jaTitle ?enTitle ?jaArticle ?enArticle ?runtime
+    GROUP BY ?item ?jaTitle ?enTitle ?jaArticle ?runtime
     LIMIT 1`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5500);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(
       `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
@@ -102,7 +151,6 @@ async function fetchWikidataByImdbId(imdbId) {
       jaTitle: b.jaTitle?.value || "",
       enTitle: b.enTitle?.value || "",
       jaArticleUrl: b.jaArticle?.value || "",
-      enArticleUrl: b.enArticle?.value || "",
       runtimeMinutes: Number.isFinite(Number(b.runtime?.value)) ? Math.round(Number(b.runtime.value)) : null,
       director: b.directorsEn?.value || "",
       directorJa: b.directorsJa?.value || "",
@@ -119,51 +167,26 @@ async function fetchWikidataByImdbId(imdbId) {
   }
 }
 
-async function fetchWikiSummary(articleUrl, lang) {
-  if (!articleUrl || !articleUrl.includes("/wiki/")) return "";
-  const slug = articleUrl.split("/wiki/")[1];
-  if (!slug) return "";
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
-  try {
-    const res = await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${slug}`, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-      signal: controller.signal,
-    });
-    if (!res.ok) return "";
-    const data = await res.json().catch(() => null);
-    return String(data?.extract || "").trim();
-  } catch {
-    return "";
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function enrichMissingWithOpenRouter({ titleEn, titleJa, year, director, descriptionEn, descriptionJa }) {
+async function generateBilingualPlotSynopsis({ titleEn, titleJa, year, director, descriptionEn }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
-  if (titleJa && descriptionJa && descriptionEn) return null;
 
   const model = process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash";
-  const prompt = `Provide accurate, spoiler-free film metadata as strict JSON for the movie "${titleEn || titleJa}" (${year || "unknown year"}${director ? `, directed by ${director}` : ""}).
-Existing info:
-- titleEn: ${titleEn || ""}
-- titleJa: ${titleJa || ""}
-- descriptionEn: ${descriptionEn ? "(already present)" : "(missing)"}
-- descriptionJa: ${descriptionJa ? "(already present)" : "(missing)"}
+  const prompt = `You are writing Netflix / Filmarks style movie synopses for a film diary app.
+Movie: "${titleEn || titleJa}"${titleJa ? ` (Japanese title: ${titleJa})` : ""} (${year || "unknown year"}${director ? `, dir. ${director}` : ""})
+${descriptionEn ? `English plot reference: ${descriptionEn}` : ""}
 
-Return ONLY valid JSON with keys:
-{
-  "titleJa": "Official Japanese title in Japanese script",
-  "titleEn": "Official English title",
-  "directorJa": "Director name in Japanese if known, else empty string",
-  "descriptionJa": "2-3 natural Japanese sentences describing the film's premise (spoiler-free)",
-  "descriptionEn": "2-3 natural English sentences describing the film's premise (spoiler-free)"
-}`;
+Requirements:
+- "descriptionJa": Write a compelling, natural Japanese あらすじ (3–4 sentences) describing the ACTUAL STORY, main characters, setting, and premise (spoiler-free). DO NOT mention the release date, director name, box office, or awards! Write it like Netflix Japan or Filmarks.
+- "descriptionEn": Write a compelling 2–3 sentence English story synopsis (spoiler-free), purely about the story/characters (no release date or award trivia).
+- "titleJa": Official Japanese title of the film.
+- "titleEn": Official English title of the film.
+- "directorJa": Director's name in Japanese (kanji/katakana) if known, else "".
+
+Return ONLY strict valid JSON with keys: titleJa, titleEn, directorJa, descriptionJa, descriptionEn.`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), 9500);
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -175,7 +198,7 @@ Return ONLY valid JSON with keys:
       },
       body: JSON.stringify({
         model,
-        temperature: 0.2,
+        temperature: 0.3,
         response_format: { type: "json_object" },
         messages: [{ role: "user", content: prompt }],
       }),
@@ -206,35 +229,34 @@ export async function GET(request) {
       const fallbackPoster = optimizeImdbPoster(searchParams.get("posterUrl") || "");
       const fallbackCast = String(searchParams.get("cast") || "").trim();
 
-      const wiki = await fetchWikidataByImdbId(imdbId);
-      const [descriptionJaRaw, descriptionEnRaw] = await Promise.all([
-        wiki?.jaArticleUrl ? fetchWikiSummary(wiki.jaArticleUrl, "ja") : Promise.resolve(""),
-        wiki?.enArticleUrl ? fetchWikiSummary(wiki.enArticleUrl, "en") : Promise.resolve(""),
+      const [cinemeta, wiki] = await Promise.all([
+        fetchCinemetaByImdbId(imdbId),
+        fetchWikidataByImdbId(imdbId),
       ]);
 
+      let titleEn = cinemeta?.titleEn || wiki?.enTitle || fallbackTitle;
       let titleJa = wiki?.jaTitle || "";
-      let titleEn = wiki?.enTitle || fallbackTitle;
-      let director = wiki?.director || "";
+      let director = cinemeta?.director || wiki?.director || "";
       let directorJa = wiki?.directorJa || "";
-      let descriptionJa = descriptionJaRaw;
-      let descriptionEn = descriptionEnRaw;
+      let descriptionEn = cinemeta?.descriptionEn || "";
+      let descriptionJa = "";
+      const year = cinemeta?.year || fallbackYear;
 
-      if (!titleJa || !descriptionJa || !descriptionEn) {
-        const ai = await enrichMissingWithOpenRouter({
-          titleEn,
-          titleJa,
-          year: fallbackYear,
-          director,
-          descriptionEn,
-          descriptionJa,
-        });
-        if (ai) {
-          if (!titleJa && ai.titleJa) titleJa = String(ai.titleJa).trim();
-          if (!titleEn && ai.titleEn) titleEn = String(ai.titleEn).trim();
-          if (!directorJa && ai.directorJa) directorJa = String(ai.directorJa).trim();
-          if (!descriptionJa && ai.descriptionJa) descriptionJa = String(ai.descriptionJa).trim();
-          if (!descriptionEn && ai.descriptionEn) descriptionEn = String(ai.descriptionEn).trim();
-        }
+      // Always generate a real story-focused Japanese あらすじ (never Wikipedia release/award metadata!)
+      const ai = await generateBilingualPlotSynopsis({
+        titleEn,
+        titleJa,
+        year,
+        director,
+        descriptionEn,
+      });
+
+      if (ai) {
+        if (!titleJa && ai.titleJa) titleJa = String(ai.titleJa).trim();
+        if (!titleEn && ai.titleEn) titleEn = String(ai.titleEn).trim();
+        if (!directorJa && ai.directorJa) directorJa = String(ai.directorJa).trim();
+        if (ai.descriptionJa) descriptionJa = String(ai.descriptionJa).trim();
+        if (!descriptionEn && ai.descriptionEn) descriptionEn = String(ai.descriptionEn).trim();
       }
 
       return NextResponse.json({
@@ -244,15 +266,19 @@ export async function GET(request) {
           imdbId,
           titleEn: titleEn || fallbackTitle || titleJa,
           titleJa: titleJa || "",
-          year: fallbackYear,
+          year,
           director,
           directorJa,
-          runtimeMinutes: wiki?.runtimeMinutes || null,
-          genres: Array.isArray(wiki?.genres) ? wiki.genres : [],
-          cast: fallbackCast,
-          posterUrl: fallbackPoster,
+          runtimeMinutes: cinemeta?.runtimeMinutes || wiki?.runtimeMinutes || null,
+          imdbRating: cinemeta?.imdbRating || "",
+          genres: cinemeta?.genres?.length ? cinemeta.genres : wiki?.genres || [],
+          cast: cinemeta?.cast || fallbackCast,
+          posterUrl: fallbackPoster || cinemeta?.posterUrl || "",
+          backdropUrl: cinemeta?.backdropUrl || `https://images.metahub.space/background/medium/${imdbId}/img`,
+          logoUrl: cinemeta?.logoUrl || `https://images.metahub.space/logo/medium/${imdbId}/img`,
           descriptionJa,
           descriptionEn,
+          metadataVersion: 2,
         },
       });
     }

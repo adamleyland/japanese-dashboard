@@ -78,6 +78,8 @@ export default function MovieTracker({
   const [activeMovie, setActiveMovie] = useState(null); // movie being viewed or logged
   const [detailLoading, setDetailLoading] = useState(false);
   const [descLang, setDescLang] = useState("both"); // "both" | "ja" | "en"
+  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
 
   // Editable diary fields inside the modal
   const [draftRating, setDraftRating] = useState(0);
@@ -200,17 +202,83 @@ export default function MovieTracker({
     [haptic],
   );
 
+  const fetchAndEnrichMovie = useCallback(
+    async (baseMovie, { autoPersistIfWatched = false } = {}) => {
+      if (!baseMovie?.imdbId && !baseMovie?.id) return;
+      const imdbId = String(baseMovie.imdbId || baseMovie.id);
+      detailAbortRef.current?.abort();
+      const controller = new AbortController();
+      detailAbortRef.current = controller;
+      setDetailLoading(true);
+
+      try {
+        const params = new URLSearchParams({
+          imdbId,
+          title: baseMovie.titleEn || baseMovie.title || "",
+          year: baseMovie.year ? String(baseMovie.year) : "",
+          posterUrl: baseMovie.posterUrl || "",
+          cast: baseMovie.cast || "",
+        });
+        const res = await fetch(`/api/japanese/movies?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (controller.signal.aborted) return;
+        if (res.ok && data?.movie) {
+          setBackdropFailed(false);
+          setLogoFailed(false);
+          setActiveMovie((prev) =>
+            prev && String(prev.id) === imdbId
+              ? {
+                  ...prev,
+                  ...data.movie,
+                  posterUrl: data.movie.posterUrl || prev.posterUrl,
+                }
+              : prev,
+          );
+          if (autoPersistIfWatched && watchedById.has(imdbId)) {
+            const nextList = movies.map((m) =>
+              String(m.id) === imdbId
+                ? {
+                    ...m,
+                    ...data.movie,
+                    posterUrl: data.movie.posterUrl || m.posterUrl,
+                    updatedAt: Date.now(),
+                  }
+                : m,
+            );
+            onChangeMovies?.(nextList);
+          }
+        }
+      } catch {
+        // Keep existing metadata if enrichment fails
+      } finally {
+        if (!controller.signal.aborted) setDetailLoading(false);
+      }
+    },
+    [movies, onChangeMovies, watchedById],
+  );
+
   const openSavedMovie = useCallback(
     (movie) => {
       haptic?.();
+      setBackdropFailed(false);
+      setLogoFailed(false);
       setActiveMovie(movie);
       setDraftRating(Number(movie.rating || 0));
       setDraftFavorite(Boolean(movie.favorite));
       setDraftWatchedDate(movie.watchedDate || getTodayIso());
       setDraftNotes(movie.notes || "");
-      setDetailLoading(false);
+
+      // Auto-upgrade older entries so they get the Netflix backdrop, title logo, and real Japanese plot synopsis
+      const needsUpgrade = Number(movie.metadataVersion || 0) < 2 || !movie.backdropUrl || !movie.descriptionJa;
+      if (needsUpgrade && (movie.imdbId || movie.id)) {
+        void fetchAndEnrichMovie(movie, { autoPersistIfWatched: true });
+      } else {
+        setDetailLoading(false);
+      }
     },
-    [haptic],
+    [fetchAndEnrichMovie, haptic],
   );
 
   const openSearchResult = useCallback(
@@ -229,10 +297,14 @@ export default function MovieTracker({
         genres: [],
         cast: candidate.cast || "",
         posterUrl: candidate.posterUrl || "",
+        backdropUrl: `https://images.metahub.space/background/medium/${candidate.imdbId}/img`,
+        logoUrl: `https://images.metahub.space/logo/medium/${candidate.imdbId}/img`,
         descriptionJa: "",
         descriptionEn: "",
       };
 
+      setBackdropFailed(false);
+      setLogoFailed(false);
       setSearchOpen(false);
       setActiveMovie(initialMovie);
       setDraftRating(Number(existing?.rating || 0));
@@ -240,48 +312,15 @@ export default function MovieTracker({
       setDraftWatchedDate(existing?.watchedDate || getTodayIso());
       setDraftNotes(existing?.notes || "");
 
-      // If we already have full bilingual metadata saved, no need to refetch
-      if (existing?.titleJa && existing?.descriptionJa && existing?.descriptionEn) {
+      // If we already have v2 metadata saved, no need to refetch
+      if (Number(existing?.metadataVersion || 0) >= 2 && existing?.titleJa && existing?.descriptionJa && existing?.backdropUrl) {
         setDetailLoading(false);
         return;
       }
 
-      detailAbortRef.current?.abort();
-      const controller = new AbortController();
-      detailAbortRef.current = controller;
-      setDetailLoading(true);
-
-      try {
-        const params = new URLSearchParams({
-          imdbId: candidate.imdbId,
-          title: candidate.title || "",
-          year: candidate.year ? String(candidate.year) : "",
-          posterUrl: candidate.posterUrl || "",
-          cast: candidate.cast || "",
-        });
-        const res = await fetch(`/api/japanese/movies?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (controller.signal.aborted) return;
-        if (res.ok && data?.movie) {
-          setActiveMovie((prev) =>
-            prev && prev.id === candidate.imdbId
-              ? {
-                  ...prev,
-                  ...data.movie,
-                  posterUrl: data.movie.posterUrl || prev.posterUrl,
-                }
-              : prev,
-          );
-        }
-      } catch {
-        // Keep basic metadata if enrichment fails
-      } finally {
-        if (!controller.signal.aborted) setDetailLoading(false);
-      }
+      await fetchAndEnrichMovie(initialMovie, { autoPersistIfWatched: Boolean(existing) });
     },
-    [haptic, watchedById],
+    [fetchAndEnrichMovie, haptic, watchedById],
   );
 
   const handleSaveMovie = useCallback(() => {
@@ -694,9 +733,18 @@ export default function MovieTracker({
               onClick={(e) => e.stopPropagation()}
             >
               <div style={{ overflowY: "auto", display: "grid" }}>
-                {/* Cinematic Blurred Poster Hero */}
-                <div className={styles.movieDetailHero}>
-                  {activeMovie.posterUrl && (
+                {/* Netflix-Style Widescreen Hero Backdrop + Title Logo */}
+                <div className={styles.netflixHero}>
+                  {activeMovie.backdropUrl && !backdropFailed ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={activeMovie.backdropUrl}
+                      alt={activeMovie.titleEn || activeMovie.titleJa}
+                      referrerPolicy="no-referrer"
+                      onError={() => setBackdropFailed(true)}
+                      className={styles.netflixBackdropImg}
+                    />
+                  ) : activeMovie.posterUrl ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={activeMovie.posterUrl}
@@ -705,8 +753,8 @@ export default function MovieTracker({
                       referrerPolicy="no-referrer"
                       className={styles.movieDetailBackdropImg}
                     />
-                  )}
-                  <div className={styles.movieDetailHeroScrim} />
+                  ) : null}
+                  <div className={styles.netflixHeroScrim} />
 
                   <button
                     type="button"
@@ -717,10 +765,10 @@ export default function MovieTracker({
                       right: "12px",
                       width: "34px",
                       height: "34px",
-                      background: "rgba(15,23,42,0.65)",
-                      borderColor: "rgba(255,255,255,0.18)",
+                      background: "rgba(10,12,18,0.72)",
+                      borderColor: "rgba(255,255,255,0.22)",
                       color: "#fff",
-                      zIndex: 2,
+                      zIndex: 3,
                     }}
                     onClick={() => setActiveMovie(null)}
                     aria-label="Close movie details"
@@ -728,50 +776,49 @@ export default function MovieTracker({
                     <X size={16} />
                   </button>
 
-                  <div className={styles.movieDetailHeroContent}>
-                    <div className={styles.movieDetailPoster}>
-                      {activeMovie.posterUrl ? (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
-                          src={activeMovie.posterUrl}
-                          alt={activeMovie.titleEn || activeMovie.titleJa}
-                          referrerPolicy="no-referrer"
-                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                        />
-                      ) : (
-                        <div className={styles.moviePosterFallback}>
-                          <Film size={24} />
-                        </div>
-                      )}
-                    </div>
+                  <div className={styles.netflixHeroOverlay}>
+                    {activeMovie.logoUrl && !logoFailed ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={activeMovie.logoUrl}
+                        alt={activeMovie.titleEn || activeMovie.titleJa}
+                        referrerPolicy="no-referrer"
+                        onError={() => setLogoFailed(true)}
+                        className={styles.netflixTitleLogo}
+                      />
+                    ) : (
+                      <h2 className={styles.netflixFallbackTitle}>
+                        {activeMovie.titleEn || activeMovie.titleJa}
+                      </h2>
+                    )}
 
-                    <div style={{ minWidth: 0, display: "grid", gap: "4px", alignContent: "end", color: "#fff" }}>
+                    <div style={{ display: "grid", gap: "5px" }}>
                       {activeMovie.titleJa ? (
-                        <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 900, lineHeight: 1.25 }}>
+                        <div className={styles.netflixJaSubtitle}>
                           {activeMovie.titleJa}
-                        </h2>
+                          {activeMovie.titleEn && !logoFailed ? (
+                            <span style={{ opacity: 0.72, fontWeight: 600, fontSize: "12.5px", marginLeft: "8px" }}>
+                              {activeMovie.titleEn}
+                            </span>
+                          ) : null}
+                        </div>
                       ) : null}
-                      <div
-                        style={{
-                          fontSize: activeMovie.titleJa ? "14px" : "20px",
-                          fontWeight: activeMovie.titleJa ? 700 : 900,
-                          opacity: activeMovie.titleJa ? 0.88 : 1,
-                          lineHeight: 1.3,
-                        }}
-                      >
-                        {activeMovie.titleEn}
-                      </div>
 
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", fontSize: "12px", opacity: 0.85, marginTop: "2px" }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", fontSize: "12px", color: "rgba(255,255,255,0.88)", fontWeight: 700 }}>
                         {activeMovie.year ? <span>{activeMovie.year}</span> : null}
                         {activeMovie.runtimeMinutes ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
                             <Clock size={11} /> {activeMovie.runtimeMinutes}m
                           </span>
                         ) : null}
+                        {activeMovie.imdbRating ? (
+                          <span style={{ color: "#fbbf24", display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                            ★ {activeMovie.imdbRating}
+                          </span>
+                        ) : null}
                         {(activeMovie.directorJa || activeMovie.director) ? (
-                          <span>
-                            Dir. {activeMovie.directorJa && activeMovie.director
+                          <span style={{ opacity: 0.9 }}>
+                            {activeMovie.directorJa && activeMovie.director
                               ? `${activeMovie.directorJa} (${activeMovie.director})`
                               : activeMovie.directorJa || activeMovie.director}
                           </span>
@@ -779,8 +826,8 @@ export default function MovieTracker({
                       </div>
 
                       {Array.isArray(activeMovie.genres) && activeMovie.genres.length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", marginTop: "4px" }}>
-                          {activeMovie.genres.slice(0, 3).map((g) => (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", marginTop: "2px" }}>
+                          {activeMovie.genres.slice(0, 4).map((g) => (
                             <span
                               key={g}
                               style={{
@@ -788,7 +835,8 @@ export default function MovieTracker({
                                 fontWeight: 700,
                                 padding: "2px 8px",
                                 borderRadius: "999px",
-                                background: "rgba(255,255,255,0.16)",
+                                background: "rgba(255,255,255,0.14)",
+                                backdropFilter: "blur(6px)",
                                 color: "#fff",
                               }}
                             >
