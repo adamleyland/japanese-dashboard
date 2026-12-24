@@ -28,15 +28,15 @@ import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
 
-const MOVIE_DETAIL_CACHE_KEY = "kotonoha_movie_detail_cache_v3";
+const MOVIE_DETAIL_CACHE_KEY = "kotonoha_movie_detail_cache_v4";
 const MOVIE_DETAIL_CACHE_MAX = 150;
-const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v2";
+const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v3";
 
 function readClientMovieCache(imdbId) {
   if (!imdbId) return null;
   const cache = readLocalJson(MOVIE_DETAIL_CACHE_KEY, {});
   const entry = cache && typeof cache === "object" ? cache[String(imdbId)] : null;
-  return entry && Number(entry.metadataVersion || 0) >= 3 && entry.descriptionJa ? entry : null;
+  return entry && Number(entry.metadataVersion || 0) >= 4 && entry.descriptionJa ? entry : null;
 }
 
 function writeClientMovieCache(movie) {
@@ -441,6 +441,7 @@ export default function MovieTracker({
       try {
         const params = new URLSearchParams({
           imdbId,
+          v: "4",
           title: baseMovie.titleEn || baseMovie.title || "",
           year: baseMovie.year ? String(baseMovie.year) : "",
           posterUrl: baseMovie.posterUrl || "",
@@ -494,7 +495,7 @@ export default function MovieTracker({
       (m) =>
         m?.id &&
         !prewarmAttemptedRef.current.has(String(m.id)) &&
-        (Number(m.metadataVersion || 0) < 3 || !m.backdropUrl || !m.descriptionJa),
+        (Number(m.metadataVersion || 0) < 4 || !m.backdropUrl || !m.descriptionJa),
     );
     if (!stale) return undefined;
 
@@ -515,6 +516,7 @@ export default function MovieTracker({
 
     const params = new URLSearchParams({
       imdbId,
+      v: "4",
       title: stale.titleEn || "",
       year: stale.year ? String(stale.year) : "",
       posterUrl: stale.posterUrl || "",
@@ -560,7 +562,7 @@ export default function MovieTracker({
       setDraftWatchedDate(movie.watchedDate || getTodayIso());
       setDraftNotes(movie.notes || "");
 
-      const needsUpgrade = Number(movie.metadataVersion || 0) < 3 || !movie.backdropUrl || !movie.descriptionJa;
+      const needsUpgrade = Number(movie.metadataVersion || 0) < 4 || !movie.backdropUrl || !movie.descriptionJa;
       if (needsUpgrade && (movie.imdbId || movie.id)) {
         void fetchAndEnrichMovie(movie, { autoPersistIfSaved: true });
       } else {
@@ -604,7 +606,7 @@ export default function MovieTracker({
       setDraftWatchedDate(existing?.watchedDate || getTodayIso());
       setDraftNotes(existing?.notes || "");
 
-      if (Number(existing?.metadataVersion || 0) >= 3 && existing?.titleJa && existing?.descriptionJa && existing?.backdropUrl) {
+      if (Number(existing?.metadataVersion || 0) >= 4 && existing?.titleJa && existing?.descriptionJa && existing?.backdropUrl) {
         setDetailLoading(false);
         return;
       }
