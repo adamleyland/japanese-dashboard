@@ -90,33 +90,47 @@ function parseRuntimeMinutes(value) {
   return match ? Number(match[1]) : null;
 }
 
-async function fetchTmdbJapaneseLogo(imdbId) {
+async function fetchTmdbJapaneseMedia(imdbId) {
   const apiKey = process.env.TMDB_API_KEY;
-  if (!apiKey || !/^tt\d+$/i.test(String(imdbId || ""))) return "";
+  if (!apiKey || !/^tt\d+$/i.test(String(imdbId || ""))) {
+    return { logoUrlJa: "", posterUrlJa: "", backdropUrlTmdb: "" };
+  }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const findRes = await fetch(
       `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${encodeURIComponent(apiKey)}&external_source=imdb_id`,
       { signal: controller.signal },
     );
-    if (!findRes.ok) return "";
+    if (!findRes.ok) return { logoUrlJa: "", posterUrlJa: "", backdropUrlTmdb: "" };
     const findData = await findRes.json().catch(() => null);
-    const tmdbId = findData?.movie_results?.[0]?.id;
-    if (!tmdbId) return "";
+    const match = findData?.movie_results?.[0];
+    const tmdbId = match?.id;
+    if (!tmdbId) return { logoUrlJa: "", posterUrlJa: "", backdropUrlTmdb: "" };
 
     const imgRes = await fetch(
-      `https://api.themoviedb.org/3/movie/${tmdbId}/images?api_key=${encodeURIComponent(apiKey)}&include_image_language=ja`,
+      `https://api.themoviedb.org/3/movie/${tmdbId}/images?api_key=${encodeURIComponent(apiKey)}&include_image_language=ja,null`,
       { signal: controller.signal },
     );
-    if (!imgRes.ok) return "";
-    const imgData = await imgRes.json().catch(() => null);
+    const imgData = imgRes.ok ? await imgRes.json().catch(() => null) : null;
     const jaLogo = Array.isArray(imgData?.logos)
       ? imgData.logos.find((l) => l?.iso_639_1 === "ja" && l?.file_path)
       : null;
-    return jaLogo?.file_path ? `https://image.tmdb.org/t/p/w500${jaLogo.file_path}` : "";
+    const jaPoster = Array.isArray(imgData?.posters)
+      ? imgData.posters.find((p) => p?.iso_639_1 === "ja" && p?.file_path)
+      : null;
+    const backdropPath =
+      (Array.isArray(imgData?.backdrops) ? imgData.backdrops.find((b) => b?.file_path)?.file_path : null) ||
+      match?.backdrop_path ||
+      "";
+
+    return {
+      logoUrlJa: jaLogo?.file_path ? `https://image.tmdb.org/t/p/w500${jaLogo.file_path}` : "",
+      posterUrlJa: jaPoster?.file_path ? `https://image.tmdb.org/t/p/w500${jaPoster.file_path}` : "",
+      backdropUrlTmdb: backdropPath ? `https://image.tmdb.org/t/p/w1280${backdropPath}` : "",
+    };
   } catch {
-    return "";
+    return { logoUrlJa: "", posterUrlJa: "", backdropUrlTmdb: "" };
   } finally {
     clearTimeout(timer);
   }
@@ -307,10 +321,10 @@ export async function GET(request) {
       let task = inflightDetailRequests.get(imdbId);
       if (!task) {
         task = (async () => {
-          const [cinemeta, wiki, logoUrlJa] = await Promise.all([
+          const [cinemeta, wiki, tmdbJa] = await Promise.all([
             fetchCinemetaByImdbId(imdbId),
             fetchWikidataByImdbId(imdbId),
-            fetchTmdbJapaneseLogo(imdbId),
+            fetchTmdbJapaneseMedia(imdbId),
           ]);
 
           let titleEn = cinemeta?.titleEn || wiki?.enTitle || fallbackTitle;
@@ -349,13 +363,13 @@ export async function GET(request) {
             imdbRating: cinemeta?.imdbRating || "",
             genres: cinemeta?.genres?.length ? cinemeta.genres : wiki?.genres || [],
             cast: cinemeta?.cast || fallbackCast,
-            posterUrl: fallbackPoster || cinemeta?.posterUrl || "",
-            backdropUrl: cinemeta?.backdropUrl || `https://images.metahub.space/background/medium/${imdbId}/img`,
+            posterUrl: tmdbJa?.posterUrlJa || fallbackPoster || cinemeta?.posterUrl || "",
+            backdropUrl: tmdbJa?.backdropUrlTmdb || cinemeta?.backdropUrl || `https://images.metahub.space/background/medium/${imdbId}/img`,
             logoUrl: cinemeta?.logoUrl || `https://images.metahub.space/logo/medium/${imdbId}/img`,
-            logoUrlJa: logoUrlJa || "",
+            logoUrlJa: tmdbJa?.logoUrlJa || "",
             descriptionJa,
             descriptionEn,
-            metadataVersion: 2,
+            metadataVersion: 3,
           };
 
           writeServerDetailCache(imdbId, movie);

@@ -1681,6 +1681,25 @@
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
 }
 
+.netflixJaSubtitle {
+  font-size: 18px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.25;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.88);
+}
+
+.netflixEnInline {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.68);
+  letter-spacing: 0.01em;
+}
+
 .netflixMetaLine {
   display: flex;
   flex-wrap: wrap;

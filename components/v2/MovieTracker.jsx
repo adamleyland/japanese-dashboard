@@ -28,15 +28,15 @@ import { readLocalJson, writeLocalJson } from "@/lib/kotonohaSrs";
 import { TappableText } from "./TappableText";
 import styles from "./Kotonoha.module.css";
 
-const MOVIE_DETAIL_CACHE_KEY = "kotonoha_movie_detail_cache_v2";
+const MOVIE_DETAIL_CACHE_KEY = "kotonoha_movie_detail_cache_v3";
 const MOVIE_DETAIL_CACHE_MAX = 150;
-const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v1";
+const MOVIE_RECS_CACHE_KEY = "kotonoha_movie_recs_v2";
 
 function readClientMovieCache(imdbId) {
   if (!imdbId) return null;
   const cache = readLocalJson(MOVIE_DETAIL_CACHE_KEY, {});
   const entry = cache && typeof cache === "object" ? cache[String(imdbId)] : null;
-  return entry && Number(entry.metadataVersion || 0) >= 2 && entry.descriptionJa ? entry : null;
+  return entry && Number(entry.metadataVersion || 0) >= 3 && entry.descriptionJa ? entry : null;
 }
 
 function writeClientMovieCache(movie) {
@@ -494,7 +494,7 @@ export default function MovieTracker({
       (m) =>
         m?.id &&
         !prewarmAttemptedRef.current.has(String(m.id)) &&
-        (Number(m.metadataVersion || 0) < 2 || !m.backdropUrl || !m.descriptionJa),
+        (Number(m.metadataVersion || 0) < 3 || !m.backdropUrl || !m.descriptionJa),
     );
     if (!stale) return undefined;
 
@@ -560,7 +560,7 @@ export default function MovieTracker({
       setDraftWatchedDate(movie.watchedDate || getTodayIso());
       setDraftNotes(movie.notes || "");
 
-      const needsUpgrade = Number(movie.metadataVersion || 0) < 2 || !movie.backdropUrl || !movie.descriptionJa;
+      const needsUpgrade = Number(movie.metadataVersion || 0) < 3 || !movie.backdropUrl || !movie.descriptionJa;
       if (needsUpgrade && (movie.imdbId || movie.id)) {
         void fetchAndEnrichMovie(movie, { autoPersistIfSaved: true });
       } else {
@@ -604,7 +604,7 @@ export default function MovieTracker({
       setDraftWatchedDate(existing?.watchedDate || getTodayIso());
       setDraftNotes(existing?.notes || "");
 
-      if (Number(existing?.metadataVersion || 0) >= 2 && existing?.titleJa && existing?.descriptionJa && existing?.backdropUrl) {
+      if (Number(existing?.metadataVersion || 0) >= 3 && existing?.titleJa && existing?.descriptionJa && existing?.backdropUrl) {
         setDetailLoading(false);
         return;
       }
@@ -900,10 +900,10 @@ export default function MovieTracker({
                             </span>
                           ) : null}
 
-                          {hero.logoUrlJa && !heroLogoFailed[hero.id] ? (
+                          {(hero.logoUrlJa || hero.logoUrl) && !heroLogoFailed[hero.id] ? (
                             /* eslint-disable-next-line @next/next/no-img-element */
                             <img
-                              src={hero.logoUrlJa}
+                              src={hero.logoUrlJa || hero.logoUrl}
                               alt={hero.titleJa || hero.titleEn}
                               referrerPolicy="no-referrer"
                               onError={() => setHeroLogoFailed((p) => ({ ...p, [hero.id]: true }))}
@@ -913,8 +913,13 @@ export default function MovieTracker({
                             <h2 className={styles.netflixJaHeroTitle}>{hero.titleJa || hero.titleEn}</h2>
                           )}
 
-                          {hero.titleEn && hero.titleJa && hero.titleEn !== hero.titleJa ? (
-                            <div className={styles.netflixEnSubtitle}>{hero.titleEn}</div>
+                          {hero.titleJa ? (
+                            <div className={styles.netflixJaSubtitle}>
+                              {hero.titleJa}
+                              {hero.titleEn && hero.titleEn !== hero.titleJa ? (
+                                <span className={styles.netflixEnInline}>{hero.titleEn}</span>
+                              ) : null}
+                            </div>
                           ) : null}
 
                           <div className={styles.netflixMetaLine}>
@@ -1406,10 +1411,10 @@ export default function MovieTracker({
                 </button>
 
                 <div className={styles.netflixHeroOverlay}>
-                  {activeMovie.logoUrlJa && !logoFailed ? (
+                  {(activeMovie.logoUrlJa || activeMovie.logoUrl) && !logoFailed ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={activeMovie.logoUrlJa}
+                      src={activeMovie.logoUrlJa || activeMovie.logoUrl}
                       alt={activeMovie.titleJa || activeMovie.titleEn}
                       referrerPolicy="no-referrer"
                       onError={() => setLogoFailed(true)}
@@ -1421,8 +1426,13 @@ export default function MovieTracker({
                     </h2>
                   )}
 
-                  {activeMovie.titleEn && activeMovie.titleJa && activeMovie.titleEn !== activeMovie.titleJa ? (
-                    <div className={styles.netflixEnSubtitle}>{activeMovie.titleEn}</div>
+                  {activeMovie.titleJa ? (
+                    <div className={styles.netflixJaSubtitle}>
+                      {activeMovie.titleJa}
+                      {activeMovie.titleEn && activeMovie.titleEn !== activeMovie.titleJa ? (
+                        <span className={styles.netflixEnInline}>{activeMovie.titleEn}</span>
+                      ) : null}
+                    </div>
                   ) : null}
 
                   <div className={styles.netflixMetaLine}>
