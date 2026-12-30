@@ -218,6 +218,7 @@ export default function WatchTab({
   const [playerReady, setPlayerReady] = useState(false);
   const [playerActivated, setPlayerActivated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [manualTimerRunning, setManualTimerRunning] = useState(false);
   const [thumbFallback, setThumbFallback] = useState(false);
   const initialCircuitSec =
     circuitMode && persistedListenProgress?.date && (!todayDayKey || persistedListenProgress.date === todayDayKey)
@@ -225,6 +226,8 @@ export default function WatchTab({
       : 0;
   const [stopwatchSec, setStopwatchSec] = useState(initialCircuitSec);
   const stopwatchSecRef = useRef(initialCircuitSec);
+  const timerAnchorMsRef = useRef(0);
+  const timerAnchorSecRef = useRef(initialCircuitSec);
   const lastCloudSyncedSecRef = useRef(initialCircuitSec);
   const localResetAtRef = useRef(
     circuitMode && persistedListenProgress?.date && (!todayDayKey || persistedListenProgress.date === todayDayKey)
@@ -474,14 +477,25 @@ export default function WatchTab({
     }
   }, []);
 
-  // Auto-increment immersion stopwatch while playing (with persistent mid-session sync in circuit mode only)
+  const isTimerActive = isPlaying || manualTimerRunning;
+
+  // Auto-increment immersion stopwatch while YouTube OR manual audiobook timer is running
+  // Uses wall-clock delta so backgrounding the browser/phone for an external audiobook stays 100% accurate!
   useEffect(() => {
-    if (!isPlaying) {
+    if (!isTimerActive) {
+      timerAnchorMsRef.current = 0;
       flushCircuitListenToCloud();
       return undefined;
     }
-    const interval = window.setInterval(() => {
-      const nextSec = stopwatchSecRef.current + 1;
+
+    timerAnchorMsRef.current = Date.now();
+    timerAnchorSecRef.current = stopwatchSecRef.current;
+
+    const syncElapsed = () => {
+      if (!timerAnchorMsRef.current) return;
+      const elapsedSinceAnchor = Math.max(0, Math.floor((Date.now() - timerAnchorMsRef.current) / 1000));
+      const nextSec = timerAnchorSecRef.current + elapsedSinceAnchor;
+      if (nextSec <= stopwatchSecRef.current) return;
       stopwatchSecRef.current = nextSec;
       setStopwatchSec(nextSec);
       if (circuitModeRef.current && onPersistRef.current) {
@@ -491,9 +505,23 @@ export default function WatchTab({
         }
         onPersistRef.current({ seconds: nextSec, isReset: false, syncCloud: shouldSyncCloud });
       }
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [flushCircuitListenToCloud, isPlaying]);
+    };
+
+    const interval = window.setInterval(syncElapsed, 1000);
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        syncElapsed();
+      }
+    };
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", syncElapsed);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", syncElapsed);
+    };
+  }, [flushCircuitListenToCloud, isTimerActive]);
 
   // Persist mid-session circuit listening time when switching tabs, backgrounding mobile, or unmounting
   useEffect(() => {
@@ -572,7 +600,24 @@ export default function WatchTab({
     }
   }, [generateYoutubeQueue, onNotify, queue, refreshing]);
 
+  const handleToggleManualTimer = useCallback(() => {
+    hapticTap();
+    if (isTimerActive) {
+      setManualTimerRunning(false);
+      if (isPlaying && readyRef.current && playerRef.current) {
+        try {
+          playerRef.current.pauseVideo?.();
+        } catch {}
+      }
+    } else {
+      setManualTimerRunning(true);
+    }
+  }, [isPlaying, isTimerActive]);
+
   const handleResetStopwatch = useCallback(() => {
+    setManualTimerRunning(false);
+    timerAnchorMsRef.current = 0;
+    timerAnchorSecRef.current = 0;
     stopwatchSecRef.current = 0;
     lastCloudSyncedSecRef.current = 0;
     setStopwatchSec(0);
@@ -584,6 +629,9 @@ export default function WatchTab({
 
   const handleBank = useCallback(
     (advanceAfter = false) => {
+      setManualTimerRunning(false);
+      timerAnchorMsRef.current = 0;
+      timerAnchorSecRef.current = 0;
       if (stopwatchSec >= 10) {
         hapticBank();
         onBankListeningSeconds?.(stopwatchSec);
@@ -785,7 +833,7 @@ export default function WatchTab({
           </div>
         ) : null}
 
-        {/* Live Immersion Stopwatch Bar (clean tick only, no extra labels) */}
+        {/* Live Immersion Stopwatch Bar (Play/Pause works standalone for audiobooks/external audio!) */}
         <div
           style={{
             marginTop: "14px",
@@ -804,7 +852,7 @@ export default function WatchTab({
                 width: "8px",
                 height: "8px",
                 borderRadius: "999px",
-                background: isPlaying ? "var(--k-emerald)" : "var(--k-text-muted)",
+                background: isTimerActive ? "var(--k-emerald)" : "var(--k-text-muted)",
               }}
             />
             <span style={{ fontSize: "16px", fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
@@ -812,6 +860,21 @@ export default function WatchTab({
             </span>
           </div>
           <div style={{ display: "flex", gap: "6px" }}>
+            <button
+              type="button"
+              className={isTimerActive ? styles.secondaryBtn : styles.primaryBtn}
+              style={{
+                width: "36px",
+                height: "36px",
+                padding: 0,
+                borderRadius: "11px",
+              }}
+              onClick={handleToggleManualTimer}
+              aria-label={isTimerActive ? "Pause timer" : "Start timer"}
+              title={isTimerActive ? "Pause timer" : "Start timer (works for audiobooks & external audio)"}
+            >
+              {isTimerActive ? <Pause size={15} /> : <Play size={15} />}
+            </button>
             <button
               type="button"
               className={styles.iconBtn}
