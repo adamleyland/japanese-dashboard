@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Check,
   Film,
+  Heart,
   ListVideo,
   Pause,
   Play,
@@ -179,6 +180,8 @@ export default function WatchTab({
     generateYoutubeQueue,
     forceReconnectYoutube,
     toggleChannelEnabled,
+    likedVideoIdSet,
+    togglePreferredVideo,
   } = useYoutubeSession();
 
   const queue = useMemo(() => {
@@ -193,13 +196,17 @@ export default function WatchTab({
     return idx >= 0 ? idx : 0;
   }, [queue, selectedVideo?.id, selectedVideoId]);
 
-  const currentVideo = selectedVideo?.id
-    ? selectedVideo
-    : queue[currentIndex] || queue[0] || {
-        id: DEFAULT_VIDEO_ID,
-        title: "Listening Queue",
-        channel: "YouTube",
-      };
+  const currentVideo = useMemo(
+    () =>
+      selectedVideo?.id
+        ? selectedVideo
+        : queue[currentIndex] || queue[0] || {
+            id: DEFAULT_VIDEO_ID,
+            title: "Listening Queue",
+            channel: "YouTube",
+          },
+    [currentIndex, queue, selectedVideo],
+  );
 
   const hostRef = useRef(null);
   const playerRef = useRef(null);
@@ -600,6 +607,18 @@ export default function WatchTab({
     }
   }, [generateYoutubeQueue, onNotify, queue, refreshing]);
 
+  const isCurrentVideoLiked = Boolean(currentVideo?.id && likedVideoIdSet?.has(currentVideo.id));
+
+  const handleToggleLike = useCallback(
+    (video = currentVideo) => {
+      if (!video?.id || !togglePreferredVideo) return;
+      hapticTap();
+      const result = togglePreferredVideo(video);
+      onNotify?.(result?.liked ? "Liked · slightly boosted in future queues" : "Like removed");
+    },
+    [currentVideo, onNotify, togglePreferredVideo],
+  );
+
   const handleToggleManualTimer = useCallback(() => {
     hapticTap();
     if (isTimerActive) {
@@ -806,6 +825,20 @@ export default function WatchTab({
           </button>
           <button
             type="button"
+            className={`${styles.watchBtn} ${isCurrentVideoLiked ? styles.watchBtnLiked : ""}`}
+            onClick={() => handleToggleLike(currentVideo)}
+            aria-label={isCurrentVideoLiked ? "Remove like" : "Like video"}
+            aria-pressed={isCurrentVideoLiked}
+            title={
+              isCurrentVideoLiked
+                ? "Liked — slightly boosted in future queues"
+                : "Like to see this video and channel slightly more often"
+            }
+          >
+            <Heart size={17} fill={isCurrentVideoLiked ? "currentColor" : "none"} />
+          </button>
+          <button
+            type="button"
             className={styles.watchBtn}
             onClick={handleRefreshQueue}
             disabled={refreshing}
@@ -995,29 +1028,52 @@ export default function WatchTab({
                 <div className={styles.list}>
                   {queue.map((video) => {
                     const active = video.id === currentVideo.id;
+                    const liked = Boolean(video.id && likedVideoIdSet?.has(video.id));
                     return (
-                      <button
+                      <div
                         key={video.id}
-                        type="button"
                         className={styles.listRow}
                         style={active ? { borderColor: "var(--k-accent)", background: "var(--k-accent-soft)" } : undefined}
-                        onClick={() => {
-                          loadedIdRef.current = video.id;
-                          setSelectedVideoId(video.id);
-                          playerRef.current?.loadVideoById?.(video.id);
-                          setSheet(null);
-                        }}
                       >
-                        <div style={{ minWidth: 0 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadedIdRef.current = video.id;
+                            setSelectedVideoId(video.id);
+                            playerRef.current?.loadVideoById?.(video.id);
+                            setSheet(null);
+                          }}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            border: "none",
+                            background: "transparent",
+                            padding: 0,
+                            textAlign: "left",
+                            color: "inherit",
+                            cursor: "pointer",
+                          }}
+                        >
                           <div style={{ fontSize: "13px", fontWeight: 700, lineHeight: 1.35 }}>{video.title}</div>
                           <div className={styles.cardSub}>
                             {video.channel}
                             {formatPublishedAge(video.published) ? ` · ${formatPublishedAge(video.published)}` : ""}
                             {video.duration ? ` · ${video.duration}` : ""}
                           </div>
+                        </button>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                          {active ? <span className={`${styles.badge} ${styles.badgeAccent}`}>Now</span> : null}
+                          <button
+                            type="button"
+                            className={`${styles.queueLikeBtn} ${liked ? styles.queueLikeBtnActive : ""}`}
+                            onClick={() => handleToggleLike(video)}
+                            aria-label={liked ? `Remove like for ${video.title}` : `Like ${video.title}`}
+                            aria-pressed={liked}
+                          >
+                            <Heart size={15} fill={liked ? "currentColor" : "none"} />
+                          </button>
                         </div>
-                        {active ? <span className={`${styles.badge} ${styles.badgeAccent}`}>Now</span> : null}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>

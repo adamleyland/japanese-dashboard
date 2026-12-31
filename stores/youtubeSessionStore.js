@@ -37,6 +37,13 @@ import {
   fetchExcludedYoutubeChannels,
   removeExcludedYoutubeChannel,
 } from "@/lib/exclusions";
+import {
+  fetchPreferredYoutubeVideos,
+  normalizePreferredYoutubeVideos,
+  removePreferredYoutubeVideo,
+  upsertPreferredYoutubeVideo,
+  upsertPreferredYoutubeVideos,
+} from "@/lib/youtubePreferences";
 import { logYoutubeApiCall, logYoutubeBootstrap } from "@/lib/youtubeDiagnostics";
 
 const YOUTUBE_SESSION_STORAGE_KEY = "jp_dashboard_youtube_session_v2";
@@ -48,6 +55,9 @@ const DISCOVER_CACHE_STORAGE_KEY = "jp_youtube_discover_cache_v1";
 const DISCOVER_QUOTA_COOLDOWN_STORAGE_KEY = "jp_youtube_discover_quota_cooldown_v1";
 const YOUTUBE_WORKSPACE_RESUME_STORAGE_KEY = "jp_youtube_workspace_resume_v1";
 const YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY = "jp_youtube_recent_video_ids_v1";
+const YOUTUBE_PREFERRED_VIDEOS_STORAGE_KEY = "jp_youtube_preferred_videos_v1";
+const YOUTUBE_PREFERRED_VIDEOS_MIGRATED_STORAGE_KEY = "jp_youtube_preferred_videos_migrated_v1";
+const YOUTUBE_PREFERRED_VIDEOS_LIMIT = 120;
 const YOUTUBE_RECENT_HISTORY_MAX = 250;
 const YOUTUBE_RECENT_QUERY_LIMIT = 200;
 const ACCOUNT_DATA_TTL_MS = 5 * 60 * 1000;
@@ -143,6 +153,46 @@ function rememberRecentYoutubeVideoIds(videoIds = []) {
     writeJsonStorage(YOUTUBE_RECENT_VIDEO_HISTORY_STORAGE_KEY, merged);
   } catch {}
   return merged;
+}
+
+function readPreferredYoutubeVideosFromStorage() {
+  if (typeof window === "undefined") return [];
+  try {
+    return normalizePreferredYoutubeVideos(
+      JSON.parse(window.localStorage.getItem(YOUTUBE_PREFERRED_VIDEOS_STORAGE_KEY) || "[]"),
+    ).slice(0, YOUTUBE_PREFERRED_VIDEOS_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+function writePreferredYoutubeVideosToStorage(preferredVideos) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      YOUTUBE_PREFERRED_VIDEOS_STORAGE_KEY,
+      JSON.stringify(
+        normalizePreferredYoutubeVideos(preferredVideos).slice(0, YOUTUBE_PREFERRED_VIDEOS_LIMIT),
+      ),
+    );
+  } catch {}
+}
+
+function getPreferredYoutubeMigrationKey(userId = "") {
+  return userId
+    ? `${YOUTUBE_PREFERRED_VIDEOS_MIGRATED_STORAGE_KEY}:${userId}`
+    : YOUTUBE_PREFERRED_VIDEOS_MIGRATED_STORAGE_KEY;
+}
+
+function buildPreferredQueueHints(preferredVideos = []) {
+  const normalized = normalizePreferredYoutubeVideos(preferredVideos).slice(
+    0,
+    YOUTUBE_PREFERRED_VIDEOS_LIMIT,
+  );
+  return {
+    preferredVideoIds: normalized.map((video) => video.id),
+    preferredChannelIds: normalized.map((video) => video.channelId).filter(Boolean),
+  };
 }
 
 function removeStorageKey(storageKey) {
@@ -687,8 +737,11 @@ export function YoutubeSessionProvider({ children }) {
   const [authUserId, setAuthUserId] = useState("");
   const [authResolved, setAuthResolved] = useState(false);
   const [googleIdentityLinked, setGoogleIdentityLinked] = useState(false);
+  const [preferredYoutubeVideos, setPreferredYoutubeVideos] = useState([]);
   const [state, setState] = useState(createDefaultState);
   const stateRef = useRef(state);
+  const preferredVideosRef = useRef(preferredYoutubeVideos);
+  const preferredSyncRequestRef = useRef(0);
   const autoBootstrapKeyRef = useRef("");
   const connectPromiseRef = useRef(null);
   const reconnectPromiseRef = useRef(null);
@@ -699,6 +752,121 @@ export function YoutubeSessionProvider({ children }) {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  useEffect(() => {
+    preferredVideosRef.current = preferredYoutubeVideos;
+  }, [preferredYoutubeVideos]);
+
+  useEffect(() => {
+    setPreferredYoutubeVideos(readPreferredYoutubeVideosFromStorage());
+  }, []);
+
+  useEffect(() => {
+    if (!authResolved) return undefined;
+
+    const requestId = ++preferredSyncRequestRef.current;
+    let isActive = true;
+    const localPreferences = readPreferredYoutubeVideosFromStorage();
+
+    if (!authUserId) {
+      setPreferredYoutubeVideos(localPreferences);
+      return undefined;
+    }
+
+    const hydratePreferredVideos = async () => {
+      try {
+        const remotePreferences = await fetchPreferredYoutubeVideos(authUserId);
+        if (!isActive || requestId !== preferredSyncRequestRef.current) return;
+
+        const migrationKey = getPreferredYoutubeMigrationKey(authUserId);
+        const alreadyMigrated =
+          typeof window !== "undefined" && window.localStorage.getItem(migrationKey) === "true";
+
+        let nextPreferences = remotePreferences;
+        if (localPreferences.length > 0 && !alreadyMigrated) {
+          nextPreferences = normalizePreferredYoutubeVideos([
+            ...localPreferences,
+            ...remotePreferences,
+          ]).slice(0, YOUTUBE_PREFERRED_VIDEOS_LIMIT);
+          await upsertPreferredYoutubeVideos(authUserId, nextPreferences);
+          if (!isActive || requestId !== preferredSyncRequestRef.current) return;
+        }
+
+        try {
+          window.localStorage.setItem(migrationKey, "true");
+        } catch {}
+        setPreferredYoutubeVideos(nextPreferences);
+        writePreferredYoutubeVideosToStorage(nextPreferences);
+      } catch (error) {
+        console.warn("[YouTube Queue] Failed to load preferred videos from Supabase", {
+          userId: authUserId,
+          errorMessage: error?.message || String(error || ""),
+        });
+        if (isActive && requestId === preferredSyncRequestRef.current) {
+          setPreferredYoutubeVideos(localPreferences);
+        }
+      }
+    };
+
+    void hydratePreferredVideos();
+
+    return () => {
+      isActive = false;
+    };
+  }, [authResolved, authUserId]);
+
+  const likedVideoIdSet = useMemo(
+    () => new Set(preferredYoutubeVideos.map((video) => video.id)),
+    [preferredYoutubeVideos],
+  );
+
+  const togglePreferredVideo = useCallback(
+    (video) => {
+      const videoId = String(video?.id || "").trim();
+      if (!videoId) return { liked: false };
+
+      const current = preferredVideosRef.current;
+      const alreadyLiked = current.some((item) => item.id === videoId);
+      const nextEntry = {
+        id: videoId,
+        channelId: String(video?.channelId || "").trim(),
+        title: String(video?.title || "").trim(),
+        channel: String(video?.channel || "").trim(),
+        likedAt: Date.now(),
+      };
+      const nextPreferences = alreadyLiked
+        ? current.filter((item) => item.id !== videoId)
+        : normalizePreferredYoutubeVideos([nextEntry, ...current]).slice(
+            0,
+            YOUTUBE_PREFERRED_VIDEOS_LIMIT,
+          );
+
+      preferredVideosRef.current = nextPreferences;
+      setPreferredYoutubeVideos(nextPreferences);
+      writePreferredYoutubeVideosToStorage(nextPreferences);
+
+      if (authResolved && authUserId) {
+        void (async () => {
+          try {
+            if (alreadyLiked) {
+              await removePreferredYoutubeVideo(authUserId, videoId);
+            } else {
+              await upsertPreferredYoutubeVideo(authUserId, nextEntry);
+            }
+          } catch (error) {
+            console.warn("[YouTube Queue] Failed to sync preferred video to Supabase", {
+              videoId,
+              action: alreadyLiked ? "remove" : "upsert",
+              errorMessage: error?.message || String(error || ""),
+            });
+          }
+        })();
+      }
+
+      return { liked: !alreadyLiked };
+    },
+    [authResolved, authUserId],
+  );
 
   const setSelectedVideoId = useCallback((videoId) => {
     const nextVideoId = videoId || DEFAULT_VIDEO_ID;
@@ -937,6 +1105,16 @@ export function YoutubeSessionProvider({ children }) {
           ]),
         ].slice(0, YOUTUBE_RECENT_QUERY_LIMIT);
 
+        const storedPreferredHints = buildPreferredQueueHints(preferredVideosRef.current);
+        const resolvedPreferredChannelIds =
+          Array.isArray(options.preferredChannelIds) && options.preferredChannelIds.length
+            ? options.preferredChannelIds
+            : storedPreferredHints.preferredChannelIds;
+        const resolvedPreferredVideoIds =
+          Array.isArray(options.preferredVideoIds) && options.preferredVideoIds.length
+            ? options.preferredVideoIds
+            : storedPreferredHints.preferredVideoIds;
+
         const snapshot = await fetchYoutubeAccountSnapshot({
           reason: options.reason || "refresh",
           caller: options.caller || "YoutubeSessionProvider.refreshYoutubeAccountData",
@@ -944,12 +1122,8 @@ export function YoutubeSessionProvider({ children }) {
           excludedChannelIds,
           excludeVideoIds: Array.isArray(options.excludeVideoIds) ? options.excludeVideoIds : [],
           recentVideoIds: mergedRecentVideoIds,
-          preferredChannelIds: Array.isArray(options.preferredChannelIds)
-            ? options.preferredChannelIds
-            : [],
-          preferredVideoIds: Array.isArray(options.preferredVideoIds)
-            ? options.preferredVideoIds
-            : [],
+          preferredChannelIds: resolvedPreferredChannelIds,
+          preferredVideoIds: resolvedPreferredVideoIds,
         });
 
         if (requestVersion !== accountRequestVersionRef.current) return { ok: false, skipped: true };
@@ -2130,8 +2304,10 @@ export function YoutubeSessionProvider({ children }) {
       ensureDiscoverVideos,
       forceReconnectYoutube,
       generateYoutubeQueue,
+      likedVideoIdSet,
       playbackList,
       playbackState: state.playbackState,
+      preferredYoutubeVideos,
       queueIndex,
       queueTotal,
       resetYoutubeState,
@@ -2145,6 +2321,7 @@ export function YoutubeSessionProvider({ children }) {
       setWorkspaceTab,
       subscribedChannels: state.subscribedChannels,
       toggleChannelEnabled,
+      togglePreferredVideo,
       workspaceTab: state.workspaceTab,
       youtubeConnected,
       youtubeStatusMessage,
@@ -2157,7 +2334,9 @@ export function YoutubeSessionProvider({ children }) {
       ensureDiscoverVideos,
       forceReconnectYoutube,
       generateYoutubeQueue,
+      likedVideoIdSet,
       playbackList,
+      preferredYoutubeVideos,
       queueIndex,
       queueTotal,
       resetYoutubeState,
@@ -2177,6 +2356,7 @@ export function YoutubeSessionProvider({ children }) {
       state.subscribedChannels,
       state.workspaceTab,
       toggleChannelEnabled,
+      togglePreferredVideo,
       youtubeConnected,
       youtubeStatusMessage,
     ],
