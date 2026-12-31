@@ -10,7 +10,14 @@ const heroArtCache = new Map();
 function cleanBookTitleForTmdb(rawTitle = "") {
   return String(rawTitle || "")
     .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, " ")
-    .replace(/\s*(?:第?\s*[0-9０-９一二三四五六七八九十]+\s*[巻部編章]|[上中下]|vol\.?\s*\d+|book\s*\d+)\s*$/i, "")
+    .replace(
+      /^\s*(?:映画ノベライズ|劇場版ノベライズ|アニメノベライズ|ノベライズ|小説版|小説|劇場版|映画|完全版|新装版|決定版|文庫版|合本版|愛蔵版|特装版)[\s　・：:\-―—]*/i,
+      "",
+    )
+    .replace(
+      /\s*(?:小説版|ノベライズ|完全版|新装版|決定版|文庫版|合本版|第?\s*[0-9０-９一二三四五六七八九十]+\s*[巻部編章]|[上中下]|vol\.?\s*\d+|book\s*\d+)\s*$/i,
+      "",
+    )
     .replace(/\s*[:：\-―—]\s*.*$/, (m, offset) => (offset >= 3 ? "" : m))
     .replace(/\s+/g, " ")
     .trim();
