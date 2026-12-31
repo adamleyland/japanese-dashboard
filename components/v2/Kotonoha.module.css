@@ -649,6 +649,27 @@
   pointer-events: none;
 }
 
+.bookHeroBackdropClear {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+  pointer-events: none;
+}
+
+.bookHeroLogo {
+  max-width: min(230px, 72%);
+  max-height: 58px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.65));
+  display: block;
+}
+
 .bookHeroScrim {
   position: absolute;
   inset: 0;
@@ -809,6 +830,11 @@
 
   .bookHeroTitle {
     font-size: 22px;
+  }
+
+  .bookHeroLogo {
+    max-width: 280px;
+    max-height: 68px;
   }
 }
 

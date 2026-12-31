@@ -24,6 +24,7 @@ import {
   fetchUserBookById,
   listUserBooks,
   paginateBookParagraphs,
+  updateUserBookHeroArt,
   updateUserBookProgress,
 } from "@/lib/userBooks";
 import { hapticBank, hapticTap } from "@/lib/haptics";
@@ -53,8 +54,62 @@ export default function BookLibraryReader({
   const [error, setError] = useState("");
   const [readSlow, setReadSlow] = useState(false);
   const [sessionWordsBanked, setSessionWordsBanked] = useState(0);
+  const [failedLogoIds, setFailedLogoIds] = useState({});
+  const checkedHeroIdsRef = useRef(new Set());
   const fileInputRef = useRef(null);
   const readerTopRef = useRef(null);
+
+  const fetchTmdbHeroArt = useCallback(async (title) => {
+    const cleanTitle = String(title || "").trim();
+    if (!cleanTitle) return { backdropUrl: null, logoUrl: null };
+    try {
+      const res = await fetch(`/api/books/hero-art?title=${encodeURIComponent(cleanTitle)}`, {
+        method: "GET",
+        cache: "no-store",
+      });
+      if (!res.ok) return { backdropUrl: null, logoUrl: null };
+      const data = await res.json().catch(() => null);
+      return {
+        backdropUrl: data?.backdropUrl || null,
+        logoUrl: data?.logoUrl || null,
+      };
+    } catch {
+      return { backdropUrl: null, logoUrl: null };
+    }
+  }, []);
+
+  const enrichBookHeroIfNeeded = useCallback(
+    async (book) => {
+      if (!book?.id || !book?.title || !userId) return;
+      if (book.hero_backdrop_url || checkedHeroIdsRef.current.has(book.id)) return;
+      checkedHeroIdsRef.current.add(book.id);
+
+      const art = await fetchTmdbHeroArt(book.title);
+      if (!art.backdropUrl && !art.logoUrl) return;
+
+      setActiveBook((prev) =>
+        prev?.id === book.id
+          ? { ...prev, hero_backdrop_url: art.backdropUrl, hero_logo_url: art.logoUrl }
+          : prev,
+      );
+      setBooks((prev) =>
+        prev.map((b) =>
+          b.id === book.id
+            ? { ...b, hero_backdrop_url: art.backdropUrl, hero_logo_url: art.logoUrl }
+            : b,
+        ),
+      );
+      try {
+        await updateUserBookHeroArt(userId, book.id, {
+          heroBackdropUrl: art.backdropUrl,
+          heroLogoUrl: art.logoUrl,
+        });
+      } catch {
+        // Non-blocking
+      }
+    },
+    [fetchTmdbHeroArt, userId],
+  );
 
   const loadLibrary = useCallback(async () => {
     if (!userId) {
@@ -82,6 +137,14 @@ export default function BookLibraryReader({
   useEffect(() => {
     void loadLibrary();
   }, [loadLibrary]);
+
+  // Automatically check TMDB for the active or featured book if it doesn't have hero artwork yet
+  useEffect(() => {
+    const heroTarget = activeBook || books[0];
+    if (heroTarget?.id && !heroTarget.hero_backdrop_url) {
+      void enrichBookHeroIfNeeded(heroTarget);
+    }
+  }, [activeBook, books, enrichBookHeroIfNeeded]);
 
   const openBook = useCallback(
     async (bookId) => {
@@ -125,9 +188,13 @@ export default function BookLibraryReader({
           ? await parseEpubBook(await file.arrayBuffer(), name)
           : parseTextBook(await file.text(), name);
 
-        if (!parsed.coverDataUrl) {
-          parsed.coverDataUrl = await lookupFallbackBookCover(parsed.title, parsed.author);
-        }
+        const [fallbackCover, tmdbArt] = await Promise.all([
+          parsed.coverDataUrl ? Promise.resolve(parsed.coverDataUrl) : lookupFallbackBookCover(parsed.title, parsed.author),
+          fetchTmdbHeroArt(parsed.title),
+        ]);
+        parsed.coverDataUrl = fallbackCover;
+        parsed.heroBackdropUrl = tmdbArt.backdropUrl;
+        parsed.heroLogoUrl = tmdbArt.logoUrl;
 
         const created = await createUserBook(userId, parsed);
         setBooks((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
@@ -343,9 +410,17 @@ export default function BookLibraryReader({
       >
         {hiddenUploadInput}
 
-        {/* Cinematic Book Hero Banner */}
+        {/* Cinematic Book Hero Banner (TMDB 16:9 backdrop + PNG logo if adapted, else book cover + blurred backdrop) */}
         <div className={styles.bookHero}>
-          {activeBook.cover_data_url ? (
+          {activeBook.hero_backdrop_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={activeBook.hero_backdrop_url}
+              alt=""
+              aria-hidden="true"
+              className={styles.bookHeroBackdropClear}
+            />
+          ) : activeBook.cover_data_url ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={activeBook.cover_data_url}
@@ -411,21 +486,33 @@ export default function BookLibraryReader({
           </div>
 
           <div className={styles.bookHeroContent}>
-            {activeBook.cover_data_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={activeBook.cover_data_url}
-                alt={activeBook.title}
-                className={styles.bookHeroCover}
-              />
-            ) : (
-              <div className={styles.bookHeroCoverFallback}>
-                <BookOpen size={24} />
-              </div>
-            )}
+            {!activeBook.hero_backdrop_url ? (
+              activeBook.cover_data_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={activeBook.cover_data_url}
+                  alt={activeBook.title}
+                  className={styles.bookHeroCover}
+                />
+              ) : (
+                <div className={styles.bookHeroCoverFallback}>
+                  <BookOpen size={24} />
+                </div>
+              )
+            ) : null}
 
             <div className={styles.bookHeroMeta}>
-              <h2 className={styles.bookHeroTitle}>{activeBook.title}</h2>
+              {activeBook.hero_logo_url && !failedLogoIds[activeBook.id] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={activeBook.hero_logo_url}
+                  alt={activeBook.title}
+                  className={styles.bookHeroLogo}
+                  onError={() => setFailedLogoIds((prev) => ({ ...prev, [activeBook.id]: true }))}
+                />
+              ) : (
+                <h2 className={styles.bookHeroTitle}>{activeBook.title}</h2>
+              )}
               {activeBook.author || currentChapter?.title ? (
                 <div className={styles.bookHeroSub}>
                   {activeBook.author ? `${activeBook.author} · ` : ""}
@@ -617,7 +704,15 @@ export default function BookLibraryReader({
               style={{ cursor: "pointer" }}
               onClick={() => void openBook(books[0].id)}
             >
-              {books[0].cover_data_url ? (
+              {books[0].hero_backdrop_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={books[0].hero_backdrop_url}
+                  alt=""
+                  aria-hidden="true"
+                  className={styles.bookHeroBackdropClear}
+                />
+              ) : books[0].cover_data_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={books[0].cover_data_url}
@@ -644,21 +739,33 @@ export default function BookLibraryReader({
               </div>
 
               <div className={styles.bookHeroContent}>
-                {books[0].cover_data_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={books[0].cover_data_url}
-                    alt={books[0].title}
-                    className={styles.bookHeroCover}
-                  />
-                ) : (
-                  <div className={styles.bookHeroCoverFallback}>
-                    <BookOpen size={24} />
-                  </div>
-                )}
+                {!books[0].hero_backdrop_url ? (
+                  books[0].cover_data_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={books[0].cover_data_url}
+                      alt={books[0].title}
+                      className={styles.bookHeroCover}
+                    />
+                  ) : (
+                    <div className={styles.bookHeroCoverFallback}>
+                      <BookOpen size={24} />
+                    </div>
+                  )
+                ) : null}
 
                 <div className={styles.bookHeroMeta}>
-                  <h3 className={styles.bookHeroTitle}>{books[0].title}</h3>
+                  {books[0].hero_logo_url && !failedLogoIds[books[0].id] ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={books[0].hero_logo_url}
+                      alt={books[0].title}
+                      className={styles.bookHeroLogo}
+                      onError={() => setFailedLogoIds((prev) => ({ ...prev, [books[0].id]: true }))}
+                    />
+                  ) : (
+                    <h3 className={styles.bookHeroTitle}>{books[0].title}</h3>
+                  )}
                   {books[0].author ? (
                     <div className={styles.bookHeroSub}>{books[0].author}</div>
                   ) : null}
