@@ -36,6 +36,7 @@ import SushiGame from "./SushiGame";
 import WatchTab from "./WatchTab";
 import VoiceQuestPanel from "./VoiceQuestPanel";
 import RetellExercise from "./RetellExercise";
+import LingQReader from "./LingQReader";
 import NaturalJapaneseFeedback from "./NaturalJapaneseFeedback";
 import styles from "./Kotonoha.module.css";
 
@@ -151,7 +152,12 @@ export default function CircuitFlow({
     }
   }
 
-  // ---------------- STAGE 2: Automatic Adaptive i+1 Daily Japanese Read ----------------
+  // ---------------- STAGE 2: Read (LingQ Book or AI Story) ----------------
+  const readSourceKey = `kotonoha_read_source_v1:${userId || "local"}`;
+  const [readSource, setReadSource] = useState(() => {
+    const saved = readLocalJson(readSourceKey, "lingq");
+    return saved === "ai" ? "ai" : "lingq";
+  });
   const readLength = circuitSettings?.readLength || "medium";
   const [readTapCount, setReadTapCount] = useState(0);
   const storyCacheKey = `kotonoha_daily_read_v4:${userId || "local"}:${todayDayKey}:${readLength}`;
@@ -283,10 +289,10 @@ export default function CircuitFlow({
   }, [aiStory, readFocusHistoryKey, readHistoryKey, readLength, readerLevel, recordStoryInHistory, storyCacheKey, userId, vocabDeck]);
 
   useEffect(() => {
-    if (stage === "read" && !aiStory && !storyLoading) {
+    if (stage === "read" && readSource === "ai" && !aiStory && !storyLoading) {
       void generateStory();
     }
-  }, [aiStory, generateStory, stage, storyLoading]);
+  }, [aiStory, generateStory, readSource, stage, storyLoading]);
 
   // ---------------- STAGE 4: Output ----------------
   const configuredShadowCount = Number(circuitSettings?.shadowSentences ?? SHADOW_SPRINT_SIZE);
@@ -814,6 +820,22 @@ export default function CircuitFlow({
     }
   }
 
+  function handleSwitchReadSource(nextSource) {
+    if (nextSource === readSource) return;
+    hapticTap();
+    setReadSource(nextSource);
+    writeLocalJson(readSourceKey, nextSource);
+  }
+
+  function handleCompleteLingQReading(words, title) {
+    hapticBank();
+    if (words > 0) {
+      onLogReadingWords(words, title || "LingQ Reading");
+      onNotify(`Logged +${words} words read`);
+    }
+    goNext("read");
+  }
+
   function handleCompleteReading() {
     hapticBank();
     if (aiStory?.paragraphs?.length) {
@@ -954,7 +976,7 @@ export default function CircuitFlow({
           </motion.section>
         )}
 
-        {/* STAGE 2: AUTOMATIC 2–5 MIN EDITORIAL JAPANESE READ */}
+        {/* STAGE 2: READING (LingQ Book or AI Story) */}
         {stage === "read" && (
           <motion.section
             key="stage-read"
@@ -965,136 +987,175 @@ export default function CircuitFlow({
             className={styles.card}
             style={{ display: "grid", gap: "14px", padding: 0, overflow: "hidden" }}
           >
-            {/* Optional Editorial Hero Photo */}
-            {!storyLoading && aiStory?.imageUrl && !storyImgFailed ? (
-              <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#0f172a" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={aiStory.imageUrl}
-                  alt={aiStory.title || "Reading illustration"}
-                  referrerPolicy="no-referrer"
-                  onError={() => setStoryImgFailed(true)}
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                />
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    background: "linear-gradient(to top, rgba(15,23,42,0.72) 0%, rgba(15,23,42,0) 55%)",
-                  }}
-                />
-                <div
-                  style={{
-                    position: "absolute",
-                    left: "14px",
-                    bottom: "12px",
-                    display: "flex",
-                    gap: "6px",
-                    alignItems: "center",
-                  }}
-                >
-                  {aiStory.category ? (
-                    <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#fff" }}>
-                      {aiStory.category}
-                    </span>
-                  ) : null}
-                  {aiStory.level ? (
-                    <span className={styles.badge} style={{ background: "rgba(225,29,72,0.88)", color: "#fff" }}>
-                      {aiStory.level}
-                    </span>
-                  ) : null}
-                  {aiStory.readMinutes ? (
-                    <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#e2e8f0" }}>
-                      {aiStory.readMinutes} min
-                    </span>
-                  ) : null}
-                  {aiStory.sourceLabel ? (
-                    <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#fde68a" }}>
-                      {aiStory.sourceLabel}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            <div style={{ padding: "18px", paddingTop: !storyLoading && aiStory?.imageUrl && !storyImgFailed ? "4px" : "18px", display: "grid", gap: "14px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
-                <div>
-                  {(!aiStory?.imageUrl || storyImgFailed) && !storyLoading && (
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
-                      {aiStory?.category ? <span className={`${styles.badge} ${styles.badgeAccent}`}>{aiStory.category}</span> : null}
-                      {aiStory?.level ? <span className={`${styles.badge} ${styles.badgeIndigo}`}>{aiStory.level}</span> : null}
-                      {aiStory?.readMinutes ? <span className={styles.badge}>{aiStory.readMinutes} min</span> : null}
-                      {aiStory?.sourceLabel ? <span className={styles.badge}>{aiStory.sourceLabel}</span> : null}
-                    </div>
-                  )}
-                  <h2 style={{ margin: 0, fontSize: "21px", fontWeight: 800, lineHeight: 1.3 }}>
-                    {storyLoading ? "Preparing today's read…" : aiStory?.title || "Today's Read"}
-                  </h2>
-                </div>
-                <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
-                  <button
-                    type="button"
-                    className={styles.iconBtn}
-                    style={{ width: "36px", height: "36px" }}
-                    onClick={() => {
-                      const nextSlow = !readSlow;
-                      setReadSlow(nextSlow);
-                      if (aiStory?.paragraphs) {
-                        speakJapanese(aiStory.paragraphs.join(" "), nextSlow ? 0.82 : 0.98);
-                      }
-                    }}
-                    aria-label="Read aloud"
-                    title="Listen to article"
-                  >
-                    <Volume2 size={17} />
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.iconBtn}
-                    style={{ width: "36px", height: "36px" }}
-                    onClick={() => void generateStory()}
-                    disabled={storyLoading}
-                    aria-label="New article"
-                    title="Generate a different read"
-                  >
-                    <Sparkles size={16} className={storyLoading ? "animate-spin" : undefined} />
-                  </button>
-                </div>
-              </div>
-
-              {storyLoading ? (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "30px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
-                  <Loader2 size={16} className="animate-spin" /> Crafting a fresh N3–N1+ Japanese read…
-                </div>
-              ) : (
-                <div style={{ display: "grid", gap: "16px" }}>
-                  {(aiStory?.paragraphs || []).map((para, idx) => (
-                    <TappableText
-                      key={idx}
-                      text={para}
-                      savedWordsSet={savedWordsSet}
-                      activeWord={activeWord}
-                      onTapWord={(w, ctx) => {
-                        setReadTapCount((c) => c + 1);
-                        onTapWord?.(w, ctx);
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-
+            {/* Source Toggle: LingQ Book vs AI Story */}
+            <div style={{ padding: "14px 18px 0", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
               <button
                 type="button"
-                className={styles.primaryBtn}
-                style={{ width: "100%", padding: "13px", marginTop: "4px" }}
-                onClick={handleCompleteReading}
-                disabled={storyLoading}
+                className={readSource === "lingq" ? styles.primaryBtn : styles.secondaryBtn}
+                style={{ padding: "8px 10px", fontSize: "12.5px" }}
+                onClick={() => handleSwitchReadSource("lingq")}
               >
-                <Check size={16} /> Next
-                <ArrowRight size={16} />
+                <BookOpen size={14} /> LingQ Book
+              </button>
+              <button
+                type="button"
+                className={readSource === "ai" ? styles.primaryBtn : styles.secondaryBtn}
+                style={{ padding: "8px 10px", fontSize: "12.5px" }}
+                onClick={() => handleSwitchReadSource("ai")}
+              >
+                <Sparkles size={14} /> AI Story
               </button>
             </div>
+
+            {readSource === "lingq" ? (
+              <div style={{ padding: "0 18px 18px" }}>
+                <LingQReader
+                  userId={userId}
+                  savedWordsSet={savedWordsSet}
+                  activeWord={activeWord}
+                  onTapWord={(w, ctx) => {
+                    setReadTapCount((c) => c + 1);
+                    onTapWord?.(w, ctx);
+                  }}
+                  onComplete={handleCompleteLingQReading}
+                  onNotify={onNotify}
+                  onSwitchToAi={() => handleSwitchReadSource("ai")}
+                />
+              </div>
+            ) : (
+              <>
+                {/* Optional Editorial Hero Photo */}
+                {!storyLoading && aiStory?.imageUrl && !storyImgFailed ? (
+                  <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#0f172a" }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={aiStory.imageUrl}
+                      alt={aiStory.title || "Reading illustration"}
+                      referrerPolicy="no-referrer"
+                      onError={() => setStoryImgFailed(true)}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                    <div
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        background: "linear-gradient(to top, rgba(15,23,42,0.72) 0%, rgba(15,23,42,0) 55%)",
+                      }}
+                    />
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "14px",
+                        bottom: "12px",
+                        display: "flex",
+                        gap: "6px",
+                        alignItems: "center",
+                      }}
+                    >
+                      {aiStory.category ? (
+                        <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#fff" }}>
+                          {aiStory.category}
+                        </span>
+                      ) : null}
+                      {aiStory.level ? (
+                        <span className={styles.badge} style={{ background: "rgba(225,29,72,0.88)", color: "#fff" }}>
+                          {aiStory.level}
+                        </span>
+                      ) : null}
+                      {aiStory.readMinutes ? (
+                        <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#e2e8f0" }}>
+                          {aiStory.readMinutes} min
+                        </span>
+                      ) : null}
+                      {aiStory.sourceLabel ? (
+                        <span className={styles.badge} style={{ background: "rgba(15,23,42,0.72)", color: "#fde68a" }}>
+                          {aiStory.sourceLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div style={{ padding: "18px", paddingTop: "4px", display: "grid", gap: "14px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
+                    <div>
+                      {(!aiStory?.imageUrl || storyImgFailed) && !storyLoading && (
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
+                          {aiStory?.category ? <span className={`${styles.badge} ${styles.badgeAccent}`}>{aiStory.category}</span> : null}
+                          {aiStory?.level ? <span className={`${styles.badge} ${styles.badgeIndigo}`}>{aiStory.level}</span> : null}
+                          {aiStory?.readMinutes ? <span className={styles.badge}>{aiStory.readMinutes} min</span> : null}
+                          {aiStory?.sourceLabel ? <span className={styles.badge}>{aiStory.sourceLabel}</span> : null}
+                        </div>
+                      )}
+                      <h2 style={{ margin: 0, fontSize: "21px", fontWeight: 800, lineHeight: 1.3 }}>
+                        {storyLoading ? "Preparing today's read…" : aiStory?.title || "Today's Read"}
+                      </h2>
+                    </div>
+                    <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className={styles.iconBtn}
+                        style={{ width: "36px", height: "36px" }}
+                        onClick={() => {
+                          const nextSlow = !readSlow;
+                          setReadSlow(nextSlow);
+                          if (aiStory?.paragraphs) {
+                            speakJapanese(aiStory.paragraphs.join(" "), nextSlow ? 0.82 : 0.98);
+                          }
+                        }}
+                        aria-label="Read aloud"
+                        title="Listen to article"
+                      >
+                        <Volume2 size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.iconBtn}
+                        style={{ width: "36px", height: "36px" }}
+                        onClick={() => void generateStory()}
+                        disabled={storyLoading}
+                        aria-label="New article"
+                        title="Generate a different read"
+                      >
+                        <Sparkles size={16} className={storyLoading ? "animate-spin" : undefined} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {storyLoading ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "30px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
+                      <Loader2 size={16} className="animate-spin" /> Crafting a fresh N3–N1+ Japanese read…
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gap: "16px" }}>
+                      {(aiStory?.paragraphs || []).map((para, idx) => (
+                        <TappableText
+                          key={idx}
+                          text={para}
+                          savedWordsSet={savedWordsSet}
+                          activeWord={activeWord}
+                          onTapWord={(w, ctx) => {
+                            setReadTapCount((c) => c + 1);
+                            onTapWord?.(w, ctx);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    style={{ width: "100%", padding: "13px", marginTop: "4px" }}
+                    onClick={handleCompleteReading}
+                    disabled={storyLoading}
+                  >
+                    <Check size={16} /> Next
+                    <ArrowRight size={16} />
+                  </button>
+                </div>
+              </>
+            )}
           </motion.section>
         )}
 
