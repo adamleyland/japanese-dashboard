@@ -83,6 +83,7 @@ import { WordLookupSheet } from "./TappableText";
 import CircuitFlow from "./CircuitFlow";
 import JapaneseFeed from "./JapaneseFeed";
 import WatchTab from "./WatchTab";
+import BookLibraryReader from "./BookLibraryReader";
 import SushiGame from "./SushiGame";
 import MovieTracker from "./MovieTracker";
 import { KaitenNavIcon, KotonohaLogo } from "./KotonohaBrand";
@@ -1333,18 +1334,30 @@ export default function KotonohaApp() {
                 const dy = t.clientY - start.y;
                 const dt = Date.now() - start.ts;
                 if (dt > 550 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-                if (dx < 0 && feedSubTab === "videos") {
-                  haptic();
-                  setFeedSlideDir(1);
-                  setFeedSubTab("timeline");
-                } else if (dx > 0 && feedSubTab === "timeline") {
-                  haptic();
-                  setFeedSlideDir(-1);
-                  setFeedSubTab("videos");
+                if (dx < 0) {
+                  if (feedSubTab === "videos") {
+                    haptic();
+                    setFeedSlideDir(1);
+                    setFeedSubTab("books");
+                  } else if (feedSubTab === "books") {
+                    haptic();
+                    setFeedSlideDir(1);
+                    setFeedSubTab("timeline");
+                  }
+                } else if (dx > 0) {
+                  if (feedSubTab === "timeline") {
+                    haptic();
+                    setFeedSlideDir(-1);
+                    setFeedSubTab("books");
+                  } else if (feedSubTab === "books") {
+                    haptic();
+                    setFeedSlideDir(-1);
+                    setFeedSubTab("videos");
+                  }
                 }
               }}
             >
-              <div className={styles.pillTrack} style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+              <div className={styles.pillTrack} style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
                 <button
                   type="button"
                   className={`${styles.pillBtn} ${feedSubTab === "videos" ? styles.pillBtnActive : ""}`}
@@ -1355,6 +1368,17 @@ export default function KotonohaApp() {
                   }}
                 >
                   <Film size={14} /> Videos
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.pillBtn} ${feedSubTab === "books" ? styles.pillBtnActive : ""}`}
+                  onClick={() => {
+                    haptic();
+                    setFeedSlideDir(feedSubTab === "videos" ? 1 : -1);
+                    setFeedSubTab("books");
+                  }}
+                >
+                  <BookOpen size={14} /> Books
                 </button>
                 <button
                   type="button"
@@ -1382,6 +1406,29 @@ export default function KotonohaApp() {
                     <WatchTab
                       onOpenShorts={handleOpenShorts}
                       onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
+                      onNotify={notify}
+                    />
+                  </motion.div>
+                ) : feedSubTab === "books" ? (
+                  <motion.div
+                    key="feed-books"
+                    initial={{ opacity: 0, x: feedSlideDir * 24 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: feedSlideDir * -24 }}
+                    transition={{ duration: 0.18 }}
+                    style={{ width: "100%", minWidth: 0 }}
+                  >
+                    <BookLibraryReader
+                      userId={userId}
+                      savedWordsSet={savedWordsSet}
+                      activeWord={lookupState.word}
+                      onTapWord={(word, context) => {
+                        haptic();
+                        setLookupState({ word, context });
+                      }}
+                      onLogReadingWords={(words, note) => {
+                        void logMetric({ metric: "reading", amount: words, source: "kotonoha_book", note });
+                      }}
                       onNotify={notify}
                     />
                   </motion.div>

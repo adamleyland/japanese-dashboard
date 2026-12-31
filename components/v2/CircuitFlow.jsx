@@ -37,6 +37,7 @@ import WatchTab from "./WatchTab";
 import VoiceQuestPanel from "./VoiceQuestPanel";
 import RetellExercise from "./RetellExercise";
 import LingQReader from "./LingQReader";
+import BookLibraryReader from "./BookLibraryReader";
 import NaturalJapaneseFeedback from "./NaturalJapaneseFeedback";
 import styles from "./Kotonoha.module.css";
 
@@ -152,11 +153,11 @@ export default function CircuitFlow({
     }
   }
 
-  // ---------------- STAGE 2: Read (LingQ Book or AI Story) ----------------
-  const readSourceKey = `kotonoha_read_source_v1:${userId || "local"}`;
+  // ---------------- STAGE 2: Read (My Books, LingQ Book, or AI Story) ----------------
+  const readSourceKey = `kotonoha_read_source_v2:${userId || "local"}`;
   const [readSource, setReadSource] = useState(() => {
-    const saved = readLocalJson(readSourceKey, "lingq");
-    return saved === "ai" ? "ai" : "lingq";
+    const saved = readLocalJson(readSourceKey, "books");
+    return saved === "lingq" || saved === "ai" ? saved : "books";
   });
   const readLength = circuitSettings?.readLength || "medium";
   const [readTapCount, setReadTapCount] = useState(0);
@@ -987,27 +988,51 @@ export default function CircuitFlow({
             className={styles.card}
             style={{ display: "grid", gap: "14px", padding: 0, overflow: "hidden" }}
           >
-            {/* Source Toggle: LingQ Book vs AI Story */}
-            <div style={{ padding: "14px 18px 0", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
+            {/* Source Toggle: My Books vs LingQ vs AI Story */}
+            <div style={{ padding: "14px 18px 0", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
+              <button
+                type="button"
+                className={readSource === "books" ? styles.primaryBtn : styles.secondaryBtn}
+                style={{ padding: "8px 6px", fontSize: "12px" }}
+                onClick={() => handleSwitchReadSource("books")}
+              >
+                <BookOpen size={13} /> My Books
+              </button>
               <button
                 type="button"
                 className={readSource === "lingq" ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "8px 10px", fontSize: "12.5px" }}
+                style={{ padding: "8px 6px", fontSize: "12px" }}
                 onClick={() => handleSwitchReadSource("lingq")}
               >
-                <BookOpen size={14} /> LingQ Book
+                LingQ
               </button>
               <button
                 type="button"
                 className={readSource === "ai" ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "8px 10px", fontSize: "12.5px" }}
+                style={{ padding: "8px 6px", fontSize: "12px" }}
                 onClick={() => handleSwitchReadSource("ai")}
               >
-                <Sparkles size={14} /> AI Story
+                <Sparkles size={13} /> AI Story
               </button>
             </div>
 
-            {readSource === "lingq" ? (
+            {readSource === "books" ? (
+              <div style={{ padding: "0 18px 18px" }}>
+                <BookLibraryReader
+                  userId={userId}
+                  circuitMode
+                  savedWordsSet={savedWordsSet}
+                  activeWord={activeWord}
+                  onTapWord={(w, ctx) => {
+                    setReadTapCount((c) => c + 1);
+                    onTapWord?.(w, ctx);
+                  }}
+                  onLogReadingWords={(words, title) => onLogReadingWords(words, title)}
+                  onCompleteStage={() => goNext("read")}
+                  onNotify={onNotify}
+                />
+              </div>
+            ) : readSource === "lingq" ? (
               <div style={{ padding: "0 18px 18px" }}>
                 <LingQReader
                   userId={userId}

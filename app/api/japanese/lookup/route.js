@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { deinflectJapanese } from "@/lib/japaneseDeinflector";
 
 const LOOKUP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const lookupCache = new Map();
@@ -166,32 +167,64 @@ export async function GET(request) {
 
   try {
     let entries = [];
-    try {
-      const response = await fetch(
-        `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(word)}`,
-        {
-          headers: {
-            "User-Agent": "JapaneseDashboard/2.0",
+    let matchedCandidate = null;
+    const candidates = deinflectJapanese(word);
+    const candidateTerms = candidates.map((c) => c.term);
+
+    const fetchJisho = async (keyword) => {
+      try {
+        const response = await fetch(
+          `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(keyword)}`,
+          {
+            headers: {
+              "User-Agent": "JapaneseDashboard/2.0",
+            },
+            signal: AbortSignal.timeout(5500),
           },
-          signal: AbortSignal.timeout(5500),
-        },
-      );
-      if (response.ok) {
+        );
+        if (!response.ok) return [];
         const data = await response.json();
-        entries = (data?.data || [])
+        return (data?.data || [])
           .slice(0, 4)
           .map(normalizeJishoEntry)
           .filter((entry) => entry.word || entry.reading);
+      } catch {
+        return [];
       }
-    } catch {
-      // Fall through to name/term lookup if Jisho times out
+    };
+
+    entries = await fetchJisho(word);
+    let exactMatch = hasExactJishoMatch(entries, word);
+
+    // If the surface form is a conjugated verb/adjective without an exact Jisho entry,
+    // try deinflected dictionary base forms (e.g. 食べさせられなかった -> 食べる)!
+    if (!exactMatch && candidates.length > 1) {
+      for (const candidate of candidates.slice(1, 5)) {
+        const candidateEntries = await fetchJisho(candidate.term);
+        if (hasExactJishoMatch(candidateEntries, candidate.term)) {
+          entries = candidateEntries;
+          exactMatch = true;
+          matchedCandidate = candidate;
+          break;
+        }
+        if (!entries.length && candidateEntries.length) {
+          entries = candidateEntries;
+          matchedCandidate = candidate;
+        }
+      }
     }
 
-    const exactMatch = hasExactJishoMatch(entries, word);
+    // If Jisho still matched a conjugated lemma directly via its own parser, capture the deinflection reason
+    if (!matchedCandidate && entries[0] && entries[0].word !== word && entries[0].reading !== word) {
+      const found = candidates.find(
+        (c) => c.term === entries[0].word || c.term === entries[0].reading,
+      );
+      if (found) matchedCandidate = found;
+    }
 
     // If Jisho has no exact match (very common for Japanese names, character names, places, etc.),
     // resolve reading & meaning via context-aware name/term lookup!
-    if (!exactMatch) {
+    if (!exactMatch && !candidateTerms.some((term) => hasExactJishoMatch(entries, term))) {
       const nameEntry = await lookupJapaneseNameOrTerm(word, context);
       if (nameEntry) {
         entries = [nameEntry, ...entries.slice(0, 3)];
@@ -200,6 +233,8 @@ export async function GET(request) {
 
     const payload = {
       query: word,
+      deinflectedFrom: matchedCandidate && matchedCandidate.term !== word ? word : null,
+      inflectionReasons: matchedCandidate?.reasons || [],
       primary: entries[0] || null,
       entries,
     };

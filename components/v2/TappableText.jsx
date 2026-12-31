@@ -26,7 +26,9 @@ export function TappableText({ text, savedWordsSet, activeWord, onTapWord }) {
         if (!token.tappable) {
           return <span key={token.id}>{token.text}</span>;
         }
-        const isSaved = savedWordsSet?.has(token.text);
+        const isSaved =
+          savedWordsSet?.has(token.text) ||
+          (Array.isArray(token.lemmas) && token.lemmas.some((lemma) => savedWordsSet?.has(lemma)));
         const isActive = activeWord === token.text;
         return (
           <span
@@ -154,6 +156,12 @@ export function WordLookupSheet({
                   {displayWord}
                 </div>
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+                  {result?.deinflectedFrom && result.deinflectedFrom !== displayWord ? (
+                    <span className={styles.badge}>
+                      {result.deinflectedFrom}
+                      {result.inflectionReasons?.length ? ` · ${result.inflectionReasons.join(" · ")}` : ""}
+                    </span>
+                  ) : null}
                   {primary?.jlpt?.map((level) => (
                     <span key={level} className={`${styles.badge} ${styles.badgeIndigo}`}>{level}</span>
                   ))}
