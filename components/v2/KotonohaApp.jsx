@@ -1144,7 +1144,7 @@ export default function KotonohaApp() {
             {activeTab === "circuit"
               ? "Daily Circuit"
               : activeTab === "watch"
-                ? "Japanese Feed"
+                ? "Japanese Input"
                 : activeTab === "play"
                   ? "KaitenKotoba"
                   : activeTab === "movies"
@@ -2675,7 +2675,7 @@ export default function KotonohaApp() {
         <div className={styles.sidebarNavList}>
           {[
             { key: "circuit", label: "Circuit", icon: Compass },
-            { key: "watch", label: "Feed", icon: MessageSquareText },
+            { key: "watch", label: "Input", icon: MessageSquareText },
             { key: "play", label: "KaitenKotoba", customIcon: true },
             { key: "progress", label: "Progress", icon: BarChart3 },
             { key: "movies", label: "Movies", icon: Clapperboard, desktopOnly: true },
