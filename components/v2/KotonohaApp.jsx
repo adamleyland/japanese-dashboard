@@ -79,7 +79,7 @@ import {
   writeLocalJson,
 } from "@/lib/kotonohaSrs";
 import { DEFAULT_FEED_ACCOUNTS } from "@/data/japaneseFeedDefaults";
-import { WordLookupSheet } from "./TappableText";
+import { SelectionLookupPill, WordLookupSheet } from "./TappableText";
 import CircuitFlow from "./CircuitFlow";
 import JapaneseFeed from "./JapaneseFeed";
 import WatchTab from "./WatchTab";
@@ -1780,10 +1780,20 @@ export default function KotonohaApp() {
         </AnimatePresence>
       </div>
 
+      {/* Floating Phrase / Grammar Highlight Lookup Pill (Desktop + Mobile) */}
+      <SelectionLookupPill
+        disabled={Boolean(lookupState.word)}
+        onLookupPhrase={(phrase, context) => {
+          haptic();
+          setLookupState({ word: phrase, context, mode: "phrase" });
+        }}
+      />
+
       {/* Spring-Animated Tap-to-Define Dictionary Sheet */}
       <WordLookupSheet
         word={lookupState.word}
         contextSentence={lookupState.context}
+        mode={lookupState.mode || "word"}
         savedWordsSet={savedWordsSet}
         onSaveWord={(entry) => {
           hapticSuccess();
@@ -1792,7 +1802,7 @@ export default function KotonohaApp() {
           void syncKotonohaLearningCloud(userId, { vocabDeck: nextDeck });
           notify(`「${entry.word}」を保存しました`);
         }}
-        onClose={() => setLookupState({ word: "", context: "" })}
+        onClose={() => setLookupState({ word: "", context: "", mode: "word" })}
       />
 
       <StudyAchievements

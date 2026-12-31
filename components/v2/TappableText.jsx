@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BookmarkPlus, Check, Loader2, Volume2, X } from "lucide-react";
+import { ArrowLeft, BookmarkPlus, Check, Loader2, Sparkles, Volume2, X } from "lucide-react";
 import { segmentJapaneseText } from "@/lib/kotonohaSrs";
 import styles from "./Kotonoha.module.css";
+
+const HAS_JP_RE = /[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf]/;
 
 export function speakJapanese(textToSpeak, rate = 0.92) {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -21,7 +23,7 @@ export function TappableText({ text, savedWordsSet, activeWord, onTapWord }) {
   const tokens = useMemo(() => segmentJapaneseText(text), [text]);
 
   return (
-    <div className={styles.jpPassage}>
+    <div className={styles.jpPassage} data-tappable-jp="true">
       {tokens.map((token) => {
         if (!token.tappable) {
           return <span key={token.id}>{token.text}</span>;
@@ -36,7 +38,14 @@ export function TappableText({ text, savedWordsSet, activeWord, onTapWord }) {
             role="button"
             tabIndex={0}
             className={`${styles.jpToken} ${isSaved ? styles.jpTokenSaved : ""} ${isActive ? styles.jpTokenActive : ""}`}
-            onClick={() => onTapWord(token.text, text)}
+            onClick={() => {
+              // If the user highlighted a phrase/grammar span, let SelectionLookupPill handle it instead of single-word tap
+              if (typeof window !== "undefined") {
+                const selected = window.getSelection?.()?.toString?.().trim() || "";
+                if (selected.length >= 2) return;
+              }
+              onTapWord(token.text, text);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
@@ -52,23 +61,150 @@ export function TappableText({ text, savedWordsSet, activeWord, onTapWord }) {
   );
 }
 
+/**
+ * Floating "Look up highlighted phrase" pill — works smoothly on both desktop (mouse drag)
+ * and mobile/iOS (long-press highlight), anchored cleanly near the bottom so it never fights iOS's native Copy menu.
+ */
+export function SelectionLookupPill({ onLookupPhrase, disabled = false }) {
+  const [selection, setSelection] = useState(null);
+
+  useEffect(() => {
+    if (disabled || typeof document === "undefined") return undefined;
+
+    let timer = null;
+
+    const readSelection = () => {
+      const sel = window.getSelection?.();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        setSelection(null);
+        return;
+      }
+
+      const text = sel.toString().replace(/\s+/g, " ").trim();
+      if (text.length < 2 || text.length > 140 || !HAS_JP_RE.test(text)) {
+        setSelection(null);
+        return;
+      }
+
+      const anchorEl =
+        sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+      const focusEl =
+        sel.focusNode?.nodeType === 1 ? sel.focusNode : sel.focusNode?.parentElement;
+      const jpContainer = anchorEl?.closest?.('[data-tappable-jp="true"]') || focusEl?.closest?.('[data-tappable-jp="true"]');
+      if (!jpContainer) {
+        setSelection(null);
+        return;
+      }
+
+      // Skip selections inside inputs or textareas
+      if (anchorEl?.closest?.("input, textarea, [contenteditable='true']")) {
+        setSelection(null);
+        return;
+      }
+
+      const context = String(jpContainer.textContent || "").replace(/\s+/g, " ").trim().slice(0, 320);
+      setSelection({ text, context });
+    };
+
+    const scheduleRead = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(readSelection, 130);
+    };
+
+    document.addEventListener("selectionchange", scheduleRead);
+    document.addEventListener("mouseup", scheduleRead);
+    document.addEventListener("touchend", scheduleRead);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", scheduleRead);
+      document.removeEventListener("mouseup", scheduleRead);
+      document.removeEventListener("touchend", scheduleRead);
+    };
+  }, [disabled]);
+
+  const activeSelection = disabled ? null : selection;
+  const preview = activeSelection?.text
+    ? activeSelection.text.length > 16
+      ? `${activeSelection.text.slice(0, 16)}…`
+      : activeSelection.text
+    : "";
+
+  const clearSelection = () => {
+    setSelection(null);
+    try {
+      window.getSelection?.()?.removeAllRanges?.();
+    } catch {}
+  };
+
+  return (
+    <div className={styles.selectionLookupWrap}>
+      <AnimatePresence>
+        {activeSelection ? (
+          <motion.div
+            key="selection-lookup-pill"
+            className={styles.selectionLookupPill}
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ type: "spring", stiffness: 460, damping: 32 }}
+          >
+            <button
+              type="button"
+              className={styles.selectionLookupBtn}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => {
+                const target = activeSelection;
+                clearSelection();
+                onLookupPhrase?.(target.text, target.context);
+              }}
+            >
+              <Sparkles size={15} />
+              <span>Look up &ldquo;{preview}&rdquo;</span>
+            </button>
+            <button
+              type="button"
+              className={styles.selectionDismissBtn}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={clearSelection}
+              aria-label="Clear selection"
+            >
+              <X size={14} />
+            </button>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function WordLookupSheet({
   word,
   contextSentence = "",
+  mode = "word",
   savedWordsSet,
   onSaveWord,
   onClose,
 }) {
-  const lookupKey = word ? `${word}::${contextSentence.slice(0, 60)}` : "";
+  const baseKey = word ? `${mode}::${word}::${contextSentence.slice(0, 60)}` : "";
+  const [sentenceModeForKey, setSentenceModeForKey] = useState("");
+  const explainingSentence = Boolean(baseKey && sentenceModeForKey === baseKey && contextSentence);
+
+  const activeWord = explainingSentence ? contextSentence.slice(0, 140) : word;
+  const activeMode = explainingSentence ? "phrase" : mode;
+  const lookupKey = activeWord ? `${activeMode}::${activeWord}::${contextSentence.slice(0, 60)}` : "";
+
   const [lookupState, setLookupState] = useState({ key: "", result: null, error: "" });
   const [savedForWord, setSavedForWord] = useState("");
 
   useEffect(() => {
-    if (!word) return undefined;
+    if (!activeWord) return undefined;
     const controller = new AbortController();
 
-    const params = new URLSearchParams({ word });
-    if (contextSentence) params.set("context", contextSentence.slice(0, 220));
+    const params = new URLSearchParams({ word: activeWord });
+    if (contextSentence) params.set("context", contextSentence.slice(0, 320));
+    if (activeMode === "phrase") params.set("mode", "phrase");
+
     fetch(`/api/japanese/lookup?${params.toString()}`, {
       signal: controller.signal,
     })
@@ -88,17 +224,25 @@ export function WordLookupSheet({
       });
 
     return () => controller.abort();
-  }, [contextSentence, lookupKey, word]);
+  }, [activeMode, activeWord, contextSentence, lookupKey]);
 
-  const loading = Boolean(word) && lookupState.key !== lookupKey;
+  const loading = Boolean(activeWord) && lookupState.key !== lookupKey;
   const result = lookupState.key === lookupKey ? lookupState.result : null;
   const error = lookupState.key === lookupKey ? lookupState.error : "";
   const savedNow = savedForWord === lookupKey;
   const primary = result?.primary || null;
-  const displayWord = primary?.word || word;
+  const displayWord = primary?.word || activeWord;
   const displayReading = primary?.reading || "";
   const primaryMeaning = primary?.senses?.[0]?.definitions?.join("; ") || "";
-  const alreadySaved = savedNow || savedWordsSet?.has(displayWord) || savedWordsSet?.has(word);
+  const isPhraseResult = Boolean(activeMode === "phrase" || primary?.isPhrase || result?.isPhrase);
+  const alreadySaved = savedNow || savedWordsSet?.has(displayWord) || savedWordsSet?.has(activeWord);
+  const canExplainFullSentence =
+    !explainingSentence &&
+    Boolean(contextSentence) &&
+    contextSentence.trim().length > (word?.trim().length || 0) + 2;
+
+  const headingFontSize =
+    displayWord.length > 22 ? "17px" : displayWord.length > 10 ? "21px" : "30px";
 
   function handleSave() {
     onSaveWord({
@@ -124,7 +268,7 @@ export function WordLookupSheet({
           onClick={onClose}
           role="dialog"
           aria-modal="true"
-          aria-label={`Definition for ${word}`}
+          aria-label={`Definition for ${activeWord}`}
         >
           <motion.div
             key="word-lookup-sheet"
@@ -145,17 +289,33 @@ export function WordLookupSheet({
           >
             <div className={styles.sheetHandle} />
 
+            {explainingSentence ? (
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                style={{ alignSelf: "flex-start", padding: "6px 10px", fontSize: "12px", marginBottom: "2px" }}
+                onClick={() => setSentenceModeForKey("")}
+              >
+                <ArrowLeft size={13} /> Back to &ldquo;{word}&rdquo;
+              </button>
+            ) : null}
+
             <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px" }}>
               <div style={{ minWidth: 0 }}>
                 {displayReading && displayReading !== displayWord ? (
-                  <div style={{ fontSize: "14px", fontWeight: 700, color: "var(--k-accent)", marginBottom: "2px" }}>
+                  <div style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--k-accent)", marginBottom: "3px", lineHeight: 1.4 }}>
                     {displayReading}
                   </div>
                 ) : null}
-                <div style={{ fontSize: "30px", fontWeight: 800, letterSpacing: "0.01em", lineHeight: 1.15 }}>
+                <div style={{ fontSize: headingFontSize, fontWeight: 800, letterSpacing: "0.01em", lineHeight: 1.25, overflowWrap: "anywhere" }}>
                   {displayWord}
                 </div>
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+                  {isPhraseResult ? (
+                    <span className={`${styles.badge} ${styles.badgeAccent}`}>
+                      {explainingSentence ? "Sentence" : "Phrase / Grammar"}
+                    </span>
+                  ) : null}
                   {result?.deinflectedFrom && result.deinflectedFrom !== displayWord ? (
                     <span className={styles.badge}>
                       {result.deinflectedFrom}
@@ -174,12 +334,12 @@ export function WordLookupSheet({
                 </div>
               </div>
 
-              <div style={{ display: "flex", gap: "8px" }}>
+              <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
                 <button
                   type="button"
                   className={styles.iconBtn}
                   onClick={() => speakJapanese(displayReading || displayWord)}
-                  aria-label="Pronounce word"
+                  aria-label="Pronounce"
                 >
                   <Volume2 size={18} />
                 </button>
@@ -192,14 +352,14 @@ export function WordLookupSheet({
             {loading && (
               <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "14px 0", color: "var(--k-text-muted)", fontSize: "14px" }}>
                 <Loader2 size={16} className="animate-spin" />
-                Looking up reading &amp; meaning…
+                {isPhraseResult ? "Analyzing phrase & grammar…" : "Looking up reading & meaning…"}
               </div>
             )}
 
             {!loading && error && <p className={styles.cardSub}>{error}</p>}
 
             {!loading && !error && !primary && (
-              <p className={styles.cardSub}>No exact dictionary entry found for &ldquo;{word}&rdquo;.</p>
+              <p className={styles.cardSub}>No exact dictionary entry found for &ldquo;{activeWord}&rdquo;.</p>
             )}
 
             {!loading && primary && (
@@ -225,8 +385,8 @@ export function WordLookupSheet({
                         {sense.partsOfSpeech.join(" · ")}
                       </div>
                     ) : null}
-                    <div style={{ fontSize: "15px", fontWeight: 600, lineHeight: 1.45 }}>
-                      {idx + 1}. {sense.definitions.join("; ")}
+                    <div style={{ fontSize: "15px", fontWeight: 600, lineHeight: 1.5 }}>
+                      {isPhraseResult ? sense.definitions.join("; ") : `${idx + 1}. ${sense.definitions.join("; ")}`}
                     </div>
                   </div>
                 ))}
@@ -260,16 +420,36 @@ export function WordLookupSheet({
               </motion.div>
             )}
 
-            <button
-              type="button"
-              className={styles.primaryBtn}
-              style={{ width: "100%", padding: "13px 16px" }}
-              onClick={handleSave}
-              disabled={loading}
-            >
-              {alreadySaved ? <Check size={17} /> : <BookmarkPlus size={17} />}
-              {alreadySaved ? "Mined to Vocab Deck (単語帳)" : "Mine Word with Sentence"}
-            </button>
+            <div style={{ display: "grid", gap: "8px" }}>
+              {canExplainFullSentence ? (
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  style={{ width: "100%", padding: "10px 14px", fontSize: "13px" }}
+                  onClick={() => setSentenceModeForKey(baseKey)}
+                  disabled={loading}
+                >
+                  <Sparkles size={14} /> Explain full sentence in context
+                </button>
+              ) : null}
+
+              {!explainingSentence ? (
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  style={{ width: "100%", padding: "13px 16px" }}
+                  onClick={handleSave}
+                  disabled={loading}
+                >
+                  {alreadySaved ? <Check size={17} /> : <BookmarkPlus size={17} />}
+                  {alreadySaved
+                    ? "Mined to Vocab Deck (単語帳)"
+                    : isPhraseResult
+                      ? "Mine Phrase to Vocab Deck"
+                      : "Mine Word with Sentence"}
+                </button>
+              ) : null}
+            </div>
           </motion.div>
         </motion.div>
       ) : null}

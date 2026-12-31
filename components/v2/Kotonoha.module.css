@@ -539,6 +539,13 @@
   letter-spacing: 0.02em;
   color: var(--k-text);
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.jpPassage ::selection {
+  background: var(--k-accent-soft);
+  color: var(--k-accent);
 }
 
 .jpToken {
@@ -548,6 +555,72 @@
   cursor: pointer;
   transition: background-color 160ms ease, color 160ms ease;
   -webkit-tap-highlight-color: transparent;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.selectionLookupWrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  z-index: 95;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.selectionLookupPill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 8px;
+  border-radius: 999px;
+  background: var(--k-accent);
+  color: #fff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+  max-width: min(420px, calc(100vw - 24px));
+}
+
+.selectionLookupBtn {
+  border: none;
+  background: transparent;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+}
+
+.selectionDismissBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+@media (min-width: 900px) {
+  .selectionLookupWrap {
+    left: 232px;
+    bottom: 26px;
+  }
 }
 
 .jpTokenActive {

@@ -148,19 +148,130 @@ Return ONLY valid JSON:
   }
 }
 
+async function lookupJapanesePhraseOrGrammar(phrase, context = "") {
+  const openaiKey = process.env.OPENAI_API_KEY;
+  const openrouterKey = process.env.OPENROUTER_API_KEY;
+  if (!openaiKey && !openrouterKey) return null;
+
+  const trimmedContext = String(context || "").trim().slice(0, 320);
+  const prompt = `You are an expert Japanese teacher & grammar/idiom dictionary helping an intermediate-to-advanced learner reading a Japanese book.
+The user highlighted this Japanese phrase, grammar pattern, or clause: "${phrase}"${trimmedContext && trimmedContext !== phrase ? `\nFull surrounding context: "${trimmedContext}"` : ""}
+
+Explain what this exact highlighted span means in this context, including its hiragana reading and concise grammar/nuance notes.
+Return ONLY valid JSON:
+{
+  "word": "${phrase}",
+  "reading": "natural hiragana reading of the highlighted span",
+  "category": "e.g. Grammar pattern, Idiom, Expression, Verb phrase, Clause, or Sentence",
+  "meaning": "clear, natural English meaning of this phrase in context",
+  "grammarNotes": [
+    "1-2 concise, practical points explaining the grammar structure, conjugation, or nuance (e.g. V-dict + わけにはいかない = cannot afford to / socially unable to)"
+  ]
+}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const useOpenAI = Boolean(openaiKey);
+    const url = useOpenAI
+      ? "https://api.openai.com/v1/chat/completions"
+      : "https://openrouter.ai/api/v1/chat/completions";
+    const headers = useOpenAI
+      ? {
+          Authorization: `Bearer ${openaiKey}`,
+          "Content-Type": "application/json",
+        }
+      : {
+          Authorization: `Bearer ${openrouterKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "https://kotonoha.app",
+          "X-Title": process.env.OPENROUTER_APP_NAME || "Kotonoha",
+        };
+    const body = useOpenAI
+      ? {
+          model: "gpt-4o-mini",
+          temperature: 0.15,
+          max_tokens: 360,
+          response_format: { type: "json_object" },
+          messages: [{ role: "user", content: prompt }],
+        }
+      : {
+          model: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash",
+          temperature: 0.15,
+          max_tokens: 360,
+          messages: [{ role: "user", content: prompt }],
+        };
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) return null;
+    const match = String(content).match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]);
+    const reading = String(parsed?.reading || "").trim();
+    const meaning = String(parsed?.meaning || "").trim();
+    const notes = Array.isArray(parsed?.grammarNotes)
+      ? parsed.grammarNotes.map((n) => String(n || "").trim()).filter(Boolean).slice(0, 3)
+      : [];
+    if (!meaning && !notes.length) return null;
+
+    const category = String(parsed?.category || "Phrase & Grammar").trim();
+    const senses = [];
+    if (meaning) {
+      senses.push({
+        partsOfSpeech: [category],
+        definitions: [meaning],
+      });
+    }
+    for (const note of notes) {
+      senses.push({
+        partsOfSpeech: ["Grammar & nuance"],
+        definitions: [note],
+      });
+    }
+
+    return {
+      slug: `phrase:${phrase}`,
+      word: String(parsed?.word || phrase).trim(),
+      reading: reading || phrase,
+      isCommon: false,
+      isPhrase: true,
+      jlpt: [],
+      senses,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const rawWord = String(searchParams.get("word") || "").trim();
-  const word = rawWord.slice(0, 40);
-  const context = String(searchParams.get("context") || "").trim().slice(0, 220);
+  const word = rawWord.slice(0, 140);
+  const context = String(searchParams.get("context") || "").trim().slice(0, 320);
+  const mode = String(searchParams.get("mode") || "").trim().toLowerCase();
 
   if (!word) {
     return NextResponse.json({ error: "Missing word parameter." }, { status: 400 });
   }
 
+  const looksLikePhrase =
+    mode === "phrase" ||
+    word.length > 9 ||
+    /[。、！？「」『』\s]/.test(word);
+
   // Cache key includes short context hash only when needed; exact dictionary words share cache
-  const cacheKey = context ? `${word}::${context.slice(0, 48)}` : word;
-  const cached = lookupCache.get(cacheKey) || lookupCache.get(word);
+  const cacheKey = `${looksLikePhrase ? "p:" : ""}${word}::${context.slice(0, 48)}`;
+  const cached = lookupCache.get(cacheKey) || (!looksLikePhrase ? lookupCache.get(word) : null);
   if (cached && Date.now() - cached.at < LOOKUP_CACHE_TTL_MS) {
     return NextResponse.json(cached.payload);
   }
@@ -168,7 +279,7 @@ export async function GET(request) {
   try {
     let entries = [];
     let matchedCandidate = null;
-    const candidates = deinflectJapanese(word);
+    const candidates = looksLikePhrase ? [{ term: word, reasons: [] }] : deinflectJapanese(word);
     const candidateTerms = candidates.map((c) => c.term);
 
     const fetchJisho = async (keyword) => {
@@ -192,6 +303,36 @@ export async function GET(request) {
         return [];
       }
     };
+
+    if (looksLikePhrase) {
+      // For highlighted phrases / grammar patterns / sentences, explain directly in context!
+      // Also grab Jisho if it's a short expression (<= 10 chars) as a secondary reference.
+      const [phraseEntry, jishoEntries] = await Promise.all([
+        lookupJapanesePhraseOrGrammar(word, context),
+        word.length <= 10 ? fetchJisho(word) : Promise.resolve([]),
+      ]);
+      if (phraseEntry) {
+        entries = [phraseEntry, ...jishoEntries.slice(0, 2)];
+      } else {
+        entries = jishoEntries;
+      }
+
+      const payload = {
+        query: word,
+        isPhrase: true,
+        deinflectedFrom: null,
+        inflectionReasons: [],
+        primary: entries[0] || null,
+        entries,
+      };
+
+      if (lookupCache.size > 500) {
+        const oldestKey = lookupCache.keys().next().value;
+        if (oldestKey) lookupCache.delete(oldestKey);
+      }
+      lookupCache.set(cacheKey, { at: Date.now(), payload });
+      return NextResponse.json(payload);
+    }
 
     entries = await fetchJisho(word);
     let exactMatch = hasExactJishoMatch(entries, word);
