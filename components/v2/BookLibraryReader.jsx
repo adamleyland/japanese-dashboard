@@ -14,8 +14,9 @@ import {
   Upload,
   Volume2,
 } from "lucide-react";
-import { parseEpubBook, parseTextBook } from "@/lib/epubParser";
+import { lookupFallbackBookCover, parseEpubBook, parseTextBook } from "@/lib/epubParser";
 import {
+  computeBookProgressPct,
   createUserBook,
   deleteUserBook,
   estimateWordsForParagraphs,
@@ -123,6 +124,10 @@ export default function BookLibraryReader({
         const parsed = isEpub
           ? await parseEpubBook(await file.arrayBuffer(), name)
           : parseTextBook(await file.text(), name);
+
+        if (!parsed.coverDataUrl) {
+          parsed.coverDataUrl = await lookupFallbackBookCover(parsed.title, parsed.author);
+        }
 
         const created = await createUserBook(userId, parsed);
         setBooks((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
@@ -328,6 +333,7 @@ export default function BookLibraryReader({
     const isLastPage = pages.length > 0 && safePageIdx >= pages.length - 1;
     const hasNextChapter = safeChapterIdx < chapters.length - 1;
     const pageAlreadyRead = Boolean(activeBook.read_pages?.[`${safeChapterIdx}:${safePageIdx}`]);
+    const progressPct = computeBookProgressPct(activeBook);
 
     return (
       <div
@@ -337,76 +343,116 @@ export default function BookLibraryReader({
       >
         {hiddenUploadInput}
 
-        {/* Book Header */}
-        <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>
-          {!circuitMode ? (
-            <button
-              type="button"
-              className={styles.iconBtn}
-              style={{ width: "36px", height: "36px", flexShrink: 0 }}
-              onClick={() => {
-                hapticTap();
-                setActiveBook(null);
-              }}
-              aria-label="Back to library"
-              title="Back to book library"
-            >
-              <ArrowLeft size={17} />
-            </button>
+        {/* Cinematic Book Hero Banner */}
+        <div className={styles.bookHero}>
+          {activeBook.cover_data_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={activeBook.cover_data_url}
+              alt=""
+              aria-hidden="true"
+              className={styles.bookHeroBackdrop}
+            />
           ) : null}
+          <div className={styles.bookHeroScrim} />
 
-          <div style={{ minWidth: 0, flex: 1, display: "grid", gap: "4px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-              <span className={`${styles.badge} ${styles.badgeAccent}`}>Library</span>
-              <span className={styles.badge}>
-                Ch {safeChapterIdx + 1}/{Math.max(1, chapters.length)}
+          <div className={styles.bookHeroTopBar}>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              {!circuitMode ? (
+                <button
+                  type="button"
+                  className={styles.bookHeroGlassBtn}
+                  onClick={() => {
+                    hapticTap();
+                    setActiveBook(null);
+                  }}
+                  aria-label="Back to library"
+                  title="Back to book library"
+                >
+                  <ArrowLeft size={16} />
+                </button>
+              ) : null}
+              <span className={`${styles.bookHeroPill} ${styles.bookHeroPillAccent}`}>
+                Reading
               </span>
-              <span className={styles.badge}>
-                Page {safePageIdx + 1}/{Math.max(1, pages.length)}
-              </span>
-              {pageAlreadyRead ? (
-                <span className={`${styles.badge} ${styles.badgeEmerald}`}>Read</span>
+              {progressPct > 0 ? (
+                <span className={styles.bookHeroPill}>{progressPct}%</span>
               ) : null}
             </div>
-            <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 800, lineHeight: 1.3 }}>
-              {activeBook.title}
-            </h2>
-            {currentChapter?.title ? (
-              <div className={styles.cardSub} style={{ fontSize: "12.5px" }}>
-                {currentChapter.title}
-              </div>
-            ) : null}
-          </div>
 
-          <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              style={{ width: "36px", height: "36px" }}
-              onClick={() => {
-                const nextSlow = !readSlow;
-                setReadSlow(nextSlow);
-                if (currentParagraphs.length) {
-                  speakJapanese(currentParagraphs.join(" "), nextSlow ? 0.82 : 0.98);
-                }
-              }}
-              aria-label="Read page aloud"
-              title="Read current page aloud"
-            >
-              <Volume2 size={17} />
-            </button>
-            {circuitMode && books.length > 1 ? (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
               <button
                 type="button"
-                className={styles.iconBtn}
-                style={{ width: "36px", height: "36px" }}
-                onClick={() => setActiveBook(null)}
-                aria-label="Switch book"
-                title="Switch book"
+                className={styles.bookHeroGlassBtn}
+                onClick={() => {
+                  const nextSlow = !readSlow;
+                  setReadSlow(nextSlow);
+                  if (currentParagraphs.length) {
+                    speakJapanese(currentParagraphs.join(" "), nextSlow ? 0.82 : 0.98);
+                  }
+                }}
+                aria-label="Read page aloud"
+                title="Read current page aloud"
               >
-                <Library size={16} />
+                <Volume2 size={16} />
               </button>
-            ) : null}
+              {circuitMode && books.length > 1 ? (
+                <button
+                  type="button"
+                  className={styles.bookHeroGlassBtn}
+                  onClick={() => setActiveBook(null)}
+                  aria-label="Switch book"
+                  title="Switch book"
+                >
+                  <Library size={15} />
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className={styles.bookHeroContent}>
+            {activeBook.cover_data_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={activeBook.cover_data_url}
+                alt={activeBook.title}
+                className={styles.bookHeroCover}
+              />
+            ) : (
+              <div className={styles.bookHeroCoverFallback}>
+                <BookOpen size={24} />
+              </div>
+            )}
+
+            <div className={styles.bookHeroMeta}>
+              <h2 className={styles.bookHeroTitle}>{activeBook.title}</h2>
+              {activeBook.author || currentChapter?.title ? (
+                <div className={styles.bookHeroSub}>
+                  {activeBook.author ? `${activeBook.author} · ` : ""}
+                  {currentChapter?.title || `Chapter ${safeChapterIdx + 1}`}
+                </div>
+              ) : null}
+              <div className={styles.bookHeroPills}>
+                <span className={styles.bookHeroPill}>
+                  Ch {safeChapterIdx + 1}/{Math.max(1, chapters.length)}
+                </span>
+                <span className={styles.bookHeroPill}>
+                  p.{safePageIdx + 1}/{Math.max(1, pages.length)}
+                </span>
+                {pageAlreadyRead ? (
+                  <span className={styles.bookHeroPill} style={{ background: "rgba(16, 185, 129, 0.35)", borderColor: "rgba(52, 211, 153, 0.55)" }}>
+                    Read
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.bookHeroProgressTrack}>
+            <div
+              className={styles.bookHeroProgressFill}
+              style={{ width: `${Math.max(progressPct, pages.length ? Math.round(((safePageIdx + 1) / pages.length) * 100) : 0)}%` }}
+            />
           </div>
         </div>
 
@@ -563,82 +609,156 @@ export default function BookLibraryReader({
           </button>
         </div>
       ) : (
-        <div className={styles.list}>
-          {books.map((book) => {
-            const readCount = book.read_pages && typeof book.read_pages === "object"
-              ? Object.keys(book.read_pages).length
-              : 0;
-            return (
-              <div
-                key={book.id}
-                className={styles.listRow}
-                style={{ cursor: "pointer", padding: "10px 12px" }}
-                onClick={() => void openBook(book.id)}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0, flex: 1 }}>
-                  {book.cover_data_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={book.cover_data_url}
-                      alt={book.title}
-                      style={{
-                        width: "40px",
-                        height: "56px",
-                        borderRadius: "8px",
-                        objectFit: "cover",
-                        border: "1px solid var(--k-border)",
-                        flexShrink: 0,
-                      }}
-                    />
-                  ) : (
-                    <div
-                      style={{
-                        width: "40px",
-                        height: "56px",
-                        borderRadius: "8px",
-                        background: "var(--k-accent-soft)",
-                        color: "var(--k-accent)",
-                        display: "grid",
-                        placeItems: "center",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <BookOpen size={18} />
-                    </div>
-                  )}
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: "14px",
-                        fontWeight: 800,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {book.title}
-                    </div>
-                    <div className={styles.cardSub} style={{ marginTop: "2px" }}>
-                      {book.author ? `${book.author} · ` : ""}
-                      Ch {(Number(book.current_chapter) || 0) + 1} · p.{(Number(book.current_page) || 0) + 1}
-                      {readCount > 0 ? ` · ${formatShortNumber(book.words_banked)}w read` : ""}
-                    </div>
-                  </div>
-                </div>
+        <div style={{ display: "grid", gap: "12px" }}>
+          {/* Featured Hero Card for Currently Reading Book */}
+          {books[0] ? (
+            <div
+              className={styles.bookHero}
+              style={{ cursor: "pointer" }}
+              onClick={() => void openBook(books[0].id)}
+            >
+              {books[0].cover_data_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={books[0].cover_data_url}
+                  alt=""
+                  aria-hidden="true"
+                  className={styles.bookHeroBackdrop}
+                />
+              ) : null}
+              <div className={styles.bookHeroScrim} />
 
+              <div className={styles.bookHeroTopBar}>
+                <span className={`${styles.bookHeroPill} ${styles.bookHeroPillAccent}`}>
+                  Currently Reading
+                </span>
                 <button
                   type="button"
-                  className={styles.iconBtn}
-                  style={{ width: "32px", height: "32px", flexShrink: 0 }}
-                  onClick={(e) => void handleDeleteBook(book, e)}
-                  aria-label={`Delete ${book.title}`}
+                  className={styles.bookHeroGlassBtn}
+                  onClick={(e) => void handleDeleteBook(books[0], e)}
+                  aria-label={`Delete ${books[0].title}`}
                   title="Delete book"
                 >
                   <Trash2 size={14} />
                 </button>
               </div>
-            );
-          })}
+
+              <div className={styles.bookHeroContent}>
+                {books[0].cover_data_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={books[0].cover_data_url}
+                    alt={books[0].title}
+                    className={styles.bookHeroCover}
+                  />
+                ) : (
+                  <div className={styles.bookHeroCoverFallback}>
+                    <BookOpen size={24} />
+                  </div>
+                )}
+
+                <div className={styles.bookHeroMeta}>
+                  <h3 className={styles.bookHeroTitle}>{books[0].title}</h3>
+                  {books[0].author ? (
+                    <div className={styles.bookHeroSub}>{books[0].author}</div>
+                  ) : null}
+                  <div className={styles.bookHeroPills}>
+                    <span className={styles.bookHeroPill}>
+                      Ch {(Number(books[0].current_chapter) || 0) + 1} · p.{(Number(books[0].current_page) || 0) + 1}
+                    </span>
+                    {books[0].words_banked > 0 ? (
+                      <span className={styles.bookHeroPill}>
+                        {formatShortNumber(books[0].words_banked)}w read
+                      </span>
+                    ) : null}
+                    <span className={`${styles.bookHeroPill} ${styles.bookHeroPillAccent}`}>
+                      Continue →
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {books.length > 1 ? (
+            <div className={styles.list}>
+              {books.slice(1).map((book) => {
+                const readCount = book.read_pages && typeof book.read_pages === "object"
+                  ? Object.keys(book.read_pages).length
+                  : 0;
+                return (
+                  <div
+                    key={book.id}
+                    className={styles.listRow}
+                    style={{ cursor: "pointer", padding: "10px 12px" }}
+                    onClick={() => void openBook(book.id)}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0, flex: 1 }}>
+                      {book.cover_data_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={book.cover_data_url}
+                          alt={book.title}
+                          style={{
+                            width: "40px",
+                            height: "56px",
+                            borderRadius: "8px",
+                            objectFit: "cover",
+                            border: "1px solid var(--k-border)",
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: "40px",
+                            height: "56px",
+                            borderRadius: "8px",
+                            background: "var(--k-accent-soft)",
+                            color: "var(--k-accent)",
+                            display: "grid",
+                            placeItems: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <BookOpen size={18} />
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontSize: "14px",
+                            fontWeight: 800,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {book.title}
+                        </div>
+                        <div className={styles.cardSub} style={{ marginTop: "2px" }}>
+                          {book.author ? `${book.author} · ` : ""}
+                          Ch {(Number(book.current_chapter) || 0) + 1} · p.{(Number(book.current_page) || 0) + 1}
+                          {readCount > 0 ? ` · ${formatShortNumber(book.words_banked)}w read` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      style={{ width: "32px", height: "32px", flexShrink: 0 }}
+                      onClick={(e) => void handleDeleteBook(book, e)}
+                      aria-label={`Delete ${book.title}`}
+                      title="Delete book"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       )}
     </div>
