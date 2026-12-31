@@ -36,7 +36,6 @@ import SushiGame from "./SushiGame";
 import WatchTab from "./WatchTab";
 import VoiceQuestPanel from "./VoiceQuestPanel";
 import RetellExercise from "./RetellExercise";
-import LingQReader from "./LingQReader";
 import BookLibraryReader from "./BookLibraryReader";
 import NaturalJapaneseFeedback from "./NaturalJapaneseFeedback";
 import styles from "./Kotonoha.module.css";
@@ -153,11 +152,11 @@ export default function CircuitFlow({
     }
   }
 
-  // ---------------- STAGE 2: Read (My Books, LingQ Book, or AI Story) ----------------
+  // ---------------- STAGE 2: Read (My Books or AI Story) ----------------
   const readSourceKey = `kotonoha_read_source_v2:${userId || "local"}`;
   const [readSource, setReadSource] = useState(() => {
     const saved = readLocalJson(readSourceKey, "books");
-    return saved === "lingq" || saved === "ai" ? saved : "books";
+    return saved === "ai" ? "ai" : "books";
   });
   const readLength = circuitSettings?.readLength || "medium";
   const [readTapCount, setReadTapCount] = useState(0);
@@ -828,15 +827,6 @@ export default function CircuitFlow({
     writeLocalJson(readSourceKey, nextSource);
   }
 
-  function handleCompleteLingQReading(words, title) {
-    hapticBank();
-    if (words > 0) {
-      onLogReadingWords(words, title || "LingQ Reading");
-      onNotify(`Logged +${words} words read`);
-    }
-    goNext("read");
-  }
-
   function handleCompleteReading() {
     hapticBank();
     if (aiStory?.paragraphs?.length) {
@@ -988,31 +978,23 @@ export default function CircuitFlow({
             className={styles.card}
             style={{ display: "grid", gap: "14px", padding: 0, overflow: "hidden" }}
           >
-            {/* Source Toggle: My Books vs LingQ vs AI Story */}
-            <div style={{ padding: "14px 18px 0", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
+            {/* Source Toggle: My Books vs AI Story */}
+            <div style={{ padding: "14px 18px 0", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
               <button
                 type="button"
                 className={readSource === "books" ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "8px 6px", fontSize: "12px" }}
+                style={{ padding: "8px 10px", fontSize: "12.5px" }}
                 onClick={() => handleSwitchReadSource("books")}
               >
-                <BookOpen size={13} /> My Books
-              </button>
-              <button
-                type="button"
-                className={readSource === "lingq" ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "8px 6px", fontSize: "12px" }}
-                onClick={() => handleSwitchReadSource("lingq")}
-              >
-                LingQ
+                <BookOpen size={14} /> My Books
               </button>
               <button
                 type="button"
                 className={readSource === "ai" ? styles.primaryBtn : styles.secondaryBtn}
-                style={{ padding: "8px 6px", fontSize: "12px" }}
+                style={{ padding: "8px 10px", fontSize: "12.5px" }}
                 onClick={() => handleSwitchReadSource("ai")}
               >
-                <Sparkles size={13} /> AI Story
+                <Sparkles size={14} /> AI Story
               </button>
             </div>
 
@@ -1030,21 +1012,6 @@ export default function CircuitFlow({
                   onLogReadingWords={(words, title) => onLogReadingWords(words, title)}
                   onCompleteStage={() => goNext("read")}
                   onNotify={onNotify}
-                />
-              </div>
-            ) : readSource === "lingq" ? (
-              <div style={{ padding: "0 18px 18px" }}>
-                <LingQReader
-                  userId={userId}
-                  savedWordsSet={savedWordsSet}
-                  activeWord={activeWord}
-                  onTapWord={(w, ctx) => {
-                    setReadTapCount((c) => c + 1);
-                    onTapWord?.(w, ctx);
-                  }}
-                  onComplete={handleCompleteLingQReading}
-                  onNotify={onNotify}
-                  onSwitchToAi={() => handleSwitchReadSource("ai")}
                 />
               </div>
             ) : (
