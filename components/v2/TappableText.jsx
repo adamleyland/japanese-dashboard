@@ -37,8 +37,11 @@ export function TappableText({
     <div
       className={styles.jpPassage}
       data-tappable-jp="true"
+      data-no-feed-swipe="true"
       onPointerDown={(e) => {
-        pointerDownRef.current = { x: e.clientX, y: e.clientY };
+        const existingSel =
+          typeof window !== "undefined" ? window.getSelection?.()?.toString?.().trim() || "" : "";
+        pointerDownRef.current = { x: e.clientX, y: e.clientY, hadSelection: existingSel.length >= 2 };
       }}
     >
       {tokens.map((token, idx) => {
@@ -53,19 +56,17 @@ export function TappableText({
         return (
           <span
             key={token.id}
-            role="button"
-            tabIndex={0}
             className={`${styles.jpToken} ${isSaved ? styles.jpTokenSaved : ""} ${isActive ? styles.jpTokenActive : ""}`}
             onClick={(e) => {
-              // Suppress click if the user dragged to highlight text (> 6px movement or active selection)
+              // Suppress click if user dragged (> 4px), has an active text selection, or just clicked to clear one
               const start = pointerDownRef.current;
               if (start) {
                 const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
-                if (dist > 6) return;
+                if (dist > 4 || start.hadSelection) return;
               }
               if (typeof window !== "undefined") {
                 const selected = window.getSelection?.()?.toString?.().trim() || "";
-                if (selected.length >= 2) return;
+                if (selected.length >= 1) return;
               }
 
               if (phraseMode) {
@@ -92,12 +93,6 @@ export function TappableText({
               }
 
               onTapWord(token.text, text);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                onTapWord(token.text, text);
-              }
             }}
           >
             {token.text}
@@ -155,17 +150,23 @@ export function SelectionLookupPill({ onLookupPhrase, disabled = false }) {
 
     const scheduleRead = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(readSelection, 130);
+      timer = window.setTimeout(readSelection, 110);
+    };
+
+    const readImmediate = () => {
+      window.clearTimeout(timer);
+      // Let the browser finalize the selection range on the next frame
+      window.requestAnimationFrame(readSelection);
     };
 
     document.addEventListener("selectionchange", scheduleRead);
-    document.addEventListener("mouseup", scheduleRead);
+    document.addEventListener("mouseup", readImmediate);
     document.addEventListener("touchend", scheduleRead);
 
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("selectionchange", scheduleRead);
-      document.removeEventListener("mouseup", scheduleRead);
+      document.removeEventListener("mouseup", readImmediate);
       document.removeEventListener("touchend", scheduleRead);
     };
   }, [disabled]);

@@ -550,9 +550,9 @@
 
 .jpToken {
   display: inline;
-  padding: 2px 1.5px;
-  border-radius: 7px;
-  cursor: pointer;
+  padding: 1px 0.5px;
+  border-radius: 5px;
+  cursor: text;
   transition: background-color 160ms ease, color 160ms ease;
   -webkit-tap-highlight-color: transparent;
   user-select: text;
