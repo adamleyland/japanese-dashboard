@@ -1005,9 +1005,9 @@ export default function CircuitFlow({
                   circuitMode
                   savedWordsSet={savedWordsSet}
                   activeWord={activeWord}
-                  onTapWord={(w, ctx) => {
+                  onTapWord={(w, ctx, mode = "word") => {
                     setReadTapCount((c) => c + 1);
-                    onTapWord?.(w, ctx);
+                    onTapWord?.(w, ctx, mode);
                   }}
                   onLogReadingWords={(words, title) => onLogReadingWords(words, title)}
                   onCompleteStage={() => goNext("read")}

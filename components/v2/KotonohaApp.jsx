@@ -1276,9 +1276,9 @@ export default function KotonohaApp() {
                 vocabDeck={vocabDeck}
                 savedWordsSet={savedWordsSet}
                 activeWord={lookupState.word}
-                onTapWord={(word, context) => {
+                onTapWord={(word, context, mode = "word") => {
                   haptic();
-                  setLookupState({ word, context });
+                  setLookupState({ word, context, mode });
                 }}
                 onOpenShorts={handleOpenShorts}
                 onBankListeningSeconds={(sec) => handleBankSeconds("listening", sec, "youtube_v2")}
@@ -1422,9 +1422,9 @@ export default function KotonohaApp() {
                       userId={userId}
                       savedWordsSet={savedWordsSet}
                       activeWord={lookupState.word}
-                      onTapWord={(word, context) => {
+                      onTapWord={(word, context, mode = "word") => {
                         haptic();
-                        setLookupState({ word, context });
+                        setLookupState({ word, context, mode });
                       }}
                       onLogReadingWords={(words, note) => {
                         void logMetric({ metric: "reading", amount: words, source: "kotonoha_book", note });

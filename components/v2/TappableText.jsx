@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, BookmarkPlus, Check, Loader2, Sparkles, Volume2, X } from "lucide-react";
 import { segmentJapaneseText } from "@/lib/kotonohaSrs";
@@ -19,31 +19,78 @@ export function speakJapanese(textToSpeak, rate = 0.92) {
   } catch {}
 }
 
-export function TappableText({ text, savedWordsSet, activeWord, onTapWord }) {
+export function TappableText({
+  text,
+  savedWordsSet,
+  activeWord,
+  onTapWord,
+  phraseMode = false,
+  onSelectPhrase,
+}) {
   const tokens = useMemo(() => segmentJapaneseText(text), [text]);
+  const pointerDownRef = useRef(null);
+  const [rangeStart, setRangeStart] = useState(null);
+
+  const effectiveRangeStart = phraseMode ? rangeStart : null;
 
   return (
-    <div className={styles.jpPassage} data-tappable-jp="true">
-      {tokens.map((token) => {
+    <div
+      className={styles.jpPassage}
+      data-tappable-jp="true"
+      onPointerDown={(e) => {
+        pointerDownRef.current = { x: e.clientX, y: e.clientY };
+      }}
+    >
+      {tokens.map((token, idx) => {
         if (!token.tappable) {
           return <span key={token.id}>{token.text}</span>;
         }
         const isSaved =
           savedWordsSet?.has(token.text) ||
           (Array.isArray(token.lemmas) && token.lemmas.some((lemma) => savedWordsSet?.has(lemma)));
-        const isActive = activeWord === token.text;
+        const isRangeAnchor = effectiveRangeStart === idx;
+        const isActive = isRangeAnchor || (!phraseMode && activeWord === token.text);
         return (
           <span
             key={token.id}
             role="button"
             tabIndex={0}
             className={`${styles.jpToken} ${isSaved ? styles.jpTokenSaved : ""} ${isActive ? styles.jpTokenActive : ""}`}
-            onClick={() => {
-              // If the user highlighted a phrase/grammar span, let SelectionLookupPill handle it instead of single-word tap
+            onClick={(e) => {
+              // Suppress click if the user dragged to highlight text (> 6px movement or active selection)
+              const start = pointerDownRef.current;
+              if (start) {
+                const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+                if (dist > 6) return;
+              }
               if (typeof window !== "undefined") {
                 const selected = window.getSelection?.()?.toString?.().trim() || "";
                 if (selected.length >= 2) return;
               }
+
+              if (phraseMode) {
+                if (effectiveRangeStart === null) {
+                  setRangeStart(idx);
+                  return;
+                }
+                if (effectiveRangeStart === idx) {
+                  setRangeStart(null);
+                  return;
+                }
+                const from = Math.min(effectiveRangeStart, idx);
+                const to = Math.max(effectiveRangeStart, idx);
+                const phrase = tokens
+                  .slice(from, to + 1)
+                  .map((t) => t.text)
+                  .join("")
+                  .trim();
+                setRangeStart(null);
+                if (phrase.length >= 2) {
+                  onSelectPhrase?.(phrase, text);
+                }
+                return;
+              }
+
               onTapWord(token.text, text);
             }}
             onKeyDown={(event) => {

@@ -8,6 +8,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Highlighter,
   Library,
   Loader2,
   Trash2,
@@ -53,6 +54,7 @@ export default function BookLibraryReader({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [readSlow, setReadSlow] = useState(false);
+  const [phraseMode, setPhraseMode] = useState(false);
   const [sessionWordsBanked, setSessionWordsBanked] = useState(0);
   const [failedLogoIds, setFailedLogoIds] = useState({});
   const checkedHeroIdsRef = useRef(new Set());
@@ -459,6 +461,24 @@ export default function BookLibraryReader({
               <button
                 type="button"
                 className={styles.bookHeroGlassBtn}
+                style={
+                  phraseMode
+                    ? { background: "rgba(225, 29, 72, 0.9)", borderColor: "rgba(251, 113, 133, 0.8)" }
+                    : undefined
+                }
+                onClick={() => {
+                  hapticTap();
+                  setPhraseMode((prev) => !prev);
+                }}
+                aria-label={phraseMode ? "Exit phrase select mode" : "Phrase select mode"}
+                aria-pressed={phraseMode}
+                title="Phrase mode: tap start & end word to look up any phrase or grammar"
+              >
+                <Highlighter size={15} />
+              </button>
+              <button
+                type="button"
+                className={styles.bookHeroGlassBtn}
                 onClick={() => {
                   const nextSlow = !readSlow;
                   setReadSlow(nextSlow);
@@ -575,6 +595,39 @@ export default function BookLibraryReader({
           </div>
         ) : null}
 
+        {phraseMode ? (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              padding: "8px 12px",
+              borderRadius: "12px",
+              background: "var(--k-accent-soft)",
+              color: "var(--k-accent)",
+              fontSize: "12.5px",
+              fontWeight: 700,
+            }}
+          >
+            <span>Phrase mode: tap the first &amp; last word of any phrase or grammar pattern</span>
+            <button
+              type="button"
+              onClick={() => setPhraseMode(false)}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "inherit",
+                fontWeight: 800,
+                cursor: "pointer",
+                fontSize: "12px",
+              }}
+            >
+              Done
+            </button>
+          </div>
+        ) : null}
+
         {/* Tappable Japanese Book Page (with conjugated word deinflection!) */}
         <div style={{ display: "grid", gap: "16px" }}>
           {currentParagraphs.map((para, idx) => (
@@ -584,6 +637,11 @@ export default function BookLibraryReader({
               savedWordsSet={savedWordsSet}
               activeWord={activeWord}
               onTapWord={onTapWord}
+              phraseMode={phraseMode}
+              onSelectPhrase={(phrase, ctx) => {
+                hapticTap();
+                onTapWord?.(phrase, ctx, "phrase");
+              }}
             />
           ))}
         </div>
