@@ -375,9 +375,22 @@ export default function BookLibraryReader({
 
   const handleCompleteCircuitStage = useCallback(async () => {
     hapticBank();
+    const isLastPage = safePageIdx >= pages.length - 1;
+    const hasNextChapter = safeChapterIdx < chapters.length - 1;
+    const nextChapterIdx = !isLastPage
+      ? safeChapterIdx
+      : hasNextChapter
+        ? safeChapterIdx + 1
+        : safeChapterIdx;
+    const nextPageIdx = !isLastPage
+      ? safePageIdx + 1
+      : hasNextChapter
+        ? 0
+        : safePageIdx;
+
     const banked = await persistPositionAndBank({
-      nextChapterIdx: safeChapterIdx,
-      nextPageIdx: safePageIdx,
+      nextChapterIdx,
+      nextPageIdx,
       bankCurrentPage: true,
     });
     const total = sessionWordsBanked + banked;
@@ -385,7 +398,7 @@ export default function BookLibraryReader({
       onNotify?.(`Reading complete · +${total} words banked`);
     }
     onCompleteStage?.();
-  }, [onCompleteStage, onNotify, persistPositionAndBank, safeChapterIdx, safePageIdx, sessionWordsBanked]);
+  }, [chapters.length, onCompleteStage, onNotify, pages.length, persistPositionAndBank, safeChapterIdx, safePageIdx, sessionWordsBanked]);
 
   const hiddenUploadInput = (
     <input
